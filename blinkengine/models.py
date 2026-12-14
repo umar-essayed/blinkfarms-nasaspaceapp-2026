@@ -1,7 +1,17 @@
 # ==============================================================================
-# BlinkFarms — Core Physical & Mathematical Engine (Python)
-# Definitive Implementation of All 20 Equations: VeloceRoot + FieldShift
-# NASA Space Apps Challenge 2026: Field Shift / Adapting Farms with NASA Data
+# BlinkFarms — Core equations (Python)
+#
+# Honesty contract for this module:
+# - Functions compute only from inputs the caller actually supplies. A missing
+#   input must surface as unavailable/None at the API layer, never as an
+#   invented measurement.
+# - Several helpers are uncalibrated heuristics (declared where they live):
+#   the SAR temperature proxy, soil-diagnostic scores, soil-health and
+#   field-intelligence indices, erosion factors, and template rationale text.
+#   None of them is a calibrated probability, a PINN, an AquaCrop/DSSAT run,
+#   or causal XAI, and none may be presented as such.
+# - Physical constants below (latent heat, water density, Priestley-Taylor
+#   alpha, psychrometric constant, Stefan-Boltzmann) are standard values.
 # ==============================================================================
 
 import numpy as np
@@ -13,6 +23,20 @@ RHO_W = 1000.0          # Water density (kg/m^3)
 ALPHA_PT = 1.26         # Priestley-Taylor coefficient (dimensionless)
 GAMMA_PSY = 0.066       # Psychrometric constant (kPa/°C)
 STEFAN_BOLTZMANN = 5.670374e-8  # Stefan-Boltzmann constant (W/(m^2 K^4))
+
+# ------------------------------------------------------------------------------
+# Unified alert thresholds (single source of truth for engine + API).
+# These are UNCALIBRATED heuristic cut-offs chosen for this prototype; they
+# have not been validated against field events. The UI must use the same
+# values (delta-ESI -0.15, canopy fever +2.0 C) instead of inventing its own.
+# ------------------------------------------------------------------------------
+FLASH_DROUGHT_DELTA_ESI_THRESHOLD = -0.15   # 7-day ESI drop that raises an alert
+CANOPY_FEVER_ALERT_C = 2.0                  # fever anomaly (vs declared baseline) flagged as stress
+ESI_SEVERE_STRESS = 0.40                    # ESI below this is labelled severe stress
+SENESCENCE_GDD_FRACTION = 0.95              # alerts suppressed past this fraction of GDD maturity
+# Assumed unstressed canopy-air offset used only when a measured canopy
+# temperature is supplied; it is an assumption, not a measurement.
+UNSTRESSED_CANOPY_AIR_DELTA_C = -2.5
 
 # ------------------------------------------------------------------------------
 # EQUATION 1: Normalized Difference Vegetation Index (NDVI)
@@ -100,7 +124,12 @@ def erode_polygon_buffer_30m(polygon_coords: List[Tuple[float, float]], buffer_d
     return eroded
 
 # ------------------------------------------------------------------------------
-# EQUATION 5: Mass-Conserved SMAP Downscaling (9km -> 30m)
+# Mass-conserved spatial projection (math only).
+# NOTE: this is a constrained-projection routine. It does NOT ingest SMAP or
+# any satellite data, and its output carries no more information than the
+# coarse mean and feature weights the caller supplies. Calling the result
+# "30 m SMAP soil moisture" would be false unless real SMAP theta and real
+# high-resolution features are fed in, which no production path currently does.
 # ------------------------------------------------------------------------------
 def downscale_smap_mass_conserved(
     theta_9km: float,
@@ -110,8 +139,8 @@ def downscale_smap_mass_conserved(
     theta_max: float = 0.55
 ) -> np.ndarray:
     """
-    Downscales coarse 9km SMAP root-zone soil moisture to 30m resolution using
-    high-resolution optical/thermal/topographic features while strictly enforcing
+    Projects a caller-supplied coarse mean moisture value onto a finer grid
+    using caller-supplied features/weights while strictly enforcing
     algebraic conservation of water mass AND physical box constraints:
     (1/N) * Sum(theta_30m_i) = theta_9km,  and  theta_min <= theta_30m_i <= theta_max
     
@@ -145,17 +174,18 @@ def downscale_smap_mass_conserved(
     return theta_30m_constrained
 
 # ------------------------------------------------------------------------------
-# EQUATION 6: Empirical Radiative-Backscatter Thermal Reconstruction (SAR-Optical-Met)
-# Continuous diurnal synthesis driven by NASA POWER meteorology (T_air, VPD, Rs),
-# with Sentinel-1 C-band SAR (Delta sigma_VV/VH) providing episodic structural baseline.
+# Uncalibrated SAR/meteorology canopy-temperature PROXY.
+# There is no PINN, no trained model, and no Sentinel-1 ingestion in this
+# codebase. The linear coefficients below are hand-chosen and unvalidated;
+# the result is a rough estimate that requires a real backscatter-difference
+# input from the caller and must be labelled an uncalibrated estimate.
 # ------------------------------------------------------------------------------
 def calc_sar_water_potential_baseline(delta_sigma_vv_vh: float, theta_root: float) -> float:
     """
-    Computes episodic structural plant water potential baseline (psi_structural, MPa)
-    from Sentinel-1 C-band cross-polarization backscatter ratio (VV/VH) and root-zone moisture.
-    Sentinel-1 passes occur episodically (every 6-12 days), providing structural recalibration.
+    Hand-chosen linear proxy for a water-potential-like index from a
+    caller-supplied backscatter difference and root-zone moisture.
+    Coefficients (3.5, -4.0) are uncalibrated; this is not a measurement.
     """
-    # High polarization difference (dielectric drop) + dry soil indicates low plant water potential
     psi_structural = 3.5 * delta_sigma_vv_vh - 4.0 * max(0.05, theta_root)
     return float(psi_structural)
 
@@ -170,9 +200,9 @@ def synthesize_diurnal_canopy_temp(
     t_sunset: float = 19.0
 ) -> float:
     """
-    Continuous diurnal synthesis driven by NASA POWER meteorological parameters:
-    T_air, VPD, and Solar Radiation, with Sentinel-1 SAR providing the episodic
-    structural water-potential recalibration baseline.
+    Diurnal temperature-curve estimate from caller-supplied meteorology and
+    the uncalibrated psi proxy above. Sunrise/sunset hours are caller
+    assumptions (defaults 6.0/19.0), not observed solar geometry.
     """
     diurnal_phase = np.sin(np.pi * np.clip((hour - t_sunrise) / max(1.0, t_sunset - t_sunrise), 0.0, 1.0))
     # Radiation heating vs transpirational cooling
@@ -193,9 +223,9 @@ def reconstruct_canopy_temp_sar(
     solar_rad_wm2: float = 480.0
 ) -> float:
     """
-    Reconstructs diurnal canopy skin temperature under cloud cover.
-    Decoupled: Sentinel-1 C-band SAR provides episodic structural water-potential recalibration,
-    while continuous diurnal trajectory is driven by live atmospheric meteorological forcing.
+    Estimates canopy temperature via the uncalibrated proxy above.
+    Requires an actual delta_sigma input; without one the caller must
+    report canopy temperature as unavailable instead of calling this.
     """
     psi_baseline = calc_sar_water_potential_baseline(delta_sigma_vv_vh, theta_root)
     return synthesize_diurnal_canopy_temp(
@@ -240,7 +270,9 @@ def calc_pt_jpl_constraints(
     f_wet = np.power(np.clip(rh, 0.0, 1.0), 4.0)
 
     # Green canopy fraction
-    f_g = np.clip(f_apar / f_ipar if f_ipar > 0 else 0.5, 0.0, 1.0)
+    if f_ipar <= 0:
+        raise ValueError("f_ipar must be > 0; vegetation fraction is unavailable without it")
+    f_g = np.clip(f_apar / f_ipar, 0.0, 1.0)
 
     # Temperature constraint
     f_T = np.exp(-1.0 * (((t_air - t_opt) / max(1.0, t_opt)) ** 2))
@@ -249,9 +281,11 @@ def calc_pt_jpl_constraints(
     if theta_root is not None:
         # Biophysical throttling by available root-zone water: (theta - theta_wp) / (theta_fc - theta_wp)
         denom = max(0.01, theta_fc - theta_wp)
-        f_M = np.clip((theta_root - theta_wp) / denom, 0.10, 1.0)
+        f_M = np.clip((theta_root - theta_wp) / denom, 0.0, 1.0)
     else:
-        f_M = np.clip(f_apar / 1.0, 0.10, 1.0)
+        # No soil-moisture input: fall back to fAPAR alone. This is a
+        # declared approximation, not a moisture measurement.
+        f_M = np.clip(f_apar / 1.0, 0.0, 1.0)
 
     # Soil moisture constraint for bare soil evaporation
     vpd = sat_vp * (1.0 - np.clip(rh, 0.0, 1.0))
@@ -410,8 +444,8 @@ def calc_esi(et_a: float, pet: float) -> float:
     0.50 <= ESI < 0.75: Mild to moderate water stress
     ESI < 0.40: Severe stomatal closure & impending cavitation
     """
-    if pet <= 0:
-        return 1.0
+    if pet is None or pet <= 0:
+        raise ValueError("ESI is unavailable without a positive PET input")
     return float(np.clip(et_a / pet, 0.0, 1.0))
 
 # ------------------------------------------------------------------------------
@@ -422,28 +456,35 @@ def check_flash_drought_alert(
     esi_t_minus_7: float,
     gdd_accum: float,
     gdd_maturity: float,
-    alert_threshold: float = -0.15
+    alert_threshold: float = FLASH_DROUGHT_DELTA_ESI_THRESHOLD
 ) -> Tuple[bool, float]:
     """
-    Detects flash drought stress collapse velocity:
-    Delta ESI_7d = ESI_t - ESI_t-7
-    An alert is triggered when Delta ESI_7d < -0.15 AND the crop is NOT in its natural
-    end-of-season senescence stage (GDD < 0.95 * GDD_maturity).
+    Flash-drought heuristic: Delta ESI_7d = ESI_t - ESI_t-7.
+    Alert when Delta ESI_7d < threshold (default -0.15, uncalibrated) AND
+    the crop is not in end-of-season senescence (GDD < 0.95 * GDD_maturity).
+    Both ESI values must be real observations/estimates supplied by the
+    caller; this function must never be fed an invented prior ESI.
     """
+    for name, val in (("esi_t", esi_t), ("esi_t_minus_7", esi_t_minus_7)):
+        if val is None or not (0.0 <= val <= 1.0):
+            raise ValueError(f"{name} must be within [0, 1], got {val!r}")
+    if gdd_maturity is None or gdd_maturity <= 0:
+        raise ValueError("gdd_maturity must be > 0 to assess senescence")
     delta_esi_7d = esi_t - esi_t_minus_7
-    is_not_senescing = gdd_accum < (0.95 * gdd_maturity)
+    is_not_senescing = gdd_accum < (SENESCENCE_GDD_FRACTION * gdd_maturity)
     is_alert = (delta_esi_7d < alert_threshold) and is_not_senescing
     return bool(is_alert), float(delta_esi_7d)
 
 # ------------------------------------------------------------------------------
 # EQUATION 13: Canopy Fever Anomaly (Delta T_c = T_canopy - T_baseline)
 # ------------------------------------------------------------------------------
-def calc_canopy_fever_anomaly(t_canopy: float, t_air: float, t_baseline_delta: float = -2.5) -> float:
+def calc_canopy_fever_anomaly(t_canopy: float, t_air: float, t_baseline_delta: float = UNSTRESSED_CANOPY_AIR_DELTA_C) -> float:
     """
     Computes transpirational thermal fever anomaly:
     Delta T_c = T_canopy - (T_air + t_baseline_delta)
-    A healthy, actively transpiring crop canopy is typically 2 to 3°C cooler than ambient air.
-    When stomata close, evaporative cooling stops and the canopy develops a fever of +2 to +8°C.
+    t_baseline_delta is a declared assumption (default -2.5 C), not a
+    measured unstressed baseline for this field/crop. Both temperatures
+    must be supplied by the caller; never derive t_canopy from ESI.
     """
     t_baseline = t_air + t_baseline_delta
     fever = t_canopy - t_baseline
@@ -464,103 +505,131 @@ def calc_prescriptive_irrigation(
     Depth (mm) = max(0, theta_fc - theta_current) * Z_r (m) * 1000 mm/m
     Volume (m^3) = (Depth / 1000 m) * (Area_ha * 10000 m^2/ha)
     """
+    if not (0.0 <= theta_current <= 1.0) or not (0.0 < theta_fc <= 1.0):
+        raise ValueError("theta values must be volumetric fractions in (0, 1]")
+    if z_r <= 0 or area_ha <= 0:
+        raise ValueError("z_r and area_ha must be positive")
     moisture_deficit = max(0.0, theta_fc - theta_current)
     depth_mm = moisture_deficit * z_r * 1000.0
     volume_m3 = (depth_mm / 1000.0) * (area_ha * 10000.0)
     return float(depth_mm), float(volume_m3)
 
 # ------------------------------------------------------------------------------
-# EQUATION 15: Closed-Loop Soil Probing & Probabilistic Diagnostic (Xi_soil_error)
-# Evaluated at the Next-Available Satellite Overpass Window (2 to 5 Days Revisit)
+# Soil-limitation heuristic scores (uncalibrated; requires a real observed
+# post-irrigation delta-ESI, otherwise unavailable). Not probabilities.
 # ------------------------------------------------------------------------------
 def calc_closed_loop_soil_error(
     delta_esi_observed: Optional[float] = None,
     delta_esi_predicted: float = 0.25,
-    overpass_days: float = 3.0,           # Realistic satellite revisit window (HLS / ECOSTRESS)
-    cumulative_pet_overpass_mm: float = 18.0, # Cumulative atmospheric demand measured by NASA POWER
+    overpass_days: float = 3.0,
+    cumulative_pet_overpass_mm: float = 18.0,
     dissipation_rate_cm_hr: Optional[float] = None,
     normal_ksat_cm_hr: float = 2.5,
-    eta_irr: float = 0.85,               # Distribution uniformity / application efficiency
-    ec_e_dsm: float = 1.8,               # Saturated soil paste salinity (dS/m)
-    surface_evap_loss_frac: float = 0.12, # Evaporative canopy interception / surface loss
+    eta_irr: float = 0.85,
+    ec_e_dsm: float = 1.8,
+    surface_evap_loss_frac: float = 0.12,
     root_zone_depth_cm: float = 120.0,
     delta_esi_observed_48h: Optional[float] = None
 ) -> Dict[str, Any]:
     """
-    Probes subsurface physical barriers, osmotic salinity constraints, and irrigation uniformity
-    by comparing observed post-irrigation ESI recovery at the next satellite overpass (2 to 5 days)
-    against the expected biophysical recovery model compensated by cumulative NASA POWER atmospheric demand:
-    Xi_soil_error = Delta ESI_observed / Delta ESI_predicted
-    """
-    obs = delta_esi_observed_48h if delta_esi_observed_48h is not None else (delta_esi_observed if delta_esi_observed is not None else 0.15)
-    if delta_esi_predicted <= 0:
-        xi_error = 1.0
-    else:
-        # Calibrated by overpass atmospheric evaporative load
-        atm_correction = float(np.clip(cumulative_pet_overpass_mm / max(5.0, overpass_days * 6.0), 0.70, 1.30))
-        xi_error = float(np.clip((obs / delta_esi_predicted) * atm_correction, 0.0, 2.0))
+    Heuristic soil-limitation scores from a REAL observed post-irrigation
+    ESI recovery. If no observed delta-ESI is supplied, the diagnostic is
+    unavailable (all values None) -- it must never be run on invented
+    deltas, which previously manufactured hardpan diagnoses.
 
-    # 1. Expected recovery efficiency factor under normal hydraulics:
+    The breakdown values are uncalibrated relative scores that sum to 1;
+    they are NOT probabilities. Hardpan depth cannot be inferred from ESI
+    and is always None here; confirming compaction needs a penetrometer or
+    soil pit. Defaults (predicted delta 0.25, EC 1.8, efficiency 0.85,
+    evaporation loss 0.12, Ksat 2.5) are declared assumptions, echoed in
+    the returned "assumptions" dict.
+    """
+    assumptions = {
+        "delta_esi_predicted": delta_esi_predicted,
+        "overpass_days": overpass_days,
+        "cumulative_pet_overpass_mm": cumulative_pet_overpass_mm,
+        "normal_ksat_cm_hr": normal_ksat_cm_hr,
+        "eta_irr": eta_irr,
+        "ec_e_dsm": ec_e_dsm,
+        "surface_evap_loss_frac": surface_evap_loss_frac,
+        "root_zone_depth_cm": root_zone_depth_cm,
+    }
+    obs = delta_esi_observed_48h if delta_esi_observed_48h is not None else delta_esi_observed
+    if obs is None:
+        return {
+            "status": "unavailable",
+            "reason": "no observed post-irrigation delta-ESI supplied; soil diagnosis cannot be inferred",
+            "xi_soil_error": None,
+            "hardpan_detected": None,
+            "hardpan_status": "unavailable",
+            "hardpan_depth_cm": None,
+            "compaction_ratio": None,
+            "diagnostic_breakdown": {
+                "hardpan_compaction_score": None,
+                "salinity_limitation_score": None,
+                "irrigation_nonuniformity_score": None,
+            },
+            "primary_limiting_factor": None,
+            "recommendation": "غير متاح: يلزم رصد فعلي لاستجابة ESI بعد رية معلومة، وتأكيد أي طبقة صماء بقياس ميداني (بنترمتر/حفرة تربة).",
+            "calibrated": False,
+            "assumptions": assumptions,
+        }
+    if delta_esi_predicted <= 0:
+        raise ValueError("delta_esi_predicted must be > 0")
+    atm_correction = float(np.clip(cumulative_pet_overpass_mm / max(5.0, overpass_days * 6.0), 0.70, 1.30))
+    xi_error = float(np.clip((obs / delta_esi_predicted) * atm_correction, 0.0, 2.0))
+
     application_factor = eta_irr * (1.0 - surface_evap_loss_frac)
-    
-    # 2. Compaction ratio
-    compaction_ratio = 1.0
+
     if dissipation_rate_cm_hr is not None and normal_ksat_cm_hr > 0:
         compaction_ratio = float(np.clip(dissipation_rate_cm_hr / normal_ksat_cm_hr, 0.05, 2.0))
     else:
         compaction_ratio = float(np.clip(xi_error / max(0.1, application_factor), 0.1, 1.0))
 
-    # 3. Probabilistic Diagnostic Breakdown:
-    # A) Irrigation non-uniformity probability:
-    prob_nonuniformity = float(np.exp(-((xi_error - application_factor) ** 2) / (2.0 * (0.18 ** 2))))
-    
-    # B) Subsoil hardpan / mechanical compaction probability:
+    # Uncalibrated relative scores (NOT probabilities, no forced floors).
+    score_nonuniformity = float(np.exp(-((xi_error - application_factor) ** 2) / (2.0 * (0.18 ** 2))))
     hardpan_severity = max(0.0, 0.70 - xi_error) / 0.70
     dissipation_deficit = max(0.0, 1.0 - compaction_ratio)
-    prob_hardpan = float(np.clip(hardpan_severity * 0.60 + dissipation_deficit * 0.40, 0.0, 1.0))
-    if compaction_ratio < 0.40 and xi_error < 0.60:
-        prob_hardpan = max(prob_hardpan, 0.75)
-
-    # C) Osmotic salinity limitation probability:
+    score_hardpan = float(np.clip(hardpan_severity * 0.60 + dissipation_deficit * 0.40, 0.0, 1.0))
     salinity_stress = max(0.0, (ec_e_dsm - 2.5) / 5.0)
-    prob_salinity = float(np.clip(salinity_stress * (1.0 - min(1.0, xi_error)), 0.0, 1.0))
+    score_salinity = float(np.clip(salinity_stress * (1.0 - min(1.0, xi_error)), 0.0, 1.0))
 
-    # Normalize diagnostic probabilities to sum to 1.0
-    total_prob = prob_hardpan + prob_salinity + prob_nonuniformity
-    if total_prob > 0:
-        norm_hardpan = float(round(prob_hardpan / total_prob, 3))
-        norm_salinity = float(round(prob_salinity / total_prob, 3))
-        norm_nonuniformity = float(round(prob_nonuniformity / total_prob, 3))
+    total = score_hardpan + score_salinity + score_nonuniformity
+    if total > 0:
+        norm_hardpan = float(round(score_hardpan / total, 3))
+        norm_salinity = float(round(score_salinity / total, 3))
+        norm_nonuniformity = float(round(score_nonuniformity / total, 3))
     else:
-        norm_hardpan, norm_salinity, norm_nonuniformity = 0.1, 0.1, 0.8
+        norm_hardpan = norm_salinity = norm_nonuniformity = None
 
-    # Hardpan detected only if its probability is significant (>= 0.45 or prob_hardpan >= 0.65)
-    hardpan_detected = bool(norm_hardpan >= 0.45 or (prob_hardpan >= 0.65))
-    hardpan_depth_cm = float(round(min(60.0, max(25.0, root_zone_depth_cm * xi_error)), 1)) if hardpan_detected else None
-
-    # Primary limiting factor determination
     breakdown = {
-        "hardpan_compaction_prob": norm_hardpan,
-        "salinity_limitation_prob": norm_salinity,
-        "irrigation_nonuniformity_prob": norm_nonuniformity
+        "hardpan_compaction_score": norm_hardpan,
+        "salinity_limitation_score": norm_salinity,
+        "irrigation_nonuniformity_score": norm_nonuniformity,
     }
-    primary_factor = max(breakdown, key=breakdown.get)
+    primary_factor = max(breakdown, key=lambda k: breakdown[k] if breakdown[k] is not None else -1.0)
+    hardpan_suspected = bool(norm_hardpan is not None and norm_hardpan >= 0.45)
 
-    if primary_factor == "hardpan_compaction_prob" and hardpan_detected:
-        rec = f"Subsoil compaction detected at ~{hardpan_depth_cm}cm. Deep ripping (>55cm) or taproot bio-drilling recommended."
-    elif primary_factor == "salinity_limitation_prob":
-        rec = f"Osmotic salinity limitation detected (EC_e = {ec_e_dsm:.1f} dS/m). Leaching fraction irrigation required."
+    if primary_factor == "hardpan_compaction_score" and hardpan_suspected:
+        rec = ("يُشتبه في طبقة مدمجة (مؤشر غير معاير، بلا عمق مستنتج). "
+               "يلزم تأكيد ميداني بالبنترمتر أو حفرة تربة قبل أي حرث عميق.")
+    elif primary_factor == "salinity_limitation_score":
+        rec = f"مؤشر غير معاير يرجّح قيد ملوحة (EC_e المفترض/المُدخل = {ec_e_dsm:.1f} dS/m). يلزم تحليل تربة قبل قرار الغسيل."
     else:
-        rec = f"Irrigation distribution non-uniformity ({norm_nonuniformity*100:.0f}% confidence). Inspect nozzles, drip lines, and operating pressure."
+        rec = "مؤشر غير معاير يرجّح عدم انتظام توزيع الري. افحص النقاطات/الخطوط وضغط التشغيل ميدانيًا."
 
     return {
+        "status": "estimated_uncalibrated",
         "xi_soil_error": float(round(xi_error, 3)),
-        "hardpan_detected": hardpan_detected,
-        "hardpan_depth_cm": hardpan_depth_cm,
+        "hardpan_detected": hardpan_suspected,
+        "hardpan_status": "suspected_uncalibrated" if hardpan_suspected else "not_indicated",
+        "hardpan_depth_cm": None,
         "compaction_ratio": float(round(compaction_ratio, 3)),
         "diagnostic_breakdown": breakdown,
         "primary_limiting_factor": primary_factor,
-        "recommendation": rec
+        "recommendation": rec,
+        "calibrated": False,
+        "assumptions": assumptions,
     }
 
 # ------------------------------------------------------------------------------
@@ -578,7 +647,10 @@ def build_field_memory_state(
     leaching_fraction: float = 0.15
 ) -> Dict[str, Any]:
     """
-    Constructs the 10-year cumulative agro-ecological state vector F_state:
+    Builds a state summary ONLY from caller-supplied history values.
+    It does not fetch or fabricate any multi-year record; empty ESI history
+    yields s_freq=None, and hardpan depth is never inferred (always None).
+    Salinity bands below are uncalibrated heuristics.
     1. Phi_carryover: Available water fraction carried over from preceding seasons
     2. S_freq: 10-year climatic drought frequency (fraction of days with ESI < 0.40)
     3. H_accum: 10-year accumulated heat load (degree-days above base temperature)
@@ -594,7 +666,7 @@ def build_field_memory_state(
         stress_days = sum(1 for e in esi_history if e < 0.40)
         s_freq = float(stress_days / len(esi_history))
     else:
-        s_freq = 0.25
+        s_freq = None
 
     # Salinity Risk Assessment
     if ec_e_dsm > 6.0 or (ec_e_dsm > 4.0 and leaching_fraction < 0.10):
@@ -606,11 +678,12 @@ def build_field_memory_state(
 
     return {
         "phi_carryover": float(round(phi_carryover, 3)),
-        "s_freq": float(round(s_freq, 3)),
+        "s_freq": (float(round(s_freq, 3)) if s_freq is not None else None),
         "heat_accum": float(round(heat_load_accum, 1)),
         "xi_soil_error": float(round(xi_soil_error, 3)),
         "hardpan_detected": bool(xi_soil_error < 0.70),
-        "hardpan_depth_cm": 45.0 if xi_soil_error < 0.70 else None,
+        "hardpan_status": "suspected_uncalibrated" if xi_soil_error < 0.70 else "not_indicated",
+        "hardpan_depth_cm": None,
         "salinity_ec_e_dsm": float(round(ec_e_dsm, 2)),
         "salinity_risk_level": salinity_level,
         "prev_crop": prev_crop
@@ -692,7 +765,7 @@ def simulate_fao56_daily_balance(
         # Irrigation management: manual schedule or autonomous MAD trigger
         irr_today = applied_irrigation[t]
         if auto_irrigate and irr_today <= 0.0 and dr_curr >= raw_t:
-            # Trigger irrigation replenishing root zone plus 10% leaching fraction
+            # Simulation-only trigger (auto_irrigate): refill + declared 10% leaching assumption
             irr_today = min(taw_t, dr_curr * 1.10)
             applied_irrigation[t] = irr_today
 
@@ -713,32 +786,24 @@ def simulate_fao56_daily_balance(
     }
 
 # ------------------------------------------------------------------------------
-# EQUATION 18: Stewart Water-Yield Production Function & Failure Risk
+# Stewart / FAO-33 water-yield relation (pure form; no failure probability)
 # ------------------------------------------------------------------------------
 def calc_stewart_yield(sum_eta: float, sum_etc: float, ky: float) -> Tuple[float, float]:
     """
-    Enhanced Stewart / Jensen Phenology-Coupled Water-Yield Function:
-    (1 - Ya / Ym) = Ky * Deficit_effective
-    Where Deficit_effective incorporates non-linear flowering sensitivity escalation
-    when water deficit exceeds 20% (Jensen anthesis cavitation vulnerability).
+    Stewart / FAO-33 water-yield relation, unmodified:
+        1 - Ya/Ym = Ky * (1 - ETa/ETc)
+    Returns (yield_ratio, yield_loss_percent) where the second value is the
+    deterministic loss share (1 - yield_ratio) * 100. It is NOT a failure
+    probability; no calibrated failure-risk model exists in this codebase.
+    (The previous flowering-stress amplifier and logistic "failure risk"
+    were invented and have been removed.)
     """
-    water_deficit = max(0.0, 1.0 - (sum_eta / sum_etc)) if sum_etc > 0 else 0.0
-    if water_deficit > 0.20:
-        flowering_stress_amplifier = 1.0 + 1.25 * ((water_deficit - 0.20) ** 1.3)
-        effective_deficit = water_deficit * flowering_stress_amplifier
-    else:
-        effective_deficit = water_deficit
-
-    yield_ratio = 1.0 - ky * effective_deficit
-    yield_ratio = float(np.clip(yield_ratio, 0.10, 1.0))
-
-    # Continuous logistic failure risk function
-    if yield_ratio < 0.70:
-        failure_risk = float(np.clip(5.0 + ((0.70 - yield_ratio) / 0.35) * 90.0, 5.0, 95.0))
-    else:
-        failure_risk = float(np.clip(5.0 * (0.90 / max(0.70, yield_ratio)), 3.0, 8.0))
-
-    return float(round(yield_ratio, 3)), float(round(failure_risk, 1))
+    if sum_etc is None or sum_etc <= 0:
+        raise ValueError("sum_etc must be > 0")
+    water_deficit = max(0.0, 1.0 - (sum_eta / sum_etc))
+    yield_ratio = float(np.clip(1.0 - ky * water_deficit, 0.0, 1.0))
+    yield_loss_percent = float(round((1.0 - yield_ratio) * 100.0, 1))
+    return float(round(yield_ratio, 3)), yield_loss_percent
 
 # ------------------------------------------------------------------------------
 # EQUATION 19: Structural Soil Health Index (SHI)
@@ -753,9 +818,10 @@ def calc_soil_health_index(
     w_root: float = 0.25
 ) -> float:
     """
-    Quantifies multi-seasonal soil regenerative capital:
-    Combines biological N-fixation (+delta_N), organic carbon residue,
-    deep bio-drilling root penetration (Z_r,max), and pest cycle disruption.
+    UNCALIBRATED heuristic index (hand-chosen weights/normalizers:
+    150 kg N/ha, 5 t/ha residue, 2 m root depth, pest penalty 0.20).
+    It is not a measured soil-health score and must be labelled as an
+    uncalibrated index wherever displayed.
     """
     score_raw = (
         (w_n * (delta_n_bio / 150.0)) +
@@ -763,9 +829,9 @@ def calc_soil_health_index(
         (w_root * (z_r_max / 2.0)) -
         (0.20 * p_pest)
     )
-    # Sigmoidal normalization to [10, 98]
+    # Sigmoidal normalization to (0, 100); no artificial floor.
     shi = 100.0 / (1.0 + np.exp(-3.0 * (score_raw - 0.50)))
-    return float(np.clip(shi, 10.0, 98.0))
+    return float(np.clip(shi, 0.0, 100.0))
 
 # ------------------------------------------------------------------------------
 # EQUATION 20: Dynamic TOPSIS Optimization Solver
@@ -829,7 +895,7 @@ def calc_daily_gdd(t_max: float, t_min: float, t_base: float, t_cutoff: float = 
     return float(max(0.0, t_mean - t_base))
 
 # ------------------------------------------------------------------------------
-# EQUATION 22: FAO AquaCrop Transpiration-to-Biomass Production Function
+# AquaCrop-style biomass equation only (not an AquaCrop/DSSAT run)
 # ------------------------------------------------------------------------------
 def calc_aquacrop_biomass(
     wp_star: float,
@@ -838,16 +904,17 @@ def calc_aquacrop_biomass(
     f_salinity: float = 1.0
 ) -> float:
     """
-    FAO AquaCrop law of biomass accumulation (Steduto et al., 2009; Raes et al., 2012):
-    B = (WP* / 100) * Sum(Tr_a / ET_o) * f_temp * f_salinity
-    Returns aboveground dry biomass in ton/ha.
-    WP* is normalized water productivity (g/m^2). 1 g/m^2 = 0.01 ton/ha.
+    Single AquaCrop-style biomass equation (Steduto et al., 2009):
+    B = (WP* / 100) * Sum(Tr_a / ET_o) * f_temp * f_salinity  [ton/ha]
+    This is NOT an AquaCrop (or DSSAT) simulation run: no canopy cover,
+    phenology, or soil-water balance is simulated here, and every input
+    (WP*, cumulative Tr/ET0, stress factors) must be supplied by the caller.
     """
     biomass_ton_ha = (wp_star / 100.0) * sum_tr_et0 * f_temp * f_salinity
-    return float(max(0.1, biomass_ton_ha))
+    return float(max(0.0, biomass_ton_ha))
 
 # ------------------------------------------------------------------------------
-# EQUATION 23: AquaCrop Pollination Heat-Shock & Adjusted Harvest Index
+# Heat-adjusted harvest index (uncalibrated heuristic)
 # ------------------------------------------------------------------------------
 def calc_harvest_index_heat_adjusted(
     hi_base: float,
@@ -857,7 +924,8 @@ def calc_harvest_index_heat_adjusted(
     f_water_stress_flowering: float = 1.0
 ) -> Tuple[float, float, float]:
     """
-    FAO AquaCrop Anthesis Heat Sterilization & Adjusted Harvest Index (HI_adj):
+    Heat-adjusted harvest index heuristic (k_sterility default 0.035 is an
+    uncalibrated assumption, not a crop-calibrated AquaCrop parameter):
     If T_max,flowering > T_crit,flowering:
         f_heat = max(0.10, 1.0 - k_sterility * (T_max,flowering - T_crit,flowering)**2)
     HI_adj = HI_base * f_water_stress_flowering * f_heat
@@ -875,7 +943,9 @@ def calc_harvest_index_heat_adjusted(
     return hi_adj, float(f_heat), yield_reduction_factor
 
 # ------------------------------------------------------------------------------
-# EQUATION 24: Dual Soil Erosion Risk Index (Water RUSLE & Wind WEQ Proxy)
+# Dual erosion proxy (RUSLE-style water + wind threshold). No GPM/IMERG
+# data is ingested anywhere in this codebase; rainfall inputs are the
+# caller's responsibility and every default below is a declared assumption.
 # ------------------------------------------------------------------------------
 def calc_dual_soil_erosion_index(
     precip_annual_mm: float,
@@ -891,17 +961,18 @@ def calc_dual_soil_erosion_index(
     u_threshold_ms: float = 4.5           # Threshold wind speed for saltation / sand detachment
 ) -> Dict[str, Any]:
     """
-    Computes dual topsoil erosion risk across arid and semi-arid agro-ecosystems:
-    1. Water Erosion (RUSLE + NASA GPM IMERG 30-min burst intensity):
-       A_water = R * K * LS * C * P  (tons / ha / year)
-    2. Wind Erosion (WEQ Proxy driven by NASA POWER wind speed and HLS cover):
-       Friction excess is physically zero if u_wind <= u_threshold.
-       When u_wind > u_threshold:
-       E_wind = max(0, (u_wind - u_threshold) / u_threshold)^3 * (1 - fc) * exp(-0.25 * residue) * K_wind
+    Uncalibrated erosion proxy. A_water = R * K * LS * C * P with R from a
+    simple annual-precipitation relation scaled by a caller-supplied burst
+    intensity ratio (NOT GPM IMERG; no satellite rainfall is fetched).
+    Wind term is zero at/below the saltation threshold. Texture-class K
+    factors and all parameter defaults are declared assumptions, echoed in
+    the returned "assumptions" dict; treat outputs as relative screening
+    values, not measured soil loss.
     """
     # 1. WATER EROSION (RUSLE)
-    p_eff = max(10.0, float(precip_annual_mm))
-    i30_ratio = float(np.clip(i30_burst_mm_hr / 25.0, 0.40, 3.50))
+    p_eff = max(0.0, float(precip_annual_mm))
+    # No burst-intensity input (<=0) => neutral multiplier 1.0, declared below.
+    i30_ratio = float(np.clip(i30_burst_mm_hr / 25.0, 0.0, 3.50)) if i30_burst_mm_hr and i30_burst_mm_hr > 0 else 1.0
     r_factor = 0.0483 * (p_eff ** 1.25) * i30_ratio
 
     st = soil_type.lower()
@@ -925,9 +996,9 @@ def calc_dual_soil_erosion_index(
     ls_factor = float(np.clip(ls_factor, 0.1, 10.0))
 
     a_water = r_factor * k_water * ls_factor * crop_cover_c_factor * support_p_factor
-    a_water = float(np.clip(a_water, 0.001, 120.0))
+    a_water = float(np.clip(a_water, 0.0, 120.0))
     a_water_bare = r_factor * k_water * ls_factor * 1.0 * 1.0
-    water_reduction_pct = float(np.clip(((a_water_bare - a_water) / max(0.001, a_water_bare)) * 100.0, 0.0, 99.0))
+    water_reduction_pct = float(np.clip(((a_water_bare - a_water) / a_water_bare) * 100.0, 0.0, 99.0)) if a_water_bare > 0 else None
 
     # 2. WIND EROSION (WEQ Proxy)
     # Strictly zero wind erosion on calm days where wind speed is below threshold (u_wind <= u_threshold)
@@ -941,22 +1012,36 @@ def calc_dual_soil_erosion_index(
 
     # Baseline bare wind loss (fc = 0.0, residue = 0.0)
     a_wind_bare = friction_excess * 1.0 * 1.0 * k_wind * 2.5
-    wind_reduction_pct = float(np.clip(((a_wind_bare - a_wind) / max(0.001, a_wind_bare)) * 100.0, 0.0, 99.0)) if a_wind_bare > 0 else 99.0
+    wind_reduction_pct = float(np.clip(((a_wind_bare - a_wind) / a_wind_bare) * 100.0, 0.0, 99.0)) if a_wind_bare > 0 else None
 
     total_soil_loss = a_water + a_wind
     total_bare_loss = a_water_bare + a_wind_bare
-    total_reduction_pct = float(np.clip(((total_bare_loss - total_soil_loss) / max(0.001, total_bare_loss)) * 100.0, 0.0, 99.0))
+    total_reduction_pct = float(np.clip(((total_bare_loss - total_soil_loss) / total_bare_loss) * 100.0, 0.0, 99.0)) if total_bare_loss > 0 else None
 
     return {
         "annual_soil_loss_ton_ha": float(round(total_soil_loss, 3)),
         "annual_water_loss_ton_ha": float(round(a_water, 3)),
         "annual_wind_loss_ton_ha": float(round(a_wind, 3)),
         "baseline_bare_loss_ton_ha": float(round(total_bare_loss, 3)),
-        "erosion_reduction_vs_bare_pct": float(round(total_reduction_pct, 1)),
-        "water_erosion_reduction_pct": float(round(water_reduction_pct, 1)),
-        "wind_erosion_reduction_pct": float(round(wind_reduction_pct, 1)),
+        "erosion_reduction_vs_bare_pct": (float(round(total_reduction_pct, 1)) if total_reduction_pct is not None else None),
+        "water_erosion_reduction_pct": (float(round(water_reduction_pct, 1)) if water_reduction_pct is not None else None),
+        "wind_erosion_reduction_pct": (float(round(wind_reduction_pct, 1)) if wind_reduction_pct is not None else None),
         "wind_friction_excess": float(round(friction_excess, 4)),
-        "r_factor_gpm_imerg": float(round(r_factor, 2)),
+        "r_factor_estimated": float(round(r_factor, 2)),
+        "rainfall_source": "caller_supplied_not_gpm_imerg",
+        "calibrated": False,
+        "assumptions": {
+            "u_wind_ms": u_wind_ms,
+            "fc_vegetative_cover": fc_vegetative_cover,
+            "residue_biomass_ton_ha": residue_biomass_ton_ha,
+            "soil_type": soil_type,
+            "slope_pct": slope_pct,
+            "slope_length_m": slope_length_m,
+            "crop_cover_c_factor": crop_cover_c_factor,
+            "support_p_factor": support_p_factor,
+            "u_threshold_ms": u_threshold_ms,
+            "i30_multiplier": i30_ratio,
+        },
         "k_water_erodibility": k_water,
         "k_wind_erodibility": k_wind,
         "ls_topographic_factor": float(round(ls_factor, 3))
@@ -972,6 +1057,8 @@ def calc_rusle_soil_erosion(
     crop_cover_c_factor: float = 0.12,
     support_p_factor: float = 0.75
 ) -> Dict[str, Any]:
+    # Wind/cover/residue are not inputs of this alias; the values below are
+    # declared assumptions surfaced in the result's "assumptions" dict.
     return calc_dual_soil_erosion_index(
         precip_annual_mm=precip_annual_mm,
         i30_burst_mm_hr=i30_burst_mm_hr,
@@ -986,7 +1073,7 @@ def calc_rusle_soil_erosion(
     )
 
 # ------------------------------------------------------------------------------
-# 25. Field Intelligence Score (4 Decomposed Pillars - 0 to 100)
+# 25. Field index (uncalibrated heuristic, 4 pillars, 0-100)
 # ------------------------------------------------------------------------------
 def calc_field_intelligence_score(
     ndvi: float,
@@ -1004,86 +1091,68 @@ def calc_field_intelligence_score(
     mean_temp_anomaly_c: float = 0.0
 ) -> Dict[str, Any]:
     """
-    Computes a transparent, fully explainable Field Intelligence Score (0 to 100),
-    decomposed into 4 balanced biophysical pillars (25 points each).
+    UNCALIBRATED heuristic index (0-100) with hand-chosen pillar weights.
+    It is not a measured field-health score. Callers must only invoke it
+    with real supplied inputs and must label it "مؤشر غير معاير" in the UI.
+    No score floors: a bad field can score near zero.
     """
-    # Pillar 1: Vegetation Health (0 - 25 pts)
-    # Evaluates photosynthetic vigor and fractional foliage coverage
     veg_ratio = np.clip((ndvi - 0.15) / 0.65, 0.0, 1.0) * 0.5 + np.clip(fc / 0.85, 0.0, 1.0) * 0.5
     veg_score = float(round(veg_ratio * 25.0, 1))
 
-    # Pillar 2: Water Stress & Canopy Transpiration (0 - 25 pts)
-    # Higher ESI is healthy; high canopy fever penalizes score
     fever_penalty = np.clip(max(0.0, canopy_fever_c) / 6.0, 0.0, 1.0)
     water_ratio = (np.clip(esi, 0.0, 1.0) * 0.7) + ((1.0 - fever_penalty) * 0.3)
     water_score = float(round(water_ratio * 25.0, 1))
 
-    # Pillar 3: Soil Conditions & Rootability (0 - 25 pts)
-    # Salinity penalty above 2.0 dS/m, hardpan penalty of 6 pts, SOC bonus
     salinity_ratio = max(0.0, 1.0 - (max(0.0, ec_salinity_dsm - 1.5) / 6.0))
     hardpan_pts = 0.0 if hardpan_detected else 6.0
     soc_pts = min(6.0, (soc_g_kg / 15.0) * 6.0)
-    soil_score = float(round((salinity_ratio * 13.0) + hardpan_pts + soc_pts, 1))
-    soil_score = min(25.0, max(2.0, soil_score))
+    soil_score = float(round(min(25.0, max(0.0, (salinity_ratio * 13.0) + hardpan_pts + soc_pts)), 1))
 
-    # Pillar 4: Climate Resilience & Flash Drought Vulnerability (0 - 25 pts)
-    # Penalizes historical shock frequency and thermal anomalies
     drought_penalty = min(12.0, flash_drought_count_3yr * 3.5)
     heat_penalty = min(6.0, max(0.0, mean_temp_anomaly_c) * 2.0)
-    climate_score = float(round(max(4.0, 25.0 - drought_penalty - heat_penalty), 1))
+    climate_score = float(round(max(0.0, 25.0 - drought_penalty - heat_penalty), 1))
 
-    total_score = float(round(veg_score + water_score + soil_score + climate_score, 1))
-    total_score = float(np.clip(total_score, 0.0, 100.0))
+    total_score = float(np.clip(round(veg_score + water_score + soil_score + climate_score, 1), 0.0, 100.0))
 
     if total_score >= 82.0:
-        grade_ar, grade_en = "ممتاز — توازن بيولوجي وإنتاجي فائق", "Excellent — High Ecological & Productive Balance"
-        color = "green"
+        band_ar, band_en, color = "نطاق مرتفع للمؤشر (غير معاير)", "High index band (uncalibrated)", "green"
     elif total_score >= 65.0:
-        grade_ar, grade_en = "جيد — مؤشرات مستقرة مع إجهاد طفيف", "Good — Stable Indicators with Minor Stress"
-        color = "emerald"
+        band_ar, band_en, color = "نطاق متوسط-مرتفع للمؤشر (غير معاير)", "Mid-high index band (uncalibrated)", "emerald"
     elif total_score >= 48.0:
-        grade_ar, grade_en = "متوسط — إجهاد مائي أو ملوحة تتطلب تدخل", "Moderate — Water Stress or Salinity Intervention Required"
-        color = "amber"
+        band_ar, band_en, color = "نطاق متوسط للمؤشر (غير معاير)", "Mid index band (uncalibrated)", "amber"
     else:
-        grade_ar, grade_en = "حرج — إنذار مبكر بتدهور المحصول", "Critical — Early Warning of Crop Deterioration"
-        color = "red"
+        band_ar, band_en, color = "نطاق منخفض للمؤشر (غير معاير)", "Low index band (uncalibrated)", "red"
 
     return {
         "overall_score": total_score,
-        "grade_ar": grade_ar,
-        "grade_en": grade_en,
+        "index_type": "uncalibrated_heuristic",
+        "calibrated": False,
+        "grade_ar": band_ar,
+        "grade_en": band_en,
         "status_color": color,
         "pillars": {
-            "vegetation_health": {
-                "score": veg_score,
-                "max": 25.0,
-                "description_ar": "صحة المجموع الخضري وكثافة الغطاء النباتي (NDVI/SAVI)",
-                "description_en": "Photosynthetic vigor and fractional vegetation cover"
-            },
-            "water_stress": {
-                "score": water_score,
-                "max": 25.0,
-                "description_ar": "كفاءة التبريد بالبخر ومؤشر الإجهاد المائي (ESI)",
-                "description_en": "Transpirational cooling efficiency and evaporative stress index"
-            },
-            "soil_conditions": {
-                "score": soil_score,
-                "max": 25.0,
-                "description_ar": "ملوحة التربة وجودة الصرف والمادة العضوية",
-                "description_en": "Soil salinity, root-zone drainage, and organic carbon"
-            },
-            "climate_resilience": {
-                "score": climate_score,
-                "max": 25.0,
-                "description_ar": "مقاومة نوبات الجفاف الومضي والصدمات الحرارية",
-                "description_en": "Resilience to flash droughts and extreme thermal drift"
-            }
-        }
+            "vegetation_health": {"score": veg_score, "max": 25.0,
+                "description_ar": "مكوّن الغطاء النباتي من NDVI وfc المُدخلين",
+                "description_en": "Vegetation component from supplied NDVI and fc"},
+            "water_stress": {"score": water_score, "max": 25.0,
+                "description_ar": "مكوّن الإجهاد المائي من ESI وحمى الكانوبي المُدخلين",
+                "description_en": "Water-stress component from supplied ESI and canopy fever"},
+            "soil_conditions": {"score": soil_score, "max": 25.0,
+                "description_ar": "مكوّن التربة من الملوحة والمادة العضوية المُدخلين",
+                "description_en": "Soil component from supplied salinity and SOC"},
+            "climate_resilience": {"score": climate_score, "max": 25.0,
+                "description_ar": "مكوّن المناخ من عدد نوبات الجفاف المُدخل",
+                "description_en": "Climate component from supplied drought count"},
+        },
     }
 
 # ------------------------------------------------------------------------------
-# 26. Smart Irrigation Optimizer (Baseline Flood vs Prescriptive Drip)
+# 26. Irrigation depth calculator (savings only vs a caller-supplied baseline)
 # ------------------------------------------------------------------------------
+# Declared application-efficiency assumptions by system type (uncalibrated;
+# caller may override with a measured efficiency).
+IRRIGATION_EFFICIENCY_ASSUMPTIONS = {"drip": 0.90, "sprinkler": 0.82, "pivot": 0.82, "flood": 0.60}
+
 def calc_smart_irrigation_optimizer(
     theta_fc: float,
     theta_current: float,
@@ -1091,126 +1160,138 @@ def calc_smart_irrigation_optimizer(
     z_r_m: float,
     area_feddan: float,
     irrigation_system: str = "drip",
-    pumping_energy_cost_per_m3: float = 2.50
+    pumping_energy_cost_per_m3: Optional[float] = None,
+    baseline_volume_m3_feddan: Optional[float] = None,
+    application_efficiency: Optional[float] = None
 ) -> Dict[str, Any]:
     """
-    Computes prescriptive irrigation dosage and compares with traditional practice:
-    - Exact required depth (mm) and volume (m^3/feddan and total m^3)
-    - Traditional flood baseline comparison (380 - 450 m^3/feddan)
-    - Net water saved (m^3 and %) and direct pumping fuel savings (EGP)
-    - Optimal diurnal application window
+    Net irrigation depth to refill the root zone to field capacity, and the
+    gross depth after application efficiency. Savings are computed ONLY if
+    the caller supplies a real baseline volume (and pumping cost for money);
+    otherwise they are None -- no invented flood baseline. No minimum-dose
+    floor: at field capacity the prescription is 0. Timing window is None
+    because no hourly forecast is available to this engine.
     """
-    # 1 feddan = 4200.08 m^2. Depth mm * 4.2 = m^3/feddan
-    depletion_frac = max(0.0, (theta_fc - theta_current) / max(0.01, theta_fc - theta_wp))
-    raw_depth_mm = max(5.0, (theta_fc - theta_current) * z_r_m * 1000.0)
+    if not (0.0 <= theta_current <= 1.0) or not (0.0 < theta_fc <= 1.0) or not (0.0 <= theta_wp < theta_fc):
+        raise ValueError("theta values must satisfy 0 <= theta_wp < theta_fc <= 1 and 0 <= theta_current <= 1")
+    if z_r_m <= 0 or area_feddan <= 0:
+        raise ValueError("z_r_m and area_feddan must be positive")
 
-    # Irrigation system efficiency
-    sys_lower = irrigation_system.lower()
-    if "drip" in sys_lower or "تنقيط" in sys_lower:
-        eta_sys = 0.90
-        baseline_flood_m3_feddan = 380.0
-    elif "sprinkler" in sys_lower or "pivot" in sys_lower or "رش" in sys_lower or "بيفوت" in sys_lower:
-        eta_sys = 0.82
-        baseline_flood_m3_feddan = 390.0
-    else:  # Flood / غمر
-        eta_sys = 0.60
-        baseline_flood_m3_feddan = 420.0
+    net_depth_mm = max(0.0, (theta_fc - theta_current) * z_r_m * 1000.0)
 
-    prescribed_depth_mm = float(round(raw_depth_mm / eta_sys, 1))
-    prescribed_vol_m3_feddan = float(round(prescribed_depth_mm * 4.2, 1))
-    total_prescribed_m3 = float(round(prescribed_vol_m3_feddan * area_feddan, 1))
+    if application_efficiency is not None:
+        if not (0.0 < application_efficiency <= 1.0):
+            raise ValueError("application_efficiency must be in (0, 1]")
+        eta_sys = float(application_efficiency)
+        eta_source = "caller_supplied"
+    else:
+        sys_lower = (irrigation_system or "").lower()
+        key = next((k for k in IRRIGATION_EFFICIENCY_ASSUMPTIONS if k in sys_lower), None)
+        if key is None and "تنقيط" in sys_lower:
+            key = "drip"
+        if key is None and ("رش" in sys_lower or "بيفوت" in sys_lower):
+            key = "sprinkler"
+        if key is None and "غمر" in sys_lower:
+            key = "flood"
+        if key is None:
+            raise ValueError(f"unknown irrigation_system {irrigation_system!r}; supply application_efficiency")
+        eta_sys = IRRIGATION_EFFICIENCY_ASSUMPTIONS[key]
+        eta_source = "declared_assumption_uncalibrated"
 
-    # Water savings vs flood
-    water_saved_m3_feddan = float(round(max(0.0, baseline_flood_m3_feddan - prescribed_vol_m3_feddan), 1))
-    water_saved_pct = float(round((water_saved_m3_feddan / baseline_flood_m3_feddan) * 100.0, 1))
-    total_water_saved_m3 = float(round(water_saved_m3_feddan * area_feddan, 1))
-    money_saved_egp = float(round(total_water_saved_m3 * pumping_energy_cost_per_m3, 0))
+    gross_depth_mm = float(round(net_depth_mm / eta_sys, 1))
+    gross_vol_m3_feddan = float(round(gross_depth_mm * 4.20083, 1))
+    total_gross_m3 = float(round(gross_vol_m3_feddan * area_feddan, 1))
+
+    if baseline_volume_m3_feddan is not None:
+        water_saved_m3_feddan = float(round(baseline_volume_m3_feddan - gross_vol_m3_feddan, 1))
+        water_saved_pct = float(round((water_saved_m3_feddan / baseline_volume_m3_feddan) * 100.0, 1)) if baseline_volume_m3_feddan > 0 else None
+        total_water_saved_m3 = float(round(water_saved_m3_feddan * area_feddan, 1))
+        money_saved_egp = float(round(total_water_saved_m3 * pumping_energy_cost_per_m3, 0)) if pumping_energy_cost_per_m3 is not None else None
+    else:
+        water_saved_m3_feddan = water_saved_pct = total_water_saved_m3 = money_saved_egp = None
 
     return {
-        "prescribed_depth_mm": prescribed_depth_mm,
-        "prescribed_volume_m3_feddan": prescribed_vol_m3_feddan,
-        "total_prescribed_volume_m3": total_prescribed_m3,
-        "baseline_flood_volume_m3_feddan": baseline_flood_m3_feddan,
+        "net_depth_mm": float(round(net_depth_mm, 1)),
+        "prescribed_depth_mm": gross_depth_mm,
+        "prescribed_volume_m3_feddan": gross_vol_m3_feddan,
+        "total_prescribed_volume_m3": total_gross_m3,
+        "baseline_volume_m3_feddan": baseline_volume_m3_feddan,
         "water_saved_m3_feddan": water_saved_m3_feddan,
         "water_saved_percent": water_saved_pct,
         "total_water_saved_m3": total_water_saved_m3,
         "pumping_savings_egp": money_saved_egp,
-        "optimal_timing_window_ar": "الفجر حتى 8:30 صباحاً (أو بعد 5:30 مساءً لتفادي الفواقد البخرية الشديدة)",
-        "optimal_timing_window_en": "Early dawn until 8:30 AM (or post 5:30 PM to minimize evaporative losses)",
-        "efficiency_factor": eta_sys
+        "optimal_timing_window_ar": None,
+        "optimal_timing_window_en": None,
+        "timing_note": "unavailable: no hourly forecast input",
+        "efficiency_factor": eta_sys,
+        "efficiency_source": eta_source,
+        "calibrated": False,
     }
 
 # ------------------------------------------------------------------------------
-# 27. Explainable AI Crop Decision Rationale (XAI)
+# 27. Template rationale (restates caller inputs; NOT causal XAI)
 # ------------------------------------------------------------------------------
 def calc_crop_decision_rationale(
     crop_id: str,
     crop_name_ar: str,
     soil_type: str,
-    salinity_ec_dsm: float,
+    salinity_ec_dsm: Optional[float],
     priorities: Dict[str, float],
-    rejected_alternatives: Optional[List[Dict[str, Any]]] = None
+    rejected_alternatives: Optional[List[Dict[str, Any]]] = None,
+    crop_salinity_threshold_dsm: Optional[float] = None
 ) -> Dict[str, Any]:
     """
-    Generates transparent XAI reasoning explaining why this crop was ranked #1,
-    the primary agronomic trade-offs, and why competitor crops were rejected.
+    Template restatement of the caller's own inputs (priorities, soil label,
+    salinity). This is NOT causal XAI and proves nothing about the crop:
+    salinity tolerance is only stated when the caller supplies the crop's
+    threshold, and rejected alternatives are only those the caller supplies
+    (no invented rice/peanut rejections).
     """
-    key_reasons_ar = []
-    key_reasons_en = []
-    trade_offs_ar = []
+    key_reasons_ar: List[str] = []
+    key_reasons_en: List[str] = []
 
-    # Priority weighting context
-    p_profit = priorities.get("profit", priorities.get("profitWeight", 0.30))
-    p_water = priorities.get("water", priorities.get("waterWeight", 0.35))
-    p_soil = priorities.get("soil", priorities.get("soilHealthWeight", 0.20))
+    p_profit = priorities.get("profit", priorities.get("profitWeight"))
+    p_water = priorities.get("water", priorities.get("waterWeight"))
+    p_soil = priorities.get("soil", priorities.get("soilHealthWeight"))
 
-    if p_water >= 0.30:
-        key_reasons_ar.append(f"توفير مياه عالي يتناسب مع تفضيلك لترشيد المياه (وزن {int(p_water*100)}%)")
-        key_reasons_en.append(f"High water productivity aligned with your water saving preference ({int(p_water*100)}%)")
-    if p_profit >= 0.30:
-        key_reasons_ar.append(f"عائد مادي ممتاز وسيولة تسويقية عالية في السوق المصري (وزن {int(p_profit*100)}%)")
-        key_reasons_en.append(f"High gross margin and immediate market liquidity in Egypt ({int(p_profit*100)}%)")
-    if p_soil >= 0.20:
-        key_reasons_ar.append("تحسين خصائص باطن التربة وزيادة النيتروجين أو كسر دورات الآفات")
-        key_reasons_en.append("Regenerates soil nitrogen capital or interrupts pest nematodes")
+    if p_water is not None:
+        key_reasons_ar.append(f"وزن ترشيد المياه في تفضيلاتك: {int(round(p_water*100))}% (إعادة صياغة لمدخلاتك، لا إثبات أداء)")
+        key_reasons_en.append(f"Your water-saving priority weight: {int(round(p_water*100))}% (restatement of your input, not proof of performance)")
+    if p_profit is not None:
+        key_reasons_ar.append(f"وزن الربح في تفضيلاتك: {int(round(p_profit*100))}% (إعادة صياغة لمدخلاتك)")
+        key_reasons_en.append(f"Your profit priority weight: {int(round(p_profit*100))}% (restatement of your input)")
+    if p_soil is not None:
+        key_reasons_ar.append(f"وزن صحة التربة في تفضيلاتك: {int(round(p_soil*100))}% (إعادة صياغة لمدخلاتك)")
+        key_reasons_en.append(f"Your soil-health priority weight: {int(round(p_soil*100))}% (restatement of your input)")
 
-    # Salinity adaptation reasoning
-    if salinity_ec_dsm > 2.5:
-        key_reasons_ar.append(f"المحصول يمتلك تحملاً فسيولوجياً مبرهناً للملوحة الحالية ({salinity_ec_dsm:.1f} dS/m)")
-        key_reasons_en.append(f"Physiologically certified tolerance to current soil salinity ({salinity_ec_dsm:.1f} dS/m)")
-
-    # Default rejected alternatives if not supplied
-    if not rejected_alternatives:
-        rejected_alternatives = [
-            {
-                "crop_id": "rice",
-                "name_ar": "الأرز المائي",
-                "rejection_reason_ar": "تم استبعاده لاستهلاكه المائي الهائل (>8000 م³/هكتار) وتعارضه مع أهداف ترشيد المياه وقوانين الحصص المائية",
-                "rejection_reason_en": "Rejected due to excessive water consumption (>8000 m³/ha) and strict water allocation quotas"
-            },
-            {
-                "crop_id": "peanut",
-                "name_ar": "الفول السوداني",
-                "rejection_reason_ar": "تم استبعاده في التربة الطينية أو عند تكرار العروات لتجنب انفجار نيماتودا تعقد الجذور",
-                "rejection_reason_en": "Rejected in heavy soils or repetitive rotations to prevent root-knot nematode blooms"
-            }
-        ]
+    if salinity_ec_dsm is None:
+        key_reasons_ar.append("ملوحة التربة غير مُدخلة؛ لا يمكن الحكم على ملاءمة المحصول للملوحة")
+        key_reasons_en.append("Soil salinity not supplied; salinity suitability cannot be assessed")
+    elif crop_salinity_threshold_dsm is None:
+        key_reasons_ar.append(f"ملوحة مُدخلة {salinity_ec_dsm:.1f} dS/m لكن عتبة تحمل هذا المحصول غير مُدخلة؛ لا ادعاء تحمل")
+        key_reasons_en.append(f"Supplied salinity {salinity_ec_dsm:.1f} dS/m but this crop's tolerance threshold was not supplied; no tolerance claim")
+    elif salinity_ec_dsm <= crop_salinity_threshold_dsm:
+        key_reasons_ar.append(f"الملوحة المُدخلة ({salinity_ec_dsm:.1f}) لا تتجاوز عتبة التحمل المُدخلة للمحصول ({crop_salinity_threshold_dsm:.1f} dS/m)")
+        key_reasons_en.append(f"Supplied salinity ({salinity_ec_dsm:.1f}) is within the supplied crop threshold ({crop_salinity_threshold_dsm:.1f} dS/m)")
+    else:
+        key_reasons_ar.append(f"تحذير: الملوحة المُدخلة ({salinity_ec_dsm:.1f}) تتجاوز عتبة التحمل المُدخلة ({crop_salinity_threshold_dsm:.1f} dS/m)")
+        key_reasons_en.append(f"Warning: supplied salinity ({salinity_ec_dsm:.1f}) exceeds the supplied crop threshold ({crop_salinity_threshold_dsm:.1f} dS/m)")
 
     return {
         "chosen_crop_id": crop_id,
         "chosen_crop_name_ar": crop_name_ar,
+        "explanation_type": "template_restatement_of_inputs",
+        "causal": False,
+        "calibrated": False,
         "key_reasons_ar": key_reasons_ar,
         "key_reasons_en": key_reasons_en,
-        "rejected_alternatives": rejected_alternatives,
-        "risk_factors_ar": [
-            "الانحراف عن مواعيد الزراعة المعتمدة يرفع حساسية التزهير للإجهاد الحراري",
-            "الإفراط في التسميد النيتروجيني يزيد الملوحة الثانوية ويقلل العائد الصافي"
+        "rejected_alternatives": rejected_alternatives or [],
+        "limitations_ar": [
+            "هذا تفسير قالبي لمدخلاتك فقط، لا تفسير سببي ولا إثبات أن المحصول هو الأمثل",
+            "لا توجد بيانات سوق أو تجارب ميدانية موصولة بهذا التفسير",
         ],
-        "risk_factors_en": [
-            "Deviating from certified sowing windows increases flowering heat sensitivity",
-            "Excessive nitrogen application causes secondary salinity and cuts net margins"
-        ]
+        "limitations_en": [
+            "Template restatement of your inputs only; not causal and not proof this crop is optimal",
+            "No market or field-trial data is connected to this rationale",
+        ],
     }
-
-
-
