@@ -100,7 +100,7 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="bf-empty" role="status">
+    <div className="bf-card bf-empty" style={{ borderRadius: 24 }} role="status">
       <p className="bf-h3">{title}</p>
       {description && <p className="max-w-sm">{description}</p>}
       {action}
@@ -159,14 +159,33 @@ export function SourceLine({
   retrievedAt?: string | null;
   lang?: 'ar' | 'en';
 }) {
-  const parts: string[] = [];
-  if (source) parts.push(`${lang === 'ar' ? 'المصدر' : 'Source'}: ${source}`);
+  // Labels stay in page direction; every value (source name, date, time)
+  // is isolated LTR so RTL text never reorders it.
+  const parts: React.ReactNode[] = [];
+  const part = (label: string, value: string) => (
+    <span key={label}>
+      {label}:{' '}
+      <span dir="ltr" className="bf-num">
+        {value}
+      </span>
+    </span>
+  );
+  if (source) parts.push(part(lang === 'ar' ? 'المصدر' : 'Source', source));
   if (observedAt)
-    parts.push(`${lang === 'ar' ? 'تاريخ الرصد' : 'Observed'}: ${observedAt}`);
+    parts.push(part(lang === 'ar' ? 'تاريخ الرصد' : 'Observed', observedAt));
   if (retrievedAt)
-    parts.push(`${lang === 'ar' ? 'وقت الجلب' : 'Retrieved'}: ${retrievedAt}`);
+    parts.push(part(lang === 'ar' ? 'وقت الجلب' : 'Retrieved', retrievedAt));
   if (parts.length === 0) return null;
-  return <p className="bf-caption bf-num">{parts.join(' · ')}</p>;
+  return (
+    <p className="bf-caption">
+      {parts.map((p, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && ' · '}
+          {p}
+        </React.Fragment>
+      ))}
+    </p>
+  );
 }
 
 export function PageHeader({
@@ -179,10 +198,10 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0">
         <h1 className="bf-h1">{title}</h1>
-        {description && <p className="bf-body-sm mt-1">{description}</p>}
+        {description && <p className="bf-body-sm mt-1.5">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
     </div>

@@ -51,6 +51,12 @@ export function MobileNav({
     <nav
       aria-label={lang === 'ar' ? 'التنقل الرئيسي' : 'Main navigation'}
       className="bf-bottomnav"
+      style={{
+        background: 'rgba(248, 245, 238, 0.9)',
+        backdropFilter: 'blur(20px)',
+        WebkitBackdropFilter: 'blur(20px)',
+        borderTop: '1px solid rgba(56, 69, 54, 0.12)',
+      }}
     >
       {ORDER.map((s) =>
         onSection && (s === 'dashboard' || s === 'rotation') ? (
@@ -98,21 +104,32 @@ export function AppHeader({
     </Link>
   );
   const langButton = (
-    <button type="button" onClick={onToggleLang} className="bf-btn bf-btn-ghost">
+    <button type="button" onClick={onToggleLang} className="bf-btn bf-btn-secondary shrink-0">
       {ar ? 'English' : 'عربي'}
     </button>
   );
+  const chromeStyle: React.CSSProperties = {
+    background: 'rgba(248, 245, 238, 0.88)',
+    backdropFilter: 'blur(20px)',
+    WebkitBackdropFilter: 'blur(20px)',
+  };
   return (
     <>
       {/* Mobile: logo + name + one button, nothing else. */}
-      <header className="bf-mobile-header">
-        <div className="bf-mobile-header-inner">
+      <header
+        className="bf-mobile-header"
+        style={{ ...chromeStyle, borderBottom: '1px solid rgba(56, 69, 54, 0.12)' }}
+      >
+        <div className="bf-mobile-header-inner min-w-0 overflow-hidden">
           {brand}
-          <span className="ms-auto">{langButton}</span>
+          <span className="ms-auto shrink-0">{langButton}</span>
         </div>
       </header>
-      {/* Desktop: simple sidebar, hairline dividers, no boxes. */}
-      <aside className="bf-sidebar">
+      {/* Desktop: cream translucent sidebar, active item in forest. */}
+      <aside
+        className="bf-sidebar"
+        style={{ ...chromeStyle, borderInlineEnd: '1px solid rgba(56, 69, 54, 0.12)' }}
+      >
         {brand}
         <nav
           aria-label={ar ? 'التنقل الرئيسي' : 'Main navigation'}
@@ -179,11 +196,11 @@ export function PageLoading({ lang }: { lang: Language }) {
   return (
     <main
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="bf-ledger-bg min-h-dvh flex items-center justify-center p-4"
+      className="min-h-dvh flex items-center justify-center p-4 bg-[#F8F5EE]"
       role="status"
       aria-busy="true"
     >
-      <div className="bf-card w-full max-w-sm p-5 space-y-3">
+      <div className="bf-card w-full max-w-sm p-6 space-y-3" style={{ borderRadius: 24 }}>
         <div className="bf-skeleton h-6 w-2/3" />
         <div className="bf-skeleton h-4 w-full" />
         <div className="bf-skeleton h-4 w-4/5" />

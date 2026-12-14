@@ -33,16 +33,16 @@ export default function FieldsPage() {
 
   if (!ready) return <PageLoading lang={lang} />;
 
+  // Numeric date only, rendered inside a dir=ltr span — a locale month
+  // name inside RTL text is what scrambled dates in r3.
   const fmtDate = (iso: string | null) =>
     iso
-      ? new Date(iso).toLocaleDateString(ar ? 'ar-EG' : 'en-US', {
+      ? new Date(iso).toLocaleDateString('en-GB', {
           year: 'numeric',
-          month: 'short',
-          day: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
         })
-      : ar
-        ? 'تاريخ الحفظ غير مسجل (حفظ قديم)'
-        : 'Save date not recorded (older save)';
+      : null;
 
   const openSample = (id: string) => {
     selectSampleField(id);
@@ -54,13 +54,13 @@ export default function FieldsPage() {
   };
 
   return (
-    <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-paper text-ink pb-24 md:pb-10">
+    <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 md:pb-10">
       <AppHeader active="fields" lang={lang} onToggleLang={toggleLang} />
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-6">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold">{ar ? 'حقولي' : 'My fields'}</h1>
-            <p className="mt-1 text-sm text-muted">
+            <h1 className="text-3xl font-black">{ar ? 'حقولي' : 'My fields'}</h1>
+            <p className="mt-1 text-sm text-[var(--bf-text-2)]">
               {ar ? 'حقلّك المرسوم محفوظ على الجهاز ده بس حاليًا.' : 'Your drawn field is stored on this device only for now.'}
             </p>
           </div>
@@ -69,13 +69,13 @@ export default function FieldsPage() {
           </Link>
         </div>
 
-        <section aria-labelledby="mine" className="mt-8">
-          <h2 id="mine" className="text-base font-bold">{ar ? 'حقلّي المرسوم' : 'My drawn field'}</h2>
+        <section aria-labelledby="mine" className="mt-9">
+          <h2 id="mine" className="text-lg font-black">{ar ? 'حقلّي المرسوم' : 'My drawn field'}</h2>
 
           {custom.kind === 'none' && (
-            <div className="mt-3 border-y border-ink/10 py-5">
-              <p className="font-bold">{ar ? 'لسه ما رسمتش حدود حقل' : 'No field boundary drawn yet'}</p>
-              <p className="mt-1 text-sm text-muted">
+            <div className="bf-card mt-4 p-6" style={{ borderRadius: 24 }}>
+              <p className="font-black text-lg">{ar ? 'لسه ما رسمتش حدود حقل' : 'No field boundary drawn yet'}</p>
+              <p className="mt-1 text-sm text-[var(--bf-text-2)]">
                 {ar ? 'من غير حدود مرسومة، الأرقام عن عينات توضيحية مش عن أرضك.' : 'Without a drawn boundary, numbers are about samples, not your land.'}
               </p>
               <Link href="/fields/new" className="bf-btn bf-btn-primary mt-4">
@@ -85,9 +85,9 @@ export default function FieldsPage() {
           )}
 
           {custom.kind === 'corrupt' && (
-            <div className="mt-3 border-y border-ink/10 py-5" role="alert">
-              <p className="font-bold text-clay">{ar ? 'بيانات الحقل المحفوظة تالفة' : 'Saved field data is corrupt'}</p>
-              <p className="mt-1 text-sm text-muted">
+            <div className="bf-card mt-4 p-6" style={{ borderRadius: 24 }} role="alert">
+              <p className="font-black text-lg text-[#A8382B]">{ar ? 'بيانات الحقل المحفوظة تالفة' : 'Saved field data is corrupt'}</p>
+              <p className="mt-1 text-sm text-[var(--bf-text-2)]">
                 {ar ? 'المضلع المحفوظ مش صالح، فمش هيتعرض ولا هيتبني عليه أرقام.' : 'The stored polygon is invalid, so it will not be shown or used.'}
               </p>
               <div className="mt-4 flex gap-2 flex-wrap">
@@ -108,21 +108,37 @@ export default function FieldsPage() {
           )}
 
           {custom.kind === 'ok' && (
-            <article className="mt-3 border-y border-ink/10 py-5">
+            <article className="bf-card mt-4 p-6" style={{ borderRadius: 24 }}>
               <div className="flex items-start justify-between gap-3">
-                <h3 className="font-bold text-lg min-w-0">{custom.field.name || (ar ? 'حقلّي' : 'My field')}</h3>
+                <h3 className="font-black text-xl min-w-0">
+                  <bdi>{custom.field.name || (ar ? 'حقلّي' : 'My field')}</bdi>
+                </h3>
                 <p className="text-end shrink-0">
-                  <span className="bf-num text-2xl font-bold">
+                  <span dir="ltr" className="bf-num text-3xl font-black text-[#2F6E3E]">
                     {calculatePolygonAreaFeddan(custom.field.polygon).toFixed(2)}
                   </span>{' '}
-                  <span className="text-sm text-muted">{ar ? 'فدان' : 'feddan'}</span>
+                  <span className="text-sm font-bold text-[var(--bf-text-2)]">{ar ? 'فدان' : 'feddan'}</span>
                 </p>
               </div>
-              <p className="bf-caption mt-1">
+              <p className="bf-caption mt-2">
                 {selected === 'custom' ? (ar ? 'الحقل الحالي · ' : 'Current field · ') : ''}
-                {ar
-                  ? `حدود رسمتها على خريطة Esri · ${custom.field.polygon.length} نقطة · اتحفظ ${fmtDate(custom.field.savedAt)} · الجهاز ده بس`
-                  : `Boundary you drew on Esri imagery · ${custom.field.polygon.length} points · saved ${fmtDate(custom.field.savedAt)} · this device only`}
+                {ar ? 'حدود رسمتها على خريطة ' : 'Boundary you drew on '}
+                <span dir="ltr" className="bf-num">Esri</span>
+                {' · '}
+                <span dir="ltr" className="bf-num">{custom.field.polygon.length}</span>{' '}
+                {ar ? 'نقطة' : 'points'}
+                {' · '}
+                {fmtDate(custom.field.savedAt) ? (
+                  <>
+                    {ar ? 'اتحفظ ' : 'saved '}
+                    <span dir="ltr" className="bf-num">{fmtDate(custom.field.savedAt)}</span>
+                  </>
+                ) : ar ? (
+                  'تاريخ الحفظ غير مسجل (حفظ قديم)'
+                ) : (
+                  'Save date not recorded (older save)'
+                )}
+                {ar ? ' · الجهاز ده بس' : ' · this device only'}
               </p>
               <div className="mt-4 flex gap-2 flex-wrap">
                 <button type="button" className="bf-btn bf-btn-primary" onClick={openCustom}>
@@ -154,7 +170,7 @@ export default function FieldsPage() {
                 )}
               </div>
               {confirmDelete && (
-                <p className="mt-2 text-xs font-bold text-clay" role="alert">
+                <p className="mt-2 text-xs font-bold text-[#A8382B]" role="alert">
                   {ar ? 'الحذف نهائي؛ مفيش نسخة على خادم.' : 'Deletion is final; there is no server copy.'}
                 </p>
               )}
@@ -163,26 +179,35 @@ export default function FieldsPage() {
         </section>
 
         <section aria-labelledby="samples" className="mt-10">
-          <h2 id="samples" className="text-base font-bold">{ar ? 'عينات للتجربة' : 'Samples to try'}</h2>
-          <p className="mt-1 text-sm text-muted">
+          <h2 id="samples" className="text-lg font-black">{ar ? 'عينات للتجربة' : 'Samples to try'}</h2>
+          <p className="mt-1 text-sm text-[var(--bf-text-2)]">
             {ar ? 'مضلعات يدوية بمحصول وتربة مفترضين — للتجربة بس، مش حدود رسمية.' : 'Hand-drawn polygons with assumed crop and soil — for trying only, not official boundaries.'}
           </p>
-          <ul className="mt-3 divide-y divide-ink/10 border-y border-ink/10">
+          <ul className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
             {DEMO_FIELDS.map((f) => (
-              <li key={f.id} className="py-4 flex items-start gap-3">
-                <div className="flex-1 min-w-0">
-                  <h3 className="font-bold leading-snug">
-                    {ar ? f.nameAr : f.nameEn}{' '}
-                    <span className="text-xs font-bold text-wheat">{ar ? 'عينة' : 'Sample'}</span>
+              <li
+                key={f.id}
+                className="bf-card p-5 flex flex-col gap-4"
+                style={{ borderRadius: 20 }}
+              >
+                <div className="min-w-0">
+                  <h3 className="font-black leading-snug">
+                    <bdi>{ar ? f.nameAr : f.nameEn}</bdi>{' '}
+                    <span className="text-xs font-black text-[#B87314]">{ar ? 'عينة' : 'Sample'}</span>
                   </h3>
-                  <p className="bf-caption mt-1">
-                    {ar ? f.locationAr : f.locationEn} · {ar ? f.cropNameAr : f.cropNameEn} · {ar ? f.soilTypeAr : f.soilTypeEn} ·{' '}
-                    <span className="bf-num">{calculatePolygonAreaFeddan(f.polygonBoundary).toFixed(1)}</span> {ar ? 'فدان' : 'feddan'}
+                  <p className="bf-caption mt-1.5">
+                    {ar ? f.locationAr : f.locationEn} · {ar ? f.cropNameAr : f.cropNameEn} · {ar ? f.soilTypeAr : f.soilTypeEn}
+                  </p>
+                  <p className="mt-3">
+                    <span dir="ltr" className="bf-num text-2xl font-black text-[#2F6E3E]">
+                      {calculatePolygonAreaFeddan(f.polygonBoundary).toFixed(1)}
+                    </span>{' '}
+                    <span className="text-sm font-bold text-[var(--bf-text-2)]">{ar ? 'فدان' : 'feddan'}</span>
                   </p>
                 </div>
                 <button
                   type="button"
-                  className={`bf-btn shrink-0 ${selected === f.id ? 'bf-btn-ghost' : 'bf-btn-primary'}`}
+                  className={`bf-btn mt-auto self-start ${selected === f.id ? 'bf-btn-secondary' : 'bf-btn-primary'}`}
                   onClick={() => openSample(f.id)}
                 >
                   {selected === f.id ? (ar ? 'الحالي — افتحه' : 'Current — open') : ar ? 'جرّبها' : 'Try it'}

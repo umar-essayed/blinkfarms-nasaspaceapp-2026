@@ -54,12 +54,13 @@ const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   ssr: false,
   loading: () => (
     <div
-      className="w-full aspect-[16/10] min-h-[240px] max-h-[520px] flex flex-col items-center justify-center gap-2 border-y border-[var(--bf-border)]"
+      className="bf-card w-full aspect-[16/10] min-h-[240px] max-h-[520px] flex flex-col items-center justify-center gap-2"
+      style={{ borderRadius: 24 }}
       role="status"
       aria-busy="true"
     >
       <div className="bf-skeleton h-8 w-40" />
-      <span className="text-xs font-bold text-muted">جاري تحميل الخريطة…</span>
+      <span className="text-xs font-bold text-[var(--bf-text-2)]">جاري تحميل الخريطة…</span>
     </div>
   ),
 });
@@ -605,10 +606,10 @@ export default function BlinkFarmsApp() {
       type="button"
       onClick={() => setActiveTab(tab)}
       aria-current={activeTab === tab ? 'page' : undefined}
-      className={`px-2 py-2 flex items-center gap-1.5 text-sm font-black border-b-2 ${
+      className={`min-h-11 px-4 py-2 flex items-center gap-1.5 text-sm font-black rounded-[14px] transition-colors ${
         activeTab === tab
-          ? 'text-[var(--bf-primary)] border-[var(--bf-primary)]'
-          : 'text-[var(--bf-text-2)] border-transparent hover:text-[var(--bf-text)]'
+          ? 'bg-[#384536] text-[#F8F5EE]'
+          : 'text-[var(--bf-text-2)] hover:bg-[#EFDFC8]/60 hover:text-[var(--bf-text)]'
       }`}
     >
       {icon}
@@ -645,14 +646,22 @@ export default function BlinkFarmsApp() {
           : urgency === 'early_deficit_replenish'
             ? ar ? 'قرّب معاد الري' : 'Bring irrigation forward'
             : ar ? 'الري على معاده' : 'Irrigation is on schedule';
-  const decisionLine =
-    telemetryStatus === 'loading'
-      ? displayFieldName
-      : !unifiedVitals
-        ? telemetryStatus === 'degraded'
-          ? ar ? 'البيانات اللي وصلت ناقصة، فمش هنخترع رقم.' : 'The data that arrived is incomplete, so no invented number.'
-          : ar ? 'المحرك مش بيرد، فمش هنخترع رقم.' : 'The engine is not responding, so no invented number.'
-        : `${displayFieldName}${selectedPresetId !== 'custom' ? (ar ? ' · حقل عينة' : ' · sample field') : ''} · ${currentAreaFeddan} ${ar ? 'فدان' : 'feddan'}`;
+  const decisionLine: React.ReactNode =
+    telemetryStatus === 'loading' ? (
+      <bdi>{displayFieldName}</bdi>
+    ) : !unifiedVitals ? (
+      telemetryStatus === 'degraded'
+        ? ar ? 'البيانات اللي وصلت ناقصة، فمش هنخترع رقم.' : 'The data that arrived is incomplete, so no invented number.'
+        : ar ? 'المحرك مش بيرد، فمش هنخترع رقم.' : 'The engine is not responding, so no invented number.'
+    ) : (
+      <>
+        <bdi>{displayFieldName}</bdi>
+        {selectedPresetId !== 'custom' ? (ar ? ' · حقل عينة' : ' · sample field') : ''}
+        {' · '}
+        <span dir="ltr" className="bf-num">{currentAreaFeddan}</span>{' '}
+        {ar ? 'فدان' : 'feddan'}
+      </>
+    );
   const statusPill =
     telemetryStatus === 'ready'
       ? ar ? 'بيانات حقيقية' : 'Real data'
@@ -665,7 +674,7 @@ export default function BlinkFarmsApp() {
   return (
     <div
       dir={dirFor(lang)}
-      className="min-h-screen w-full max-w-full overflow-x-hidden bg-[var(--bf-surface)] text-[var(--bf-text)] pb-24 md:pb-10"
+      className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#F8F5EE] text-[#243023] pb-24 md:pb-10"
       style={{ fontFamily: "'Cairo', sans-serif" }}
     >
       <a
@@ -701,8 +710,8 @@ export default function BlinkFarmsApp() {
         onOpenFarmSetup={() => setAppStep('farm_setup')}
       />
 
-      <header className="sticky top-0 z-40 bg-[var(--bf-surface)]/95 border-b border-[var(--bf-border)] w-full">
-        <div className="max-w-3xl mx-auto px-4 flex items-center gap-2 min-w-0">
+      <header className="sticky top-0 z-40 bg-[#F8F5EE]/85 backdrop-blur-xl border-b border-[rgba(56,69,54,0.12)] w-full">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab('radar')}
@@ -730,7 +739,7 @@ export default function BlinkFarmsApp() {
                 if (p) handleSelectPreset(p);
               }
             }}
-            className="bg-transparent text-[13px] font-black px-1 py-2 cursor-pointer truncate min-w-0 flex-1"
+            className="bg-[#EFDFC8]/50 hover:bg-[#EFDFC8]/80 transition-colors rounded-[14px] text-[13px] font-black px-3 py-2.5 cursor-pointer truncate min-w-0 flex-1"
           >
             {selectedPresetId === 'custom' && (
               <option value="custom">{displayFieldName}</option>
@@ -749,7 +758,7 @@ export default function BlinkFarmsApp() {
             onClick={handleLocateMe}
             aria-label={d.gpsLocate}
             title={d.gpsLocate}
-            className="shrink-0 w-9 h-9 text-[var(--bf-primary)] flex items-center justify-center"
+            className="shrink-0 w-11 h-11 rounded-[14px] text-[#2F6E3E] hover:bg-[#EFDFC8]/60 transition-colors flex items-center justify-center"
           >
             <MapPinIcon className="w-5 h-5" />
           </button>
@@ -757,14 +766,14 @@ export default function BlinkFarmsApp() {
             type="button"
             onClick={() => setIsProfileModalOpen(true)}
             aria-label={d.profile}
-            className="shrink-0 w-9 h-9 flex items-center justify-center"
+            className="shrink-0 w-11 h-11 rounded-[14px] hover:bg-[#EFDFC8]/60 transition-colors flex items-center justify-center"
           >
             <UserIcon className="w-5 h-5" size={20} />
           </button>
           <button
             type="button"
             onClick={toggleLang}
-            className="shrink-0 px-2 py-2 text-[13px] font-black text-[var(--bf-primary)]"
+            className="shrink-0 min-h-11 px-3 py-2 rounded-[14px] hover:bg-[#EFDFC8]/60 transition-colors text-[13px] font-black text-[#384536]"
           >
             {d.languageToggle}
           </button>
@@ -772,58 +781,59 @@ export default function BlinkFarmsApp() {
 
         <nav
           aria-label={d.mainNav}
-          className="max-w-3xl mx-auto px-4 hidden md:flex items-center gap-3"
+          className="max-w-4xl mx-auto px-4 sm:px-6 pb-3 hidden md:flex items-center gap-1.5"
         >
           {navButton('radar', d.tabRadar, <LightningIcon className="w-4 h-4" />)}
           {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
           <Link
             href="/chat"
-            className="px-2 py-2 flex items-center gap-1.5 text-sm font-black text-[var(--bf-text-2)] hover:text-[var(--bf-text)] border-b-2 border-transparent"
+            className="min-h-11 px-4 py-2 flex items-center gap-1.5 text-sm font-black rounded-[14px] text-[var(--bf-text-2)] hover:bg-[#EFDFC8]/60 hover:text-[var(--bf-text)] transition-colors"
           >
             <MessageCircleIcon className="w-4 h-4" />
             <span>{d.tabChat}</span>
           </Link>
-          <Link href="/fields" className="px-2 py-2 text-sm font-black text-[var(--bf-text-2)] hover:text-[var(--bf-text)] border-b-2 border-transparent">
+          <Link href="/fields" className="min-h-11 px-4 py-2 flex items-center text-sm font-black rounded-[14px] text-[var(--bf-text-2)] hover:bg-[#EFDFC8]/60 hover:text-[var(--bf-text)] transition-colors">
             {lang === 'ar' ? 'حقولي' : 'Fields'}
           </Link>
-          <Link href="/settings" className="px-2 py-2 text-sm font-black text-[var(--bf-text-2)] hover:text-[var(--bf-text)] border-b-2 border-transparent">
+          <Link href="/settings" className="min-h-11 px-4 py-2 flex items-center text-sm font-black rounded-[14px] text-[var(--bf-text-2)] hover:bg-[#EFDFC8]/60 hover:text-[var(--bf-text)] transition-colors">
             {lang === 'ar' ? 'الإعدادات' : 'Settings'}
           </Link>
         </nav>
 
         {gpsError && (
-          <p role="alert" className="max-w-3xl mx-auto px-4 pb-2 text-xs font-bold text-[var(--bf-danger)]">
+          <p role="alert" className="max-w-4xl mx-auto px-4 sm:px-6 pb-2 text-xs font-bold text-[#A8382B]">
             {gpsError}
           </p>
         )}
       </header>
 
-      <main id="main" className="max-w-3xl mx-auto px-4 pt-6 w-full min-w-0">
+      <main id="main" className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 w-full min-w-0">
         {activeTab === 'radar' && (
           <div className="animate-fadeIn">
-            <section aria-label={ar ? 'قرار النهاردة' : "Today's decision"}>
-              <div className="flex items-center gap-3 flex-wrap">
-                <h1 className="text-3xl sm:text-4xl font-black leading-tight text-[var(--bf-primary)]">
-                  {decisionTitle}
-                </h1>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-black ${
-                    telemetryStatus === 'ready'
-                      ? 'bg-[var(--bf-primary-soft)] text-[var(--bf-primary)]'
-                      : 'bg-[var(--bf-warning-soft)] text-[var(--bf-warning)]'
-                  }`}
-                >
-                  {statusPill}
-                </span>
-              </div>
-              <p className="mt-2 text-sm font-bold text-[var(--bf-text-2)]">{decisionLine}</p>
+            {/* The decision is the hero: forest-deep surface, cream type —
+                the original design's one dramatic moment. */}
+            <section
+              aria-label={ar ? 'قرار النهاردة' : "Today's decision"}
+              className="rounded-[28px] bg-[#253024] text-[#F8F5EE] px-6 py-7 sm:px-9 sm:py-9 shadow-[0_16px_40px_-16px_rgba(37,48,36,0.45)]"
+            >
+              <p
+                className={`text-[13px] font-black ${
+                  telemetryStatus === 'ready' ? 'text-[#EFDFC8]' : 'text-[#E8B36A]'
+                }`}
+              >
+                {statusPill}
+              </p>
+              <h1 className="mt-2 text-4xl sm:text-5xl font-black leading-tight">
+                {decisionTitle}
+              </h1>
+              <p className="mt-3 text-sm font-bold text-[#EFDFC8]/85">{decisionLine}</p>
 
               {unifiedVitals ? (
-                <p className="mt-4">
-                  <span dir="ltr" className="text-5xl font-black tabular-nums">
+                <p className="mt-6 flex items-baseline gap-3 flex-wrap">
+                  <span dir="ltr" className="bf-num text-6xl sm:text-7xl font-black leading-none">
                     {Math.round(unifiedVitals.irrigationPrescription.volumeTotalFieldM3).toLocaleString('en-US')}
-                  </span>{' '}
-                  <span className="text-base font-black text-[var(--bf-text-2)]">
+                  </span>
+                  <span className="text-base font-black text-[#EFDFC8]/85">
                     {ar ? 'م³ مية للرية' : 'm³ of water this irrigation'}
                   </span>
                 </p>
@@ -831,7 +841,7 @@ export default function BlinkFarmsApp() {
                 <button
                   type="button"
                   onClick={retryTelemetry}
-                  className="mt-4 min-h-11 px-5 bg-[var(--bf-primary)] text-white text-sm font-black"
+                  className="mt-6 min-h-11 px-6 rounded-[14px] bg-[#EFDFC8] text-[#253024] text-sm font-black hover:bg-[#F8F5EE] transition-colors"
                 >
                   {ar ? 'حاول تاني' : 'Retry'}
                 </button>
@@ -839,12 +849,12 @@ export default function BlinkFarmsApp() {
             </section>
 
             {!checklist.complete && !checklistDismissed && missingSetup.length > 0 && (
-              <p className="mt-5 text-[13px] font-bold text-[var(--bf-text-2)]">
+              <p className="bf-card mt-5 px-5 py-4 text-[13px] font-bold text-[var(--bf-text-2)]" style={{ borderRadius: 20 }}>
                 {ar ? 'ناقصك: ' : 'Still missing: '}
                 {missingSetup.map((item, i) => (
                   <span key={item.id}>
                     {i > 0 && ' · '}
-                    <Link href={item.href} className="font-black text-[var(--bf-primary)] underline underline-offset-4">
+                    <Link href={item.href} className="font-black text-[#2F6E3E] underline underline-offset-4">
                       {setupLabel(item.id)}
                     </Link>
                   </span>
@@ -859,11 +869,11 @@ export default function BlinkFarmsApp() {
               </p>
             )}
 
-            <div className="mt-8">
+            <div className="mt-6">
               <LiveDataList lat={currentLat} lon={currentLon} lang={lang} />
             </div>
 
-            <div className="mt-8 w-full min-w-0">
+            <div className="mt-6 w-full min-w-0 rounded-[24px] overflow-hidden border border-[rgba(56,69,54,0.12)] shadow-[0_4px_20px_-2px_rgba(56,69,54,0.08)]">
               <SplitFieldMap
                 lat={currentLat}
                 lon={currentLon}
@@ -891,7 +901,7 @@ export default function BlinkFarmsApp() {
             <button
               type="button"
               onClick={() => openScience('diagnostic')}
-              className="mt-6 min-h-11 text-[13px] font-black text-[var(--bf-text-2)] underline underline-offset-4"
+              className="bf-btn bf-btn-secondary mt-6 text-[13px]"
             >
               {ar ? 'ليه القرار ده؟ التفاصيل العلمية' : 'Why this decision? Science details'}
             </button>
@@ -911,7 +921,7 @@ export default function BlinkFarmsApp() {
                 polygonBoundary={activePolygonBoundary}
               />
             ) : simulationStatus === 'loading' ? (
-              <div role="status" aria-busy="true">
+              <div role="status" aria-busy="true" className="bf-card p-6" style={{ borderRadius: 24 }}>
                 <p className="text-sm font-black">{d.rotationLoading}</p>
                 <div className="bf-skeleton h-10 w-full mt-3" />
                 <div className="bf-skeleton h-10 w-4/5 mt-2" />
@@ -919,7 +929,7 @@ export default function BlinkFarmsApp() {
             ) : (
               <div>
                 {simulationStatus === 'local' && (
-                  <p role="status" className="mb-4 text-[13px] font-bold text-[var(--bf-warning)] leading-relaxed">
+                  <p role="status" className="mb-4 text-[13px] font-bold text-[#B87314] leading-relaxed">
                     {d.rotationLocalSim}
                   </p>
                 )}
@@ -945,7 +955,7 @@ export default function BlinkFarmsApp() {
           </div>
         )}
 
-        <footer className="mt-10 pt-4 border-t border-[var(--bf-border)] flex items-start gap-2">
+        <footer className="mt-10 pt-5 border-t border-[rgba(56,69,54,0.12)] flex items-start gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" className="w-5 h-5 shrink-0 mt-0.5" />
           <p className="text-[11px] text-[var(--bf-text-3)] leading-relaxed">{d.disclaimer}</p>
