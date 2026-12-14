@@ -1,5 +1,5 @@
 import { CROP_DATABASE } from '@/lib/cropDatabase';
-import { DEFAULT_PRIORITIES, deriveFieldMemoryFromCoords } from '@/lib/fieldPresets';
+import { DEFAULT_PRIORITIES } from '@/lib/fieldPresets';
 import {
   fetchSimulationFromPython,
   fetchTelemetryFromPython,
@@ -8,20 +8,84 @@ import {
   fetchFieldIntelligenceFromPython,
   fetchCropRationaleFromPython
 } from '@/lib/pythonBridgeClient';
-import { simulateRotationStrategies } from '@/lib/fieldShiftEngine';
-import { generateFieldTelemetry } from '@/lib/veloceRootEngine';
 
 export interface ToolInvocationResult {
   id?: string;
   name: string;
   labelAr: string;
   labelEn: string;
-  status: 'success' | 'error';
+  status: 'success' | 'error' | 'not_available';
   input: any;
   output: any;
   summaryAr: string;
   summaryEn: string;
 }
+
+
+// ----------------------------------------------------------------------------
+// Honesty helpers: a tool either computes from real inputs / a real engine
+// contract, or returns not_available / error. No silent fake fallback and
+// no planted default coordinates, doses, scores, or savings.
+// ----------------------------------------------------------------------------
+const num = (v: any): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null;
+const hasCoords = (ctx: any): boolean => {
+  const lat = num(ctx?.lat);
+  const lon = num(ctx?.lon);
+  return lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+};
+function notAvailable(
+  toolName: string,
+  args: any,
+  labelAr: string,
+  labelEn: string,
+  reasonAr: string,
+  reasonEn: string,
+  extraOutput: Record<string, any> = {}
+): ToolInvocationResult {
+  return {
+    name: toolName,
+    labelAr,
+    labelEn,
+    status: 'not_available',
+    input: args,
+    output: { status: 'not_available', reason: reasonEn, ...extraOutput },
+    summaryAr: `غير متاح: ${reasonAr}`,
+    summaryEn: `Not available: ${reasonEn}`,
+  };
+}
+function toolError(
+  toolName: string,
+  args: any,
+  labelAr: string,
+  labelEn: string,
+  err: any
+): ToolInvocationResult {
+  const msg = err?.message || String(err);
+  return {
+    name: toolName,
+    labelAr,
+    labelEn,
+    status: 'error',
+    input: args,
+    output: { status: 'error', error: msg },
+    summaryAr: `تعذر تنفيذ الأداة فعليًا: ${msg}. لم يتم استبدال النتيجة برقم تقديري.`,
+    summaryEn: `Tool execution failed: ${msg}. No substitute estimate was generated.`,
+  };
+}
+const findCrop = (query: string) => {
+  const q = (query || '').toLowerCase().trim();
+  if (!q) return null;
+  for (const [id, c] of Object.entries(CROP_DATABASE)) {
+    if (id.toLowerCase() === q || c.nameAr === q || c.nameEn.toLowerCase() === q) return { id, crop: c };
+  }
+  for (const [id, c] of Object.entries(CROP_DATABASE)) {
+    if (id.toLowerCase().includes(q) || c.nameAr.includes(q) || c.nameEn.toLowerCase().includes(q)) {
+      return { id, crop: c };
+    }
+  }
+  return null;
+};
 
 // ============================================================================
 // 1. OPENAI / GROQ AGENT TOOL SCHEMAS (FUNCTION DEFINITIONS)
@@ -83,7 +147,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'fetch_nasa_drought_telemetry',
-      description: 'Fetches live satellite observations from NASA (ECOSTRESS thermal infrared canopy fever, downscaled SMAP 30m root-zone moisture, NDVI greenness, and 14-day flash drought warning countdown) for the active parcel.',
+      description: 'Requests telemetry for the active parcel from the Python engine. Requires real field coordinates in context; returns not_available without them or when the engine is unreachable. Never fabricate values.',
       parameters: {
         type: 'object',
         properties: {
@@ -99,7 +163,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'query_ithmar_knowledge_base',
-      description: 'Queries official Egyptian Ministry of Agriculture ("إثمار" Ithmar) guidelines covering planting windows (عروات شتوية وصيفية), precise NPK & Urea fertilizer dosages per feddan, approved pest/disease remedies, and Egyptian market economics (costs & revenue in EGP).',
+      description: 'Returns INTERNAL estimated agronomic guidance (planting windows, fertilizer, pests, rough economics) from a built-in table. This is NOT official and NOT from the Ministry of Agriculture; always present it as an internal estimate.',
       parameters: {
         type: 'object',
         properties: {
@@ -121,7 +185,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'update_field_parameters',
-      description: 'Updates active field setup when the farmer specifies real changes in chat (e.g. changing area to 10 feddans, changing irrigation from flood to drip, or recording newly harvested crop).',
+      description: 'Records a PROPOSED field-parameter change from chat. It does not persist anything by itself and returns not_available with the proposed values; never claim the field was updated or saved.',
       parameters: {
         type: 'object',
         properties: {
@@ -191,7 +255,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'get_smart_irrigation_prescription',
-      description: 'Calculates exact prescriptive irrigation volume in m3/feddan and depth in mm based on real NASA satellite ET and soil capacity, showing water saved vs traditional flood irrigation and optimal diurnal timing.',
+      description: 'Asks the Python engine for an irrigation prescription. Requires real soil-moisture inputs (theta values, root depth, area) in context; otherwise returns not_available instead of inventing a dose.',
       parameters: {
         type: 'object',
         properties: {
@@ -218,7 +282,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'fetch_5year_field_history',
-      description: 'Fetches the 5-year multi-seasonal agro-climatic and drought history of the parcel (10 seasons: GDD sums, precipitation, flash drought frequencies, carryover moisture, and 16D vector analogues).',
+      description: 'Requests the 5-year field history from the Python engine. Requires real coordinates and area in context; returns not_available/error instead of a fabricated history.',
       parameters: {
         type: 'object',
         properties: {},
@@ -228,7 +292,9 @@ export const AGENT_TOOL_DEFINITIONS = [
 ];
 
 // ============================================================================
-// 2. EGYPTIAN AGRONOMIC KNOWLEDGE BASE (إثمار - ITHMAR DATABASE)
+// 2. INTERNAL ESTIMATED GUIDANCE TABLE (formerly branded «إثمار»)
+// Built-in static estimates only — NOT an official/Ministry source, no live
+// connection, economics are undated rough figures and must be labeled as such.
 // ============================================================================
 interface IthmarEntry {
   namesAr: string[];
@@ -444,619 +510,397 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
 
 // ============================================================================
 // 3. TOOL EXECUTION RUNNER
+// Every tool either (a) computes locally from explicit inputs, (b) calls the
+// Python engine contract with real context values, or (c) returns
+// not_available / error. There is no silent fallback with planted numbers.
 // ============================================================================
 export async function executeAgentTool(
   toolName: string,
   args: any,
   context: any
 ): Promise<ToolInvocationResult> {
+  const ctx = context && typeof context === 'object' ? context : {};
+  const a = args && typeof args === 'object' ? args : {};
   try {
     switch (toolName) {
-      // ----------------------------------------------------------------------
-      // Tool 1: Simulate Crop Scenario
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
+      // Local deterministic estimate from the crop catalog + explicit inputs.
+      // --------------------------------------------------------------------
       case 'simulate_crop_scenario': {
-        const cropQuery = (args.crop_name || '').toLowerCase().trim();
-        const salinity = args.salinity_level || context.salinityRiskLevel || 'normal';
-        const waterAvail = args.water_availability_percent || 100;
-
-        // Match crop in database
-        let matchedCropId = 'wheat';
-        let matchedCrop = CROP_DATABASE['wheat'];
-
-        for (const [id, c] of Object.entries(CROP_DATABASE)) {
-          if (
-            id.toLowerCase().includes(cropQuery) ||
-            c.nameAr.includes(cropQuery) ||
-            c.nameEn.toLowerCase().includes(cropQuery)
-          ) {
-            matchedCropId = id;
-            matchedCrop = c;
-            break;
-          }
+        const labelAr = '🧬 محاكي المحاصيل والملوحة (تقدير محلي FAO-56)';
+        const labelEn = '🧬 Crop & Salinity Simulator (local FAO-56 estimate)';
+        const found = findCrop(a.crop_name || '');
+        const isRice = /رز|أرز|rice/i.test(a.crop_name || '');
+        const isPotato = /بطاطس|potato/i.test(a.crop_name || '');
+        if (!found && !isRice && !isPotato) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            `المحصول «${a.crop_name || ''}» غير موجود في كتالوج المحاصيل، فلا توجد محاكاة له.`,
+            `Crop "${a.crop_name || ''}" is not in the crop catalog, so no simulation exists for it.`);
         }
-
-        // Special handling for common crops not directly in primary keys
-        const isRice = cropQuery.includes('رز') || cropQuery.includes('أرز') || cropQuery.includes('rice');
-        const isPotato = cropQuery.includes('بطاطس') || cropQuery.includes('potato');
-
-        // Salinity penalty calculation: Maas-Hoffman equation Y/Ym = 1 - b*(ECe - ECt)
-        let ecField = salinity === 'severe' ? 7.5 : salinity === 'moderate' ? 4.5 : 1.8;
-        let ecThreshold = isRice ? 3.0 : isPotato ? 1.7 : matchedCrop.salinityToleranceDsM || 3.0;
-        let salinitySlope = isRice ? 0.12 : isPotato ? 0.12 : 0.08;
-
-        let salinityPenaltyPct = 0;
-        if (ecField > ecThreshold) {
-          salinityPenaltyPct = Math.min(85, Math.round((ecField - ecThreshold) * salinitySlope * 100));
+        const salinity = a.salinity_level || ctx.salinityRiskLevel;
+        if (!['low', 'normal', 'moderate', 'severe'].includes(salinity)) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            'مستوى ملوحة التربة غير معروف (غير ممرر من حالة الحقل ولا من السؤال)، والمحاكاة بدونه تخمين.',
+            'Soil salinity level is unknown (not in field state or the question); simulating without it would be a guess.');
         }
-
-        // Water deficit penalty: Stewart FAO-56 1 - Ky*(1 - ETa/ETm)
-        const waterDeficitFraction = Math.max(0, (100 - waterAvail) / 100);
-        const ky = isRice ? 1.4 : isPotato ? 1.1 : matchedCrop.ky || 1.0;
-        const waterPenaltyPct = Math.min(80, Math.round(waterDeficitFraction * ky * 100));
-
-        // Combined yield ratio
+        const waterAvail = num(a.water_availability_percent) ?? 100;
+        const matchedCrop = found?.crop;
+        // Maas-Hoffman salinity penalty + Stewart FAO-56 water-deficit penalty.
+        // EC per level is a modeling assumption, disclosed in the output.
+        const ecField = salinity === 'severe' ? 7.5 : salinity === 'moderate' ? 4.5 : 1.8;
+        const ecThreshold = isRice ? 3.0 : isPotato ? 1.7 : matchedCrop?.salinityToleranceDsM ?? 3.0;
+        const salinitySlope = isRice || isPotato ? 0.12 : 0.08;
+        const salinityPenaltyPct = ecField > ecThreshold
+          ? Math.min(85, Math.round((ecField - ecThreshold) * salinitySlope * 100)) : 0;
+        const ky = isRice ? 1.4 : isPotato ? 1.1 : matchedCrop?.ky ?? 1.0;
+        const waterPenaltyPct = Math.min(80, Math.round(Math.max(0, (100 - waterAvail) / 100) * ky * 100));
         const totalPenaltyPct = Math.min(92, salinityPenaltyPct + waterPenaltyPct);
         const expectedYieldRatio = Math.max(0.08, (100 - totalPenaltyPct) / 100);
-
-        const waterDemandM3Feddan = isRice
-          ? 3400
-          : isPotato
-          ? 2200
-          : Math.round((matchedCrop.waterRequirementMm || 450) * 4.2);
-
-        const isSalinityCompatible = salinityPenaltyPct < 25;
-        const financialRisk =
-          totalPenaltyPct > 45 ? 'عالي جداً (خسارة مؤكدة)' : totalPenaltyPct > 20 ? 'متوسط' : 'آمن ومربح';
-
-        let adviceAr = '';
-        if (isRice && salinity !== 'normal') {
-          adviceAr = `تحذير زراعي حاسم: الأرز محصول حساس للملوحة وتكلفة ريه بالغمر مرتفعة جداً (${waterDemandM3Feddan} م³/فدان). في هذه الأرض سيعاني من انخفاض محصولي بنحو ${totalPenaltyPct}% وخسارة فادحة. البديل الصيفي المربح والمقاوم هو الذرة الرفيعة (السورجم) أو عباد الشمس.`;
-        } else if (isPotato && salinity === 'severe') {
-          adviceAr = `تحذير: البطاطس محصول درني حساس جداً للأملاح وتربة الصرف. ملوحة الأرض ستؤدي لاحتراق حواف الأوراق وصغر حجم الدرنات وعفن الجذور بنسبة خسارة تتجاوز ${totalPenaltyPct}%.`;
-        } else {
-          adviceAr = `محصول ${matchedCrop.nameAr}: إنتاجيته المتوقعة في هذه الأرض بنسبة ${Math.round(expectedYieldRatio * 100)}% باحتياج مائي ${waterDemandM3Feddan} م³/فدان، ومستوى الأمان المالي: ${financialRisk}.`;
-        }
-
-        const outputData = {
-          cropName: matchedCrop.nameEn,
-          cropNameAr: matchedCrop.nameAr,
-          expectedYieldRatio: Number(expectedYieldRatio.toFixed(2)),
-          totalYieldPenaltyPercent: totalPenaltyPct,
-          salinityPenaltyPercent: salinityPenaltyPct,
-          waterDeficitPenaltyPercent: waterPenaltyPct,
-          waterDemandM3Feddan,
-          salinityThresholdDsM: ecThreshold,
-          isSalinityCompatible,
-          financialRisk,
-          agronomicAdviceAr: adviceAr,
-          certifiedEgyptianCultivars: matchedCrop.egyptianProfile?.certifiedCultivars.map(c => c.nameAr) || [],
-          expectedYieldTraditional: matchedCrop.egyptianProfile ? `${matchedCrop.egyptianProfile.expectedYieldPerFeddan.average} ${matchedCrop.egyptianProfile.traditionalUnitAr}/فدان` : undefined,
-          sowingWindowDelta: matchedCrop.egyptianProfile?.sowingWindows.deltaAr,
-          seedRatePerFeddan: matchedCrop.egyptianProfile?.seedRatePerFeddan.amount,
-        };
-
+        const waterDemandM3Feddan = isRice ? 3400 : isPotato ? 2200
+          : Math.round((matchedCrop?.waterRequirementMm ?? 450) * 4.2);
+        const nameAr = isRice ? 'أرز' : isPotato ? 'بطاطس' : matchedCrop!.nameAr;
+        const nameEn = isRice ? 'Rice' : isPotato ? 'Potatoes' : matchedCrop!.nameEn;
         return {
-          name: toolName,
-          labelAr: '🧬 محاكي المحاصيل والملوحة (FAO-56)',
-          labelEn: '🧬 Crop Growth & Salinity Simulator (FAO-56)',
-          status: 'success',
-          input: args,
-          output: outputData,
-          summaryAr: `تمت محاكاة محصول ${matchedCrop.nameAr}: العائد المتوقع ${Math.round(expectedYieldRatio * 100)}% باحتياج مائي ${waterDemandM3Feddan} م³/فدان.`,
-          summaryEn: `Simulated ${matchedCrop.nameEn}: predicted yield ${(expectedYieldRatio * 100).toFixed(0)}%, water need ${waterDemandM3Feddan} m³/fed.`,
+          name: toolName, labelAr, labelEn, status: 'success', input: a,
+          output: {
+            provenance: 'local_model_estimate',
+            assumptions: {
+              salinityLevel: salinity,
+              assumedEcDsM: ecField,
+              waterAvailabilityPercent: waterAvail,
+              note: 'Estimate from catalog parameters, not a field measurement.',
+            },
+            cropName: nameEn, cropNameAr: nameAr,
+            expectedYieldRatio: Number(expectedYieldRatio.toFixed(2)),
+            totalYieldPenaltyPercent: totalPenaltyPct,
+            salinityPenaltyPercent: salinityPenaltyPct,
+            waterDeficitPenaltyPercent: waterPenaltyPct,
+            waterDemandM3Feddan,
+            salinityThresholdDsM: ecThreshold,
+            isSalinityCompatible: salinityPenaltyPct < 25,
+          },
+          summaryAr: `تقدير محلي لمحصول ${nameAr}: عائد متوقع ${Math.round(expectedYieldRatio * 100)}% بافتراض ملوحة «${salinity}» وماء متاح ${waterAvail}%، واحتياج مائي تقديري ${waterDemandM3Feddan} م³/فدان.`,
+          summaryEn: `Local estimate for ${nameEn}: ${(expectedYieldRatio * 100).toFixed(0)}% expected yield assuming "${salinity}" salinity and ${waterAvail}% water, ~${waterDemandM3Feddan} m³/fed.`,
         };
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 2: Run TOPSIS Rotation Optimizer
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
       case 'run_topsis_rotation_optimizer': {
-        const goal = args.primary_goal || 'balanced';
-        const waterCut = args.water_cut_percent || 0;
-        const heatwave = args.heatwave_c || 0;
-        const area = context.areaFeddan || 15;
-
-        const priorities = { ...DEFAULT_PRIORITIES };
-        if (goal === 'water_saving') {
-          priorities.waterWeight = 0.65;
-          priorities.profitWeight = 0.20;
-          priorities.soilHealthWeight = 0.15;
-        } else if (goal === 'profit') {
-          priorities.waterWeight = 0.20;
-          priorities.profitWeight = 0.65;
-          priorities.soilHealthWeight = 0.15;
-        } else if (goal === 'soil_health') {
-          priorities.waterWeight = 0.25;
-          priorities.profitWeight = 0.25;
-          priorities.soilHealthWeight = 0.50;
+        const labelAr = '⚖️ محرك الدورة الزراعية (TOPSIS)';
+        const labelEn = '⚖️ Crop Rotation Optimizer (TOPSIS)';
+        const area = num(ctx.areaFeddan);
+        const fm = ctx.fieldMemory && typeof ctx.fieldMemory === 'object' ? ctx.fieldMemory : null;
+        if (!hasCoords(ctx) || area === null || !fm) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            'يلزم إحداثيات حقل حقيقية ومساحة وذاكرة حقل محفوظة لتشغيل محرك الدورة؛ بعضها غير متاح حاليًا.',
+            'Rotation engine needs real field coordinates, area, and saved field memory; some are unavailable.');
         }
-
-        const fieldMemory = {
-          carryoverWaterFraction: 0.55,
-          stressFrequency36m: 0.12,
-          accumulatedHeatLoad: 120,
-          soilErrorIndex: 1.0,
-          previousCropId: 'clover',
-          hardpanDetected: context.hardpanDetected || false,
-          salinityRiskLevel: context.salinityRiskLevel || 'normal',
-        };
-
-        let strategies;
+        const goal = a.primary_goal || 'balanced';
+        const priorities = { ...DEFAULT_PRIORITIES };
+        if (goal === 'water_saving') Object.assign(priorities, { waterWeight: 0.65, profitWeight: 0.20, soilHealthWeight: 0.15 });
+        else if (goal === 'profit') Object.assign(priorities, { waterWeight: 0.20, profitWeight: 0.65, soilHealthWeight: 0.15 });
+        else if (goal === 'soil_health') Object.assign(priorities, { waterWeight: 0.25, profitWeight: 0.25, soilHealthWeight: 0.50 });
         try {
           const simRes = await fetchSimulationFromPython({
-            lat: context.lat || 30.85,
-            lon: context.lon || 31.05,
-            priorities,
-            fieldMemory: fieldMemory as any,
-            whatIfWaterCutPercent: waterCut,
-            whatIfHeatwaveC: heatwave,
+            lat: ctx.lat, lon: ctx.lon, priorities,
+            fieldMemory: fm as any,
+            whatIfWaterCutPercent: num(a.water_cut_percent) ?? 0,
+            whatIfHeatwaveC: num(a.heatwave_c) ?? 0,
             areaFeddan: area,
           });
-          strategies = simRes.strategies;
-        } catch {
-          strategies = simulateRotationStrategies(
-            fieldMemory as any,
-            priorities,
-            context.lat || 30.85,
-            context.lon || 31.05,
-            waterCut,
-            heatwave
-          );
+          const strategies = simRes.strategies || [];
+          const chosen = strategies.find((x: any) => x.id === (goal === 'water_saving' ? 'water_saving' : 'balanced')) || strategies[0];
+          if (!chosen) throw new Error('Python engine returned no strategies');
+          const sequenceAr = (chosen.years || [])
+            .map((y: any) => `${y.seasons?.[0]?.crop.nameAr || ''} ➔ ${y.seasons?.[1]?.crop.nameAr || ''}`)
+            .join(' ➔ ');
+          return {
+            name: toolName, labelAr, labelEn, status: 'success', input: a,
+            output: {
+              provenance: 'python_engine_estimate',
+              strategyTitleAr: chosen.titleAr,
+              totalWaterSavedPercent: chosen.totalWaterSavedPercent,
+              totalWaterSavedM3Feddan: chosen.totalWaterSavedM3Feddan,
+              ureaBagsSavedPerFeddan: chosen.totalUreaBagsSavedPerFeddan,
+              fertilizerSavingsEgp: chosen.totalFertilizerSavingsEgp,
+              sixSeasonSequenceAr: sequenceAr,
+              topsisScore: Number(chosen.topsisCloseness?.toFixed(2)),
+            },
+            summaryAr: `حسب محرك الدورة (تقدير): ${sequenceAr} — توفير مياه تقديري ${chosen.totalWaterSavedPercent}%.`,
+            summaryEn: `Rotation engine estimate: water saving ~${chosen.totalWaterSavedPercent}%.`,
+          };
+        } catch (err) {
+          return toolError(toolName, a, labelAr, labelEn, err);
         }
-
-        const chosenStrategy =
-          goal === 'water_saving'
-            ? strategies.find((s) => s.id === 'water_saving') || strategies[0]
-            : strategies.find((s) => s.id === 'balanced') || strategies[0];
-
-        const sequenceAr = chosenStrategy.years
-          .map((y) => `${y.seasons?.[0]?.crop.nameAr || ''} ➔ ${y.seasons?.[1]?.crop.nameAr || ''}`)
-          .join(' ➔ ');
-
-        const outputData = {
-          strategyTitleAr: chosenStrategy.titleAr,
-          totalWaterSavedPercent: chosenStrategy.totalWaterSavedPercent,
-          totalWaterSavedM3Feddan: chosenStrategy.totalWaterSavedM3Feddan,
-          ureaBagsSavedPerFeddan: chosenStrategy.totalUreaBagsSavedPerFeddan,
-          fertilizerSavingsEgp: chosenStrategy.totalFertilizerSavingsEgp,
-          sixSeasonSequenceAr: sequenceAr,
-          topsisScore: Number(chosenStrategy.topsisCloseness.toFixed(2)),
-          biodrillingHardpanRemediated: chosenStrategy.biodrillingRemediated,
-        };
-
-        return {
-          name: toolName,
-          labelAr: '⚖️ محرك الدورة الزراعية (TOPSIS & AquaCrop)',
-          labelEn: '⚖️ Crop Rotation Optimizer (TOPSIS & AquaCrop)',
-          status: 'success',
-          input: args,
-          output: outputData,
-          summaryAr: `تم حساب الدورة المتوازنة لـ 6 عروات: توفر ${chosenStrategy.totalWaterSavedPercent}% مياه و${chosenStrategy.totalUreaBagsSavedPerFeddan} شكارة يوريا للفدان.`,
-          summaryEn: `Computed 6-season rotation: saves ${chosenStrategy.totalWaterSavedPercent}% water and ${chosenStrategy.totalUreaBagsSavedPerFeddan} urea bags/fed.`,
-        };
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 3: Fetch NASA Drought Telemetry
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
       case 'fetch_nasa_drought_telemetry': {
-        const lat = context.lat || 30.85;
-        const lon = context.lon || 31.05;
-        let telemetry;
+        const labelAr = '🛰️ بيانات الحقل من محرك Python';
+        const labelEn = '🛰️ Field Telemetry (Python engine)';
+        if (!hasCoords(ctx)) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            'لا توجد إحداثيات حقل حقيقية ممررة، فلا يمكن جلب بيانات لهذا الحقل (لن نستخدم موقعًا افتراضيًا).',
+            'No real field coordinates were provided, so telemetry cannot be fetched (no default location is substituted).');
+        }
         try {
           const tRes = await fetchTelemetryFromPython({
-            lat,
-            lon,
-            fieldNameAr: context.fieldName || 'حقل دلتا النيل',
-            fieldNameEn: 'Nile Delta Field',
-          });
-          telemetry = tRes.telemetry;
-        } catch {
-          telemetry = generateFieldTelemetry(
-            lat,
-            lon,
-            'active_field',
-            context.fieldName || 'حقل دلتا النيل',
-            'Nile Delta Field',
-            false
-          );
+            lat: ctx.lat, lon: ctx.lon,
+            fieldNameAr: ctx.fieldName || undefined,
+            fieldNameEn: ctx.fieldName || undefined,
+            areaFeddan: num(ctx.areaFeddan) ?? undefined,
+          } as any);
+          const t: any = tRes.telemetry;
+          if (!t) throw new Error('Python engine returned no telemetry');
+          return {
+            name: toolName, labelAr, labelEn, status: 'success', input: a,
+            output: {
+              provenance: t.provenance || t.source || 'python_engine',
+              observationDate: t.observationDate || t.currentDate || null,
+              canopyTempAnomalyC: num(t.canopyTempAnomalyC),
+              isFlashDroughtAlert: typeof t.isFlashDroughtAlert === 'boolean' ? t.isFlashDroughtAlert : null,
+              rootZoneMoistureMm: num(t.rootZoneMoistureMm),
+              prescribedIrrigationMmToday: num(t.prescribedIrrigationMm),
+              evaporativeStressIndex: num(t.currentESI),
+              currentNDVI: num(t.currentNDVI),
+            },
+            summaryAr: 'وصلت بيانات الحقل من محرك Python؛ تُعرض القيم مع مصدرها وتاريخها كما رجعت، وأي قيمة غائبة تعني غير متاح.',
+            summaryEn: 'Telemetry returned by the Python engine; values are shown with their source/date, missing values mean unavailable.',
+          };
+        } catch (err) {
+          return toolError(toolName, a, labelAr, labelEn, err);
         }
-
-        const isThirsty = telemetry.canopyTempAnomalyC > 1.5 || telemetry.isFlashDroughtAlert;
-        const outputData = {
-          canopyTempAnomalyC: Number(telemetry.canopyTempAnomalyC.toFixed(1)),
-          stomataCondition: isThirsty ? 'انغلاق جزئي للمسام بسبب عجز النتح (الحمى النباتية)' : 'مسام مفتوحة وتبريد نتحي طبيعي',
-          flashDroughtWarning: telemetry.isFlashDroughtAlert ? 'تحذير جفاف مباغت نشط (قبل اصفرار الورق بـ 14 يوماً)' : 'طبيعي ولا خطر جفاف مباغت',
-          earlyWarningLeadDays: 14,
-          rootZoneMoistureMm: Number(telemetry.rootZoneMoistureMm.toFixed(1)),
-          prescribedIrrigationMmToday: Number(telemetry.prescribedIrrigationMm.toFixed(1)),
-          prescribedM3PerFeddanToday: Math.round(telemetry.prescribedIrrigationMm * 4.2),
-          evaporativeStressIndex: Number(telemetry.currentESI.toFixed(2)),
-          currentNDVI: Number(telemetry.currentNDVI.toFixed(2)),
-        };
-
-        return {
-          name: toolName,
-          labelAr: '🛰️ رادار ناسا للجفاف المبكر (ECOSTRESS & SMAP)',
-          labelEn: '🛰️ NASA Flash Drought Radar (ECOSTRESS & SMAP)',
-          status: 'success',
-          input: args,
-          output: outputData,
-          summaryAr: `رصد أقمار ناسا: حرارة المسام ${telemetry.canopyTempAnomalyC > 0 ? `+${telemetry.canopyTempAnomalyC.toFixed(1)}°C` : `${telemetry.canopyTempAnomalyC.toFixed(1)}°C`}، وجرعة الري المطلوبة اليوم ${Math.round(telemetry.prescribedIrrigationMm * 4.2)} م³/فدان.`,
-          summaryEn: `NASA Observation: Pore temp anomaly ${telemetry.canopyTempAnomalyC.toFixed(1)}°C, irrigation dose ${Math.round(telemetry.prescribedIrrigationMm * 4.2)} m³/fed.`,
-        };
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 4: Query Ithmar Knowledge Base
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
+      // Internal estimated guidance table — explicitly NOT official.
+      // --------------------------------------------------------------------
       case 'query_ithmar_knowledge_base': {
-        const cropQuery = (args.crop_name || '').toLowerCase().trim();
-        const topic = args.topic || 'all';
-
+        const labelAr = '🌱 إرشادات داخلية تقديرية (ليست رسمية)';
+        const labelEn = '🌱 Internal Estimated Guidance (not official)';
+        const cropQuery = (a.crop_name || '').toLowerCase().trim();
+        const topic = a.topic || 'all';
         let entry: IthmarEntry | null = null;
         for (const [key, data] of Object.entries(ITHMAR_DATABASE)) {
-          if (
-            key.includes(cropQuery) ||
-            data.namesAr.some((n) => cropQuery.includes(n)) ||
-            data.namesEn.some((n) => cropQuery.includes(n))
-          ) {
+          if (key === cropQuery || data.namesAr.some((n) => cropQuery.includes(n)) ||
+              data.namesEn.some((n) => cropQuery.includes(n))) {
             entry = data;
             break;
           }
         }
-
         if (!entry) {
-          // Dynamic generation from unified 48-crop master database
-          let matchedCrop = CROP_DATABASE['wheat'];
-          for (const [id, c] of Object.entries(CROP_DATABASE)) {
-            if (id.includes(cropQuery) || c.nameAr.includes(cropQuery) || c.nameEn.toLowerCase().includes(cropQuery)) {
-              matchedCrop = c;
-              break;
-            }
-          }
-          const isWinter = matchedCrop.season === 'winter';
-          const isPerennial = matchedCrop.isPerennial;
-          const costFeddan = Math.round((matchedCrop.avgCostPerHa * 48.0) / 2.38095) || 15000;
-          const revFeddan = Math.round((matchedCrop.avgRevenuePerHa * 48.0) / 2.38095) || 35000;
-
-          entry = {
-            namesAr: [matchedCrop.nameAr],
-            namesEn: [matchedCrop.nameEn],
-            plantingWindowAr: isPerennial
-              ? 'محصول بستاني / علفي مستديم يمتد في الأرض لعدة سنوات مع إدارة دورية دقيقة للري.'
-              : isWinter
-              ? 'العروة الشتوية الرسمية: من أكتوبر إلى ديسمبر بحسب المنطقة الجغرافية في مصر.'
-              : 'العروة الصيفية الرسمية: من أبريل إلى يونيو في الأراضي القديمة والمستصلحة.',
-            plantingWindowEn: `Optimal sowing window for ${matchedCrop.nameEn} (${matchedCrop.season}).`,
-            fertilizationScheduleAr: matchedCrop.nFixationKgHa > 0
-              ? `محصول بقولي يثبت حوالي ${matchedCrop.nFixationKgHa} كجم نيتروجين حيوي للفدان/هكتار، يحتاج جرعة تنشيطية مع خدمة الأرض وسوبر فوسفات وبوتاسيوم.`
-              : `يحتاج الفدان حوالي ${Math.max(2, Math.round(matchedCrop.nDemandKgHa * 0.42 / 23))} شكاير يوريا 46% مقسمة على دفعات مع مياه الري + فوسفات وبوتاسيوم.`,
-            fertilizationScheduleEn: `Balanced fertilization schedule based on seasonal N demand of ${matchedCrop.nDemandKgHa} kg N/ha.`,
-            pestsAndDiseasesAr: `حساسية نيماتودا التربة: ${matchedCrop.nematodeSusceptibility || 'متوسطة'}، وتحمل الملوحة حتى ${matchedCrop.salinityToleranceDsM} ديسيمنز/متر.`,
-            pestsAndDiseasesEn: `Nematode susceptibility: ${matchedCrop.nematodeSusceptibility || 'medium'}, EC tolerance: ${matchedCrop.salinityToleranceDsM} dS/m.`,
-            economicsEgp: {
-              avgCostPerFeddanEgp: costFeddan,
-              expectedYieldPerFeddan: 'متوسط الإنتاجية القياسية للفدان',
-              expectedRevenuePerFeddanEgp: revFeddan,
-              netProfitPerFeddanEgp: Math.max(0, revFeddan - costFeddan),
-            },
-          };
+          return notAvailable(toolName, a, labelAr, labelEn,
+            `لا توجد إرشادات داخلية لمحصول «${a.crop_name || ''}» في الجدول الحالي.`,
+            `No internal guidance entry exists for crop "${a.crop_name || ''}".`);
         }
-
         const outputData: any = {
+          provenance: 'internal_estimate_not_official',
+          disclaimerAr: 'إرشادات داخلية تقديرية من جدول ثابت داخل التطبيق، ليست رسمية وليست صادرة عن وزارة الزراعة، والأرقام الاقتصادية تقريبية وبدون تاريخ تحديث.',
+          disclaimerEn: 'Internal estimated guidance from a built-in static table; not official, not from the Ministry of Agriculture, economics are rough and undated.',
           cropName: entry.namesAr[0],
           topicRequested: topic,
         };
-
-        if (topic === 'planting_window' || topic === 'all') {
-          outputData.plantingWindowAr = entry.plantingWindowAr;
-        }
-        if (topic === 'fertilization_schedule' || topic === 'all') {
-          outputData.fertilizationScheduleAr = entry.fertilizationScheduleAr;
-        }
-        if (topic === 'pests_and_diseases' || topic === 'all') {
-          outputData.pestsAndDiseasesAr = entry.pestsAndDiseasesAr;
-        }
-        if (topic === 'economic_roi' || topic === 'all') {
-          outputData.economicsEgp = entry.economicsEgp;
-        }
-
+        if (topic === 'planting_window' || topic === 'all') outputData.plantingWindowAr = entry.plantingWindowAr;
+        if (topic === 'fertilization_schedule' || topic === 'all') outputData.fertilizationScheduleAr = entry.fertilizationScheduleAr;
+        if (topic === 'pests_and_diseases' || topic === 'all') outputData.pestsAndDiseasesAr = entry.pestsAndDiseasesAr;
+        if (topic === 'economic_roi' || topic === 'all') outputData.economicsEgpEstimate = entry.economicsEgp;
         return {
-          name: toolName,
-          labelAr: '🌱 قاعدة بيانات إثمار الزراعية (وزارة الزراعة)',
-          labelEn: '🌱 Ithmar Egyptian Agronomic Guidelines',
-          status: 'success',
-          input: args,
+          name: toolName, labelAr, labelEn, status: 'success', input: a,
           output: outputData,
-          summaryAr: `تم استرجاع الإرشادات الرسمية لـ ${entry.namesAr[0]}: ${topic === 'fertilization_schedule' ? 'برنامج التسميد الدقيق للفدان' : topic === 'planting_window' ? 'مواعيد الزراعة المثالية' : 'دراسة الجدوى والتكاليف بالجنيه'}.`,
-          summaryEn: `Retrieved official Ithmar guidance for ${entry.namesEn[0]} (${topic}).`,
+          summaryAr: `إرشادات داخلية تقديرية عن ${entry.namesAr[0]} (ليست رسمية ولا من وزارة الزراعة).`,
+          summaryEn: `Internal estimated guidance for ${entry.namesEn[0]} (not official, not Ministry-issued).`,
         };
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 5: Update Field Parameters
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
+      // No persistence contract exists here: never claim a save.
+      // --------------------------------------------------------------------
       case 'update_field_parameters': {
-        const outputData = {
-          status: 'updated',
-          updatedFields: {
-            areaFeddan: args.area_feddan || context.areaFeddan,
-            irrigationType: args.irrigation_type || context.irrigationType,
-            previousCrop: args.previous_crop || context.previousCrop,
-            soilType: args.soil_type || context.soilType,
-          },
-          confirmationMessageAr: `تم تحديث بيانات الحقل بنجاح: المساحة (${args.area_feddan || context.areaFeddan} فدان) ونظام الري (${args.irrigation_type || context.irrigationType}).`,
-          confirmationMessageEn: `Field parameters successfully updated.`,
-        };
-
-        return {
-          name: toolName,
-          labelAr: '⚙️ تحديث إعدادات وبيانات الحقل',
-          labelEn: '⚙️ Field Setup Parameter Sync',
-          status: 'success',
-          input: args,
-          output: outputData,
-          summaryAr: outputData.confirmationMessageAr,
-          summaryEn: outputData.confirmationMessageEn,
-        };
+        const labelAr = '⚙️ اقتراح تحديث بيانات الحقل (غير محفوظ)';
+        const labelEn = '⚙️ Proposed Field Update (not saved)';
+        const proposed: Record<string, any> = {};
+        if (num(a.area_feddan) !== null) proposed.areaFeddan = a.area_feddan;
+        if (typeof a.irrigation_type === 'string' && a.irrigation_type.trim()) proposed.irrigationType = a.irrigation_type.trim();
+        if (typeof a.previous_crop === 'string' && a.previous_crop.trim()) proposed.previousCrop = a.previous_crop.trim();
+        if (typeof a.soil_type === 'string' && a.soil_type.trim()) proposed.soilType = a.soil_type.trim();
+        return notAvailable(toolName, a, labelAr, labelEn,
+          'لا توجد وسيلة حفظ موصولة بهذه الأداة، فلم يتم تحديث أو حفظ أي بيانات. حدّث البيانات من إعدادات الحقل/المعالج الزراعي.',
+          'No persistence is wired to this tool, so nothing was updated or saved. Change field data in field settings / the agronomic wizard.',
+          { proposedFields: proposed, saved: false });
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 6: Explainable AI Crop Decision Rationale (XAI)
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
       case 'explain_crop_decision_xai': {
-        const cropQuery = (args.crop_name || 'wheat').toLowerCase().trim();
-        let targetCropId = 'wheat';
-        for (const [id, c] of Object.entries(CROP_DATABASE)) {
-          if (id.includes(cropQuery) || c.nameAr.includes(cropQuery) || c.nameEn.toLowerCase().includes(cropQuery)) {
-            targetCropId = id;
-            break;
-          }
+        const labelAr = '🧠 تفسير اختيار المحصول (XAI)';
+        const labelEn = '🧠 Crop Decision Rationale (XAI)';
+        const found = findCrop(a.crop_name || '');
+        if (!found) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            `المحصول «${a.crop_name || ''}» غير موجود في الكتالوج.`,
+            `Crop "${a.crop_name || ''}" is not in the catalog.`);
         }
-
-        let rationaleData: any;
+        const ec = num(ctx.ecSalinity);
+        if (!ctx.soilType || ec === null) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            'يلزم نوع تربة وملوحة مقاسة/مسجلة لتفسير القرار؛ غير متاحة حاليًا.',
+            'Explaining the decision needs recorded soil type and salinity; unavailable.');
+        }
         try {
-          const res = await fetchCropRationaleFromPython(targetCropId, context.soilType, context.ecSalinity);
-          rationaleData = res.rationale;
-        } catch {
-          // Robust client-side fallback
-          rationaleData = {
-            chosen_crop_id: targetCropId,
-            chosen_crop_name_ar: CROP_DATABASE[targetCropId]?.nameAr || targetCropId,
-            key_reasons_ar: [
-              'تحقيق أعلى توازن بين العائد المالي والاستهلاك المائي المتزن',
-              'تحمل عالي لملوحة التربة وانخفاض مخاطر نيماتودا الجذور'
-            ],
-            rejected_alternatives: [
-              {
-                crop_id: 'rice',
-                name_ar: 'الأرز',
-                rejection_reason_ar: 'تم استبعاده لاستهلاكه المائي الشره وتجاوز الحصص المقررة'
-              }
-            ],
-            risk_factors_ar: [
-              'تأخير مواعيد الزراعة يرفع التعرض للصدمات الحرارية أثناء التزهير'
-            ]
+          const res = await fetchCropRationaleFromPython(found.id, ctx.soilType, ec);
+          if (!res?.rationale) throw new Error('Python engine returned no rationale');
+          return {
+            name: toolName, labelAr, labelEn, status: 'success', input: a,
+            output: { provenance: 'python_engine', ...res.rationale },
+            summaryAr: `تفسير محرك Python لاختيار ${res.rationale.chosen_crop_name_ar || found.crop.nameAr}.`,
+            summaryEn: `Python engine rationale for ${found.crop.nameEn}.`,
           };
+        } catch (err) {
+          return toolError(toolName, a, labelAr, labelEn, err);
         }
-
-        return {
-          name: toolName,
-          labelAr: '🧠 تحليل التفسير الذكي لاختيار المحصول (XAI)',
-          labelEn: '🧠 Explainable AI Decision Rationale',
-          status: 'success',
-          input: args,
-          output: rationaleData,
-          summaryAr: `تم استخراج التفسير العلمي لاختيار ${rationaleData.chosen_crop_name_ar}: ${rationaleData.key_reasons_ar[0]}.`,
-          summaryEn: `Generated XAI rationale for ${rationaleData.chosen_crop_id}.`,
-        };
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 7: Simulate What-If Scenario
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
       case 'simulate_what_if_scenario': {
-        const waterCut = args.water_cut_percent || 0.0;
-        const heatwave = args.heatwave_c || 0.0;
-        let altCropId: string | undefined;
-        if (args.alternate_crop) {
-          const q = args.alternate_crop.toLowerCase().trim();
-          for (const [id, c] of Object.entries(CROP_DATABASE)) {
-            if (id.includes(q) || c.nameAr.includes(q) || c.nameEn.toLowerCase().includes(q)) {
-              altCropId = id;
-              break;
-            }
-          }
+        const labelAr = '⚡ محاكي سيناريوهات ماذا لو';
+        const labelEn = '⚡ What-If Scenario Engine';
+        const area = num(ctx.areaFeddan);
+        const baseCropId = ctx.currentCropId || findCrop(ctx.previousCrop || '')?.id;
+        if (!hasCoords(ctx) || area === null || !baseCropId || !ctx.soilType) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            'يلزم إحداثيات ومساحة ومحصول أساسي ونوع تربة من حالة الحقل لتشغيل المحاكاة؛ بعضها غير متاح.',
+            'What-if needs coordinates, area, a base crop, and soil type from field state; some are unavailable.');
         }
-
-        let simResult: any;
+        const alt = a.alternate_crop ? findCrop(a.alternate_crop) : null;
+        if (a.alternate_crop && !alt) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            `المحصول البديل «${a.alternate_crop}» غير موجود في الكتالوج.`,
+            `Alternate crop "${a.alternate_crop}" is not in the catalog.`);
+        }
         try {
-          simResult = await fetchWhatIfSimulationFromPython({
-            baseCropId: context.currentCropId || 'wheat',
-            alternateCropId: altCropId,
-            waterCutPercent: waterCut,
-            heatwaveC: heatwave,
-            areaFeddan: context.areaFeddan || 15.0,
-            soilType: context.soilType || 'alluvial_clay',
+          const simResult = await fetchWhatIfSimulationFromPython({
+            lat: ctx.lat, lon: ctx.lon,
+            baseCropId,
+            alternateCropId: alt?.id,
+            waterCutPercent: num(a.water_cut_percent) ?? 0,
+            heatwaveC: num(a.heatwave_c) ?? 0,
+            areaFeddan: area,
+            soilType: ctx.soilType,
           });
-        } catch {
-          simResult = {
-            applied_shocks: { water_cut_percent: waterCut, heatwave_c: heatwave },
-            delta: {
-              yield_diff_ton_feddan: Number((-0.18 * (waterCut / 20.0) - heatwave * 0.08).toFixed(2)),
-              profit_diff_egp_feddan: Math.round(-2400 * (waterCut / 20.0) - heatwave * 800),
-            },
-            summary_ar: `محاكاة الإجهاد: انخفاض المياه ${waterCut}% والحرارة +${heatwave}°C يؤدي لانخفاض الإنتاجية بمقدار ${(0.18 * (waterCut/20.0)).toFixed(2)} طن/فدان.`
+          return {
+            name: toolName, labelAr, labelEn, status: 'success', input: a,
+            output: { provenance: 'python_engine_estimate', ...simResult },
+            summaryAr: simResult.summary_ar || 'اكتملت محاكاة ماذا لو في محرك Python (تقدير).',
+            summaryEn: 'What-if simulation completed in the Python engine (estimate).',
           };
+        } catch (err) {
+          return toolError(toolName, a, labelAr, labelEn, err);
         }
-
-        return {
-          name: toolName,
-          labelAr: '⚡ محاكي السيناريوهات المفاجئة (What-If Engine)',
-          labelEn: '⚡ What-If Biophysical Scenario Engine',
-          status: 'success',
-          input: args,
-          output: simResult,
-          summaryAr: simResult.summary_ar || `نتيجة المحاكاة: انخفاض متوقع في الربح قدره ${Math.abs(simResult.delta?.profit_diff_egp_feddan || 0)} جنيه/فدان.`,
-          summaryEn: `What-If simulation completed with profit delta: ${simResult.delta?.profit_diff_egp_feddan || 0} EGP/feddan.`,
-        };
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 8: Smart Irrigation Optimizer
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
       case 'get_smart_irrigation_prescription': {
-        const sysType = args.irrigation_type || context.irrigationType || 'drip';
-        let presResult: any;
+        const labelAr = '💧 حاسبة الري (محرك Python)';
+        const labelEn = '💧 Irrigation Calculator (Python engine)';
+        const thetaFc = num(ctx.thetaFc);
+        const thetaCurrent = num(ctx.thetaCurrent);
+        const thetaWp = num(ctx.thetaWp);
+        const zrM = num(ctx.zrM);
+        const area = num(ctx.areaFeddan);
+        if (thetaFc === null || thetaCurrent === null || thetaWp === null || zrM === null || area === null) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            'لا توجد قياسات رطوبة تربة حقيقية (سعة حقلية/رطوبة حالية/نقطة ذبول/عمق جذور) ممررة، فلا يمكن حساب جرعة ري صادقة.',
+            'No real soil-moisture inputs (field capacity / current moisture / wilting point / root depth) were provided, so no honest irrigation dose can be computed.');
+        }
         try {
           const res = await fetchSmartIrrigationFromPython({
-            thetaFc: context.thetaFc || 0.32,
-            thetaCurrent: context.thetaCurrent || 0.22,
-            thetaWp: context.thetaWp || 0.14,
-            zrM: context.zrM || 1.2,
-            areaFeddan: context.areaFeddan || 15.0,
-            irrigationSystem: sysType,
+            thetaFc, thetaCurrent, thetaWp, zrM, areaFeddan: area,
+            irrigationSystem: a.irrigation_type || ctx.irrigationType || undefined,
           });
-          presResult = res.prescription;
-        } catch {
-          presResult = {
-            prescribed_depth_mm: 18.5,
-            prescribed_volume_m3_feddan: 78.0,
-            total_prescribed_volume_m3: Math.round(78.0 * (context.areaFeddan || 15)),
-            baseline_flood_volume_m3_feddan: 380.0,
-            water_saved_m3_feddan: 302.0,
-            water_saved_percent: 79.5,
-            optimal_timing_window_ar: 'الفجر حتى 8:30 صباحاً (قبل اشتداد حرارة الشمس)',
-            pumping_savings_egp: Math.round(302.0 * 2.5 * (context.areaFeddan || 15)),
+          if (!res?.prescription) throw new Error('Python engine returned no prescription');
+          return {
+            name: toolName, labelAr, labelEn, status: 'success', input: a,
+            output: { provenance: 'python_engine_estimate', inputs: { thetaFc, thetaCurrent, thetaWp, zrM, areaFeddan: area }, ...res.prescription },
+            summaryAr: 'حسب محرك Python جرعة الري من قياسات الرطوبة الممررة (تقدير).',
+            summaryEn: 'Python engine computed the irrigation dose from the provided moisture inputs (estimate).',
           };
+        } catch (err) {
+          return toolError(toolName, a, labelAr, labelEn, err);
         }
-
-        return {
-          name: toolName,
-          labelAr: '💧 حاسبة الري الذكي الدقيق (Smart Irrigation)',
-          labelEn: '💧 Smart Precision Irrigation Optimizer',
-          status: 'success',
-          input: args,
-          output: presResult,
-          summaryAr: `جرعة الري الموصى بها: ${presResult.prescribed_volume_m3_feddan} م³/فدان (${presResult.prescribed_depth_mm} ملم). توفر ${presResult.water_saved_m3_feddan} م³/فدان مقارنة بالغمر!`,
-          summaryEn: `Recommended irrigation dose: ${presResult.prescribed_volume_m3_feddan} m³/fed, saving ${presResult.water_saved_percent}% water.`,
-        };
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 9: Compute Field Intelligence Score
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
       case 'compute_field_intelligence_score': {
-        let intelResult: any;
+        const labelAr = '🏅 مؤشر صحة الحقل (محرك Python)';
+        const labelEn = '🏅 Field Health Score (Python engine)';
+        const required = ['currentNDVI', 'currentESI', 'canopyTempAnomalyC', 'thetaRoot', 'thetaFc', 'thetaWp', 'ecSalinity'] as const;
+        const missing = required.filter((k) => num(ctx[k]) === null);
+        if (missing.length > 0) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            `قياسات لازمة لحساب الدرجة غير متاحة: ${missing.join('، ')}. لن تُخترع درجة بديلة.`,
+            `Measurements required for the score are unavailable: ${missing.join(', ')}. No substitute score is invented.`);
+        }
         try {
           const res = await fetchFieldIntelligenceFromPython({
-            ndvi: context.currentNDVI || 0.78,
-            savi: 0.62,
-            fc: 0.74,
-            esi: context.currentESI || 0.70,
-            canopyFeverC: context.canopyTempAnomalyC || 0.8,
-            thetaRoot: 0.24,
-            thetaFc: 0.32,
-            thetaWp: 0.14,
-            ecSalinity: context.salinityRiskLevel === 'moderate' ? 3.2 : 1.8,
-            hardpanDetected: context.hardpanDetected || false,
-            socGKg: 8.5,
-            flashDroughtCount: 1,
-            tempAnomaly: 0.8,
+            ndvi: ctx.currentNDVI,
+            savi: num(ctx.savi) ?? undefined,
+            fc: num(ctx.fc) ?? undefined,
+            esi: ctx.currentESI,
+            canopyFeverC: ctx.canopyTempAnomalyC,
+            thetaRoot: ctx.thetaRoot,
+            thetaFc: ctx.thetaFc,
+            thetaWp: ctx.thetaWp,
+            ecSalinity: ctx.ecSalinity,
+            hardpanDetected: typeof ctx.hardpanDetected === 'boolean' ? ctx.hardpanDetected : undefined,
+            socGKg: num(ctx.socGKg) ?? undefined,
+            flashDroughtCount: num(ctx.flashDroughtCount) ?? undefined,
+            tempAnomaly: num(ctx.tempAnomaly) ?? undefined,
           });
-          intelResult = res.intelligence;
-        } catch {
-          intelResult = {
-            overall_score: 78.5,
-            grade_ar: 'جيد جداً — مؤشرات بيولوجية ومائية مستقرة',
-            grade_en: 'Very Good — Stable Biological & Water Indicators',
-            status_color: 'green',
-            pillars: {
-              vegetation_health: { score: 21.0, max: 25.0, description_ar: 'صحة الغطاء النباتي والكلوروفيل' },
-              water_stress: { score: 19.5, max: 25.0, description_ar: 'تبريد البخر والنتح' },
-              soil_conditions: { score: 18.0, max: 25.0, description_ar: 'ملوحة التربة وجودة النفاذية' },
-              climate_resilience: { score: 20.0, max: 25.0, description_ar: 'مقاومة الإجهاد المناخي' },
-            }
+          if (!res?.intelligence) throw new Error('Python engine returned no score');
+          return {
+            name: toolName, labelAr, labelEn, status: 'success', input: a,
+            output: { provenance: 'python_engine_estimate', ...res.intelligence },
+            summaryAr: `درجة الحقل من محرك Python: ${res.intelligence.overall_score}/100 (تقدير من القياسات الممررة).`,
+            summaryEn: `Field score from Python engine: ${res.intelligence.overall_score}/100 (estimate from provided measurements).`,
           };
+        } catch (err) {
+          return toolError(toolName, a, labelAr, labelEn, err);
         }
-
-        return {
-          name: toolName,
-          labelAr: '🏅 مؤشر ذكاء وصحة الحقل الشامل (Field Intelligence Score)',
-          labelEn: '🏅 Field Intelligence & Health Score',
-          status: 'success',
-          input: args,
-          output: intelResult,
-          summaryAr: `درجة ذكاء وصحة الحقل: ${intelResult.overall_score}/100 (${intelResult.grade_ar}).`,
-          summaryEn: `Field intelligence score: ${intelResult.overall_score}/100 (${intelResult.grade_en}).`,
-        };
       }
 
-      // ----------------------------------------------------------------------
-      // Tool 10: Fetch 5-Year Agro-Climatic History (Field Memory Store)
-      // ----------------------------------------------------------------------
+      // --------------------------------------------------------------------
       case 'fetch_5year_field_history': {
-        const fieldId = context.fieldId || `FIELD_${Math.round((context.lat || 30.85) * 100)}_${Math.round((context.lon || 31.05) * 100)}`;
-        let historyResult: any;
+        const labelAr = '📜 تاريخ الحقل (محرك Python)';
+        const labelEn = '📜 Field History (Python engine)';
+        const area = num(ctx.areaFeddan);
+        if (!hasCoords(ctx) || area === null) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            'لا توجد إحداثيات/مساحة حقل حقيقية ممررة، فلا يوجد تاريخ يمكن جلبه لهذا الحقل.',
+            'No real field coordinates/area were provided, so there is no field history to fetch.');
+        }
         try {
           const { ingest5YearFieldHistoryFromPython } = await import('@/lib/pythonBridgeClient');
-          const res = await ingest5YearFieldHistoryFromPython({
-            fieldId,
-            lat: context.lat || 30.85,
-            lon: context.lon || 31.05,
-            areaFeddan: context.areaFeddan || 15.0,
-            soilType: context.soilType || 'clay_loam',
-            irrigationSystem: context.irrigationType || 'drip',
+          const historyResult = await ingest5YearFieldHistoryFromPython({
+            fieldId: ctx.fieldId || `FIELD_${ctx.lat.toFixed(4)}_${ctx.lon.toFixed(4)}`,
+            lat: ctx.lat, lon: ctx.lon, areaFeddan: area,
+            soilType: ctx.soilType || undefined,
+            irrigationSystem: ctx.irrigationType || undefined,
           });
-          historyResult = res;
-        } catch {
-          historyResult = {
-            success: true,
-            status: '5YR_MEMORY_ACTIVE',
-            five_year_summary: {
-              seasons_count: 10,
-              years_span: '2021-2026',
-              total_drought_events: 1,
-              mean_seasonal_gdd: 1540.0,
-              mean_annual_precipitation_mm: 32.5,
-              soil_salinity_current_dsm: 2.1,
-              water_retention_capacity_mm: 195.0,
-            },
-            message_ar: 'سجل 5 سنوات يوضح استقراراً هيدرولوجياً مع انخفاض تكرار موجات الجفاف الشديدة (مرة واحدة فقط في 2023).',
+          return {
+            name: toolName, labelAr, labelEn, status: 'success', input: a,
+            output: { provenance: 'python_engine', ...historyResult },
+            summaryAr: 'وصل تاريخ الحقل من محرك Python كما هو، دون إضافة مواسم أو أحداث مخترعة.',
+            summaryEn: 'Field history returned by the Python engine as-is, with no invented seasons or events.',
           };
+        } catch (err) {
+          return toolError(toolName, a, labelAr, labelEn, err);
         }
-
-        const summaryText = historyResult.five_year_summary
-          ? `أرشيف 5 سنوات (${historyResult.five_year_summary.years_span}): تم تحليل ${historyResult.five_year_summary.seasons_count} مواسم زراعية، عدد موجات الجفاف المسجلة: ${historyResult.five_year_summary.total_drought_events}، سعة الاحتفاظ المائي: ${historyResult.five_year_summary.water_retention_capacity_mm} مم.`
-          : 'تم استرجاع أرشيف الـ 5 سنوات للحقل بنجاح.';
-
-        return {
-          name: toolName,
-          labelAr: '📜 سجل وتاريخ الحقل لـ 5 سنوات (Field Memory 5-Yr)',
-          labelEn: '📜 5-Year Agro-Climatic Field History',
-          status: 'success',
-          input: args,
-          output: historyResult,
-          summaryAr: summaryText,
-          summaryEn: `5-year field history retrieved: 10 seasons analyzed with persistent 16D state vector.`,
-        };
       }
 
       default:
-        throw new Error(`Unknown tool name: ${toolName}`);
+        return toolError(toolName, a, 'الأداة الذكية', 'Smart Tool',
+          new Error(`Unknown tool name: ${toolName}`));
     }
   } catch (err: any) {
-    return {
-      name: toolName,
-      labelAr: 'الأداة الذكية',
-      labelEn: 'Smart Tool',
-      status: 'error',
-      input: args,
-      output: { error: err.message },
-      summaryAr: `تعذر إكمال تشغيل الأداة: ${err.message}`,
-      summaryEn: `Tool execution failed: ${err.message}`,
-    };
+    return toolError(toolName, a, 'الأداة الذكية', 'Smart Tool', err);
   }
 }

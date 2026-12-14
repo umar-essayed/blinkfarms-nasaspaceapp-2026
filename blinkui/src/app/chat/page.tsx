@@ -11,6 +11,25 @@ import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import { DEMO_FIELDS } from '@/lib/fieldPresets';
 
+// Read a Supabase session token if one exists locally (sent as Bearer so the
+// server can verify it when Supabase auth is configured). Never logged.
+function readSessionToken(): string | null {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        const parsed = JSON.parse(localStorage.getItem(key) || '{}');
+        if (parsed?.access_token) return parsed.access_token;
+      }
+    }
+  } catch {}
+  return null;
+}
+function authHeaders(): Record<string, string> {
+  const token = readSessionToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export interface ChatSession {
   id: string;
   title: string;
@@ -31,146 +50,142 @@ export default function DedicatedChatPage() {
   const [isVoiceOverlayOpen, setIsVoiceOverlayOpen] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [isDictating, setIsDictating] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  const [dictationError, setDictationError] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const discardDictationRef = useRef(false);
+  // Memory facts the user has confirmed/rejected (persisted decisions).
+  const [memoryDecisions, setMemoryDecisions] = useState<Record<string, 'confirmed' | 'rejected'>>({});
   const chatEndRef = useRef<HTMLDivElement>(null);
 
+  // Batch dictation: record, then transcribe via Whisper on stop.
+  // Server contract is form-data fields `file` + `language` — must match
+  // /api/voice/transcribe exactly.
   const handleToggleDictation = async () => {
     if (isDictating) {
-      setIsDictating(false);
-      if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch {}
-      }
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         try { mediaRecorderRef.current.stop(); } catch {}
       }
       return;
     }
-
     if (typeof window === 'undefined') return;
-
-    // 1. Try browser SpeechRecognition for immediate text stream
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    let recognitionSuccess = false;
-
-    if (SpeechRecognition) {
-      try {
-        const recognition = new SpeechRecognition();
-        recognition.lang = lang === 'ar' ? 'ar-EG' : 'en-US';
-        recognition.continuous = true;
-        recognition.interimResults = true;
-
-        recognition.onstart = () => {
-          setIsDictating(true);
-        };
-
-        recognition.onresult = (event: any) => {
-          const transcript = Array.from(event.results)
-            .map((res: any) => res[0].transcript)
-            .join('');
-          if (transcript.trim()) {
-            setInputText(transcript);
-          }
-        };
-
-        recognition.onerror = (err: any) => {
-          console.warn('SpeechRecognition warning:', err);
-        };
-
-        recognition.onend = () => {
-          if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') {
-            setIsDictating(false);
-          }
-        };
-
-        recognitionRef.current = recognition;
-        recognition.start();
-        recognitionSuccess = true;
-      } catch (e) {
-        console.warn('SpeechRecognition failed to start', e);
-      }
-    }
-
-    // 2. High-precision Whisper MediaRecorder fallback
+    setDictationError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       audioChunksRef.current = [];
-
+      discardDictationRef.current = false;
       const options: MediaRecorderOptions = {};
       if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
         options.mimeType = 'audio/webm;codecs=opus';
       }
-
       const recorder = new MediaRecorder(stream, options);
-
       recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) {
-          audioChunksRef.current.push(e.data);
-        }
+        if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
       };
-
       recorder.onstop = async () => {
+        if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
         stream.getTracks().forEach((track) => track.stop());
         setIsDictating(false);
-
+        if (discardDictationRef.current) return;
         const chunks = audioChunksRef.current;
         if (chunks.length === 0) return;
-
         const blob = new Blob(chunks, { type: options.mimeType || 'audio/webm' });
-        if (blob.size < 600) return;
-
+        if (blob.size < 600) {
+          setDictationError(lang === 'ar' ? 'التسجيل قصير جدًا، حاول مرة أخرى.' : 'Recording too short, try again.');
+          return;
+        }
         try {
           const formData = new FormData();
-          formData.append('audio', blob, 'dictation.webm');
-          formData.append('lang', lang);
-
+          formData.append('file', blob, 'dictation.webm');
+          formData.append('language', lang);
           const res = await fetch('/api/voice/transcribe', {
             method: 'POST',
+            headers: authHeaders(),
             body: formData,
           });
-
-          if (res.ok) {
-            const data = await res.json();
-            const text = (data.text || '')
-              .replace(/\[موسيقى\]|\[Music\]|\(موسيقى\)|موسيقى/gi, '')
-              .trim();
-            if (text) {
-              setInputText((prev) => {
-                if (prev.includes(text)) return prev;
-                return prev ? `${prev} ${text}` : text;
-              });
-            }
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setDictationError(
+              data.error || (lang === 'ar' ? 'فشل تفريغ الصوت، حاول مرة أخرى.' : 'Transcription failed, try again.')
+            );
+            return;
           }
-        } catch (err) {
-          console.warn('Audio transcribe failed', err);
+          const text = (data.text || '').trim();
+          if (text) {
+            setInputText((prev) => (prev ? `${prev} ${text}` : text));
+          } else {
+            setDictationError(lang === 'ar' ? 'لم يُسمع كلام واضح في التسجيل.' : 'No clear speech in the recording.');
+          }
+        } catch {
+          setDictationError(lang === 'ar' ? 'تعذر الاتصال بخدمة التفريغ الصوتي.' : 'Could not reach the transcription service.');
         }
       };
-
       recorder.start(250);
       mediaRecorderRef.current = recorder;
       setIsDictating(true);
-    } catch (micErr) {
-      console.warn('Microphone stream error:', micErr);
-      if (!recognitionSuccess) {
-        setIsDictating(false);
-        alert(
-          lang === 'ar'
-            ? 'تعذر الوصول إلى الميكروفون. يرجى تفعيل إذن الميكروفون في المتصفح.'
-            : 'Could not access microphone. Please check browser microphone permissions.'
-        );
-      }
+      // Cap batch recording at 60s (matches server size limit).
+      dictationTimerRef.current = setTimeout(() => {
+        if (recorder.state !== 'inactive') { try { recorder.stop(); } catch {} }
+      }, 60_000);
+    } catch {
+      setIsDictating(false);
+      setDictationError(
+        lang === 'ar'
+          ? 'تعذر الوصول إلى الميكروفون. فعّل إذن الميكروفون في المتصفح.'
+          : 'Could not access the microphone. Allow microphone permission in the browser.'
+      );
     }
   };
 
-  // Field & User Context State
-  const [farmerName, setFarmerName] = useState('يا طيب');
-  const [fieldName, setFieldName] = useState('دلتا النيل (طنطا / الغربية)');
-  const [areaFeddan, setAreaFeddan] = useState(15);
+  // Discard any in-progress dictation on unmount.
+  useEffect(() => {
+    return () => {
+      discardDictationRef.current = true;
+      if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
+      try { mediaRecorderRef.current?.stop(); } catch {}
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  // Field context: only values actually stored by the app (preset/custom
+  // polygon, wizard answers, field-memory overrides). Anything not stored
+  // stays null and is sent as unavailable — never a planted default.
+  const [farmerName, setFarmerName] = useState('');
+  const [fieldName, setFieldName] = useState<string | null>(null);
+  const [areaFeddan, setAreaFeddan] = useState<number | null>(null);
+  const [fieldCoords, setFieldCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [wizardData, setWizardData] = useState<any>(null);
-  const [weatherSummary, setWeatherSummary] = useState<string>('حرارة معتدلة 26°C، رطوبة متزنة، شمس ساطعة');
+  const [fieldMemoryOverrides, setFieldMemoryOverrides] = useState<any>(null);
+
+  const buildFieldContext = () => {
+    const ctx: Record<string, any> = {};
+    if (fieldName) ctx.fieldName = fieldName;
+    if (areaFeddan !== null) ctx.areaFeddan = areaFeddan;
+    if (fieldCoords) { ctx.lat = fieldCoords.lat; ctx.lon = fieldCoords.lon; }
+    if (wizardData) {
+      if (wizardData.previousCrop) ctx.previousCrop = wizardData.previousCrop;
+      if (wizardData.soilType) ctx.soilType = wizardData.soilType;
+      if (wizardData.irrigationType) ctx.irrigationType = wizardData.irrigationType;
+      if (wizardData.subsoilIssue === 'hardpan') ctx.hardpanDetected = true;
+      else if (wizardData.subsoilIssue) ctx.hardpanDetected = false;
+      if (wizardData.subsoilIssue === 'salinity') ctx.salinityRiskLevel = 'moderate';
+    }
+    if (fieldMemoryOverrides && typeof fieldMemoryOverrides === 'object') {
+      ctx.fieldMemory = fieldMemoryOverrides;
+      if (typeof fieldMemoryOverrides.salinityRiskLevel === 'string') {
+        ctx.salinityRiskLevel = fieldMemoryOverrides.salinityRiskLevel;
+      }
+      if (typeof fieldMemoryOverrides.hardpanDetected === 'boolean') {
+        ctx.hardpanDetected = fieldMemoryOverrides.hardpanDetected;
+      }
+    }
+    // No weather/anomaly/irrigation values are stored for this page, so they
+    // are deliberately omitted (= unavailable to the model and tools).
+    return ctx;
+  };
 
   // Initialize and load sessions & central memory from LocalStorage
   useEffect(() => {
@@ -185,13 +200,22 @@ export default function DedicatedChatPage() {
       document.documentElement.dir = savedLang === 'ar' ? 'rtl' : 'ltr';
     }
 
-    // Read Central Cross-Session Memory
+    // Local notes (localStorage only — not server/Field Memory)
     const savedCentralMem = localStorage.getItem('blinkfarms_central_memory');
     if (savedCentralMem) {
       try {
-        setCentralMemory(JSON.parse(savedCentralMem));
+        const parsed = JSON.parse(savedCentralMem);
+        if (Array.isArray(parsed)) setCentralMemory(parsed.filter((x) => typeof x === 'string').slice(0, 20));
       } catch {}
     }
+    try {
+      const decisions = JSON.parse(localStorage.getItem('blinkfarms_memory_decisions') || '{}');
+      if (decisions && typeof decisions === 'object') setMemoryDecisions(decisions);
+    } catch {}
+    try {
+      const overrides = JSON.parse(localStorage.getItem('blinkfarms_field_memory_overrides') || 'null');
+      if (overrides && typeof overrides === 'object') setFieldMemoryOverrides(overrides);
+    } catch {}
 
     // Read logged in user
     const savedUser = localStorage.getItem('blinkfarms_auth_user');
@@ -212,21 +236,29 @@ export default function DedicatedChatPage() {
       } catch {}
     }
 
-    // Read selected project / farm preset
+    // Selected field: preset (with its real stored coordinates) or the
+    // user's custom polygon (centroid). No selection => no field context.
     const savedPresetId = localStorage.getItem('blinkfarms_selected_preset');
     if (savedPresetId && savedPresetId !== 'custom') {
       const p = DEMO_FIELDS.find(f => f.id === savedPresetId);
       if (p) {
         setFieldName(savedLang === 'en' ? p.nameEn : p.nameAr);
         setAreaFeddan(Math.round(p.areaHa * 2.38));
+        if (Array.isArray(p.coordinates)) setFieldCoords({ lat: p.coordinates[0], lon: p.coordinates[1] });
       }
     } else if (savedPresetId === 'custom') {
       const savedCustomName = localStorage.getItem('blinkfarms_custom_name');
       if (savedCustomName) setFieldName(savedCustomName);
       const savedArea = localStorage.getItem('blinkfarms_custom_area');
-      if (savedArea) setAreaFeddan(Number(savedArea));
-    } else {
-      setFieldName(savedLang === 'en' ? 'Nile Delta Alluvial Basin (Tanta)' : 'دلتا النيل (طنطا / الغربية)');
+      if (savedArea && Number.isFinite(Number(savedArea))) setAreaFeddan(Number(savedArea));
+      try {
+        const poly = JSON.parse(localStorage.getItem('blinkfarms_custom_polygon') || 'null');
+        if (Array.isArray(poly) && poly.length >= 3) {
+          const lat = poly.reduce((acc: number, pt: any) => acc + Number(pt[0]), 0) / poly.length;
+          const lon = poly.reduce((acc: number, pt: any) => acc + Number(pt[1]), 0) / poly.length;
+          if (Number.isFinite(lat) && Number.isFinite(lon)) setFieldCoords({ lat, lon });
+        }
+      } catch {}
     }
 
     // Load or create initial chat session
@@ -312,12 +344,6 @@ export default function DedicatedChatPage() {
     if (savedPresetId && savedPresetId !== 'custom') {
       const p = DEMO_FIELDS.find(f => f.id === savedPresetId);
       if (p) setFieldName(nextLang === 'en' ? p.nameEn : p.nameAr);
-    } else if (savedPresetId === 'custom') {
-      if (fieldName.includes('قطعة محددة') || fieldName.includes('Custom Parcel')) {
-        setFieldName(nextLang === 'ar' ? `قطعة محددة (${areaFeddan} فدان)` : `Custom Parcel (${areaFeddan} fed)`);
-      }
-    } else {
-      setFieldName(nextLang === 'en' ? 'Nile Delta Alluvial Basin (Tanta)' : 'دلتا النيل (طنطا / الغربية)');
     }
   };
 
@@ -487,88 +513,86 @@ export default function DedicatedChatPage() {
     setInputText('');
     setIsChatLoading(true);
 
+    const appendBotMessage = (content: string, extra: Partial<ChatMessage> = {}) => {
+      const botMsg: ChatMessage = {
+        id: `bot_${Date.now()}`,
+        sender: 'assistant',
+        content,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        ...extra,
+      };
+      const finalizedSession = { ...updatedSession, messages: [...currentMessages, botMsg] };
+      const finalSessionsList = sessions.map((s) => (s.id === activeSession.id ? finalizedSession : s));
+      setSessions(finalSessionsList);
+      localStorage.setItem('blinkfarms_chat_sessions_v2', JSON.stringify(finalSessionsList));
+    };
+
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           message: q,
           lang,
-          centralMemory, // Cross-session permanent memory
+          centralMemory,
           history: currentMessages.map((m) => ({
             role: m.sender === 'assistant' ? 'assistant' : 'user',
             content: m.content || '',
           })),
-          context: {
-            fieldName,
-            areaFeddan,
-            canopyTempAnomalyC: 2.6,
-            prescribedIrrigationMm: 5.6,
-            hardpanDetected: wizardData?.subsoilIssue === 'hardpan',
-            previousCrop: wizardData?.previousCrop || 'برسيم بلدي',
-            soilType: wizardData?.soilType || 'طميية ثقيلة',
-            irrigationType: wizardData?.irrigationType || 'تنقيط',
-            primaryPriority: wizardData?.primaryPriority || 'water',
-            recommendedRotationTitle: 'الدورة التكيفية المتوازنة (برسيم ➔ قمح ديورم ➔ عباد شمس)',
-            waterSavedPercent: 46,
-            weatherSummary,
-            agentMemory: [
-              `المساحة: ${areaFeddan} فدان`,
-              `المحصول السابق: ${wizardData?.previousCrop || 'برسيم'}`,
-              `التربة: ${wizardData?.soilType || 'طميية'}`,
-              `نظام الري: ${wizardData?.irrigationType || 'تنقيط'}`,
-            ],
-          },
+          context: buildFieldContext(),
         }),
       });
 
-      const data = await res.json();
-      let rawBotReply = data.reply || (lang === 'ar' ? 'تم استلام استفسارك يا هندسة.' : 'Query processed.');
-
-      // Extract and save central memory tags [MEMORY: key = value]
-      const learnedList: string[] = Array.isArray(data.learnedMemory) ? [...data.learnedMemory] : [];
-      const memMatches = rawBotReply.match(/\[MEMORY:\s*(.*?)\]/g);
-      if (memMatches) {
-        memMatches.forEach((mStr: string) => {
-          const item = mStr.replace(/\[MEMORY:\s*|\]/g, '').trim();
-          if (item && !learnedList.includes(item)) {
-            learnedList.push(item);
-          }
-        });
+      const data = await res.json().catch(() => ({}));
+      // A non-OK response (e.g. 503 model unavailable, 429, 401) is shown as
+      // an error — never rendered as a normal assistant reply, and no memory
+      // or tool results are harvested from it.
+      if (!res.ok || !data.reply) {
+        const detail = data.reply || data.error || '';
+        appendBotMessage(
+          lang === 'ar'
+            ? `⚠️ تعذر الحصول على رد (خطأ ${res.status}). ${detail} حاول مرة أخرى بعد قليل.`
+            : `⚠️ Could not get a reply (error ${res.status}). ${detail} Please try again shortly.`,
+          { toolsUsed: Array.isArray(data.invokedTools) ? data.invokedTools : [] }
+        );
+        return;
       }
 
-      if (learnedList.length > 0) {
-        let currentMem: string[] = JSON.parse(localStorage.getItem('blinkfarms_central_memory') || '[]');
-        learnedList.forEach((item) => {
-          if (!currentMem.includes(item)) currentMem.push(item);
-        });
-        localStorage.setItem('blinkfarms_central_memory', JSON.stringify(currentMem));
-        setCentralMemory(currentMem);
-      }
-      rawBotReply = rawBotReply.replace(/\[MEMORY:\s*(.*?)\]/g, '').trim();
-
-      const botMsg: ChatMessage = {
-        id: `bot_${Date.now()}`,
-        sender: 'assistant',
-        content: rawBotReply,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      // Proposed memory facts: NOT saved automatically. They are attached to
+      // the message and saved to localStorage only if the user confirms.
+      const learnedList: string[] = Array.isArray(data.learnedMemory)
+        ? data.learnedMemory.filter((x: any) => typeof x === 'string').slice(0, 3)
+        : [];
+      const rawBotReply = String(data.reply).replace(/\[MEMORY:[^\]]+\]/g, '').trim();
+      appendBotMessage(rawBotReply, {
         toolsUsed: data.invokedTools || [],
         learnedMemory: learnedList,
-      };
-
-      const finalMessages = [...currentMessages, botMsg];
-      const finalizedSession = {
-        ...updatedSession,
-        messages: finalMessages,
-      };
-
-      const finalSessionsList = sessions.map((s) => (s.id === activeSession.id ? finalizedSession : s));
-      setSessions(finalSessionsList);
-      localStorage.setItem('blinkfarms_chat_sessions_v2', JSON.stringify(finalSessionsList));
+      });
     } catch (err) {
       console.error('Chat error:', err);
+      appendBotMessage(
+        lang === 'ar'
+          ? '⚠️ تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.'
+          : '⚠️ Could not reach the server. Check your connection and try again.'
+      );
     } finally {
       setIsChatLoading(false);
+    }
+  };
+
+  // Confirm/reject a proposed memory fact. Confirmed facts live only in this
+  // browser's localStorage (not server Field Memory), capped at 20 items.
+  const handleMemoryDecision = (item: string, decision: 'confirmed' | 'rejected') => {
+    const nextDecisions = { ...memoryDecisions, [item]: decision };
+    setMemoryDecisions(nextDecisions);
+    localStorage.setItem('blinkfarms_memory_decisions', JSON.stringify(nextDecisions));
+    if (decision === 'confirmed') {
+      let currentMem: string[] = [];
+      try { currentMem = JSON.parse(localStorage.getItem('blinkfarms_central_memory') || '[]'); } catch {}
+      if (!Array.isArray(currentMem)) currentMem = [];
+      if (!currentMem.includes(item)) currentMem = [...currentMem, item].slice(-20);
+      localStorage.setItem('blinkfarms_central_memory', JSON.stringify(currentMem));
+      setCentralMemory(currentMem);
     }
   };
 
@@ -669,7 +693,7 @@ export default function DedicatedChatPage() {
               <div className="flex items-center justify-between text-xs font-bold text-[#243023]">
                 <div className="flex items-center gap-1.5">
                   <span>🧠</span>
-                  <span>{lang === 'ar' ? 'ذاكرة الحقل' : 'Field Memory'}</span>
+                  <span>{lang === 'ar' ? 'ملاحظات محلية (على هذا الجهاز)' : 'Local notes (this device)'}</span>
                 </div>
                 {centralMemory.length > 0 && (
                   <button
@@ -687,7 +711,7 @@ export default function DedicatedChatPage() {
               <div className="space-y-1 max-h-24 overflow-y-auto">
                 {centralMemory.length === 0 ? (
                   <p className="text-[10px] text-[#7E907C] italic">
-                    {lang === 'ar' ? 'يتعلم البوت تلقائياً من المحادثات' : 'Learns facts across chats'}
+                    {lang === 'ar' ? 'لا ملاحظات محفوظة. تُحفظ فقط ما تؤكده بنفسك، على هذا الجهاز فقط.' : 'No saved notes. Only facts you confirm are saved, on this device only.'}
                   </p>
                 ) : (
                   centralMemory.map((mem, idx) => (
@@ -733,7 +757,9 @@ export default function DedicatedChatPage() {
                   BlinkAI — {activeSession?.title || (lang === 'ar' ? 'مساعدك الزراعي' : 'Advisor')}
                 </span>
                 <span className="text-[10px] text-[#7E907C] font-semibold block truncate">
-                  {fieldName} • {areaFeddan} {lang === 'ar' ? 'فدان' : 'feddans'}
+                  {fieldName
+                    ? `${fieldName}${areaFeddan !== null ? ` • ${areaFeddan} ${lang === 'ar' ? 'فدان' : 'feddans'}` : ''}`
+                    : lang === 'ar' ? 'لم يتم اختيار حقل بعد — بيانات الحقل غير متاحة' : 'No field selected yet — field data unavailable'}
                 </span>
               </div>
             </div>
@@ -784,7 +810,7 @@ export default function DedicatedChatPage() {
                     <div className="mb-2 pb-2 border-b border-[#384536]/8 space-y-1.5">
                       <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#576855]">
                         <span>⚡</span>
-                        <span>{lang === 'ar' ? 'الأدوات والمحركات المفعلة:' : 'Invoked Engines & Tools:'}</span>
+                        <span>{lang === 'ar' ? 'الأدوات المستدعاة وحالتها:' : 'Invoked tools & their status:'}</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {m.toolsUsed.map((tool, idx) => (
@@ -803,18 +829,47 @@ export default function DedicatedChatPage() {
                     <MarkdownMessage content={m.content || m.text || ''} />
                   )}
 
-                  {/* Learned Memory Notification Badge */}
+                  {/* Proposed memory facts: saved locally only after user confirmation */}
                   {m.sender === 'assistant' && m.learnedMemory && m.learnedMemory.length > 0 && (
-                    <div className="mt-2 pt-1.5 border-t border-[#384536]/8 flex items-center gap-1.5 text-[10px] text-[#2F6E3E] font-bold">
-                      <span>🧠</span>
-                      <span>
-                        {lang === 'ar'
-                          ? `تم حفظ في ذاكرة الحقل: ${m.learnedMemory.join(' • ')}`
-                          : `Saved to Field Memory: ${m.learnedMemory.join(' • ')}`}
-                      </span>
+                    <div className="mt-2 pt-1.5 border-t border-[#384536]/8 space-y-1.5">
+                      {m.learnedMemory.map((item) => {
+                        const decision = memoryDecisions[item];
+                        return (
+                          <div key={item} className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                            <span>🧠</span>
+                            {decision === 'confirmed' ? (
+                              <span className="text-[#2F6E3E]">
+                                {lang === 'ar' ? `محفوظة محليًا على هذا الجهاز: ${item}` : `Saved locally on this device: ${item}`}
+                              </span>
+                            ) : decision === 'rejected' ? (
+                              <span className="text-[#7E907C]">
+                                {lang === 'ar' ? `لم تُحفظ: ${item}` : `Not saved: ${item}`}
+                              </span>
+                            ) : (
+                              <>
+                                <span className="text-[#576855]">
+                                  {lang === 'ar' ? `أحفظ محليًا؟ ${item}` : `Save locally? ${item}`}
+                                </span>
+                                <button
+                                  onClick={() => handleMemoryDecision(item, 'confirmed')}
+                                  className="px-2 py-0.5 rounded-full bg-[#384536] text-[#FAF7F2] active:scale-95"
+                                >
+                                  {lang === 'ar' ? 'احفظ' : 'Save'}
+                                </button>
+                                <button
+                                  onClick={() => handleMemoryDecision(item, 'rejected')}
+                                  className="px-2 py-0.5 rounded-full bg-[#EDE6D9] text-[#576855] active:scale-95"
+                                >
+                                  {lang === 'ar' ? 'لا' : 'No'}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
-                  
+
                   <div className="flex items-center justify-between mt-1.5 pt-1 border-t border-[#384536]/8">
                     {m.sender === 'assistant' ? (
                       <button
@@ -858,7 +913,7 @@ export default function DedicatedChatPage() {
                     <div className="w-1.5 h-1.5 rounded-full bg-[#384536] animate-bounce" style={{ animationDelay: '300ms' }} />
                   </div>
                   <span className="text-[11px] font-semibold text-[#576855] animate-pulse">
-                    {lang === 'ar' ? 'جاري فحص رادار ناسا وتشغيل الأدوات الذكية...' : 'Analyzing NASA data & running crop engines...'}
+                    {lang === 'ar' ? 'جاري تجهيز الرد...' : 'Preparing a reply...'}
                   </span>
                 </div>
               </div>
@@ -885,6 +940,11 @@ export default function DedicatedChatPage() {
 
         {/* Fixed Bottom Input Bar */}
         <div className="shrink-0 bg-[#FAF7F2] border-t border-[#384536]/15 p-3 sm:p-4 lg:p-5 shadow-lg z-20">
+          {dictationError && (
+            <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 px-3 py-1.5 rounded-xl bg-[#A8382B]/10 border border-[#A8382B]/25 text-[11px] font-bold text-[#A8382B]">
+              {dictationError}
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -892,15 +952,15 @@ export default function DedicatedChatPage() {
             }}
             className="max-w-4xl lg:max-w-5xl mx-auto flex items-center gap-2 lg:gap-3"
           >
-            {/* 1. Live Voice Mode Button (Clearly labeled with pulsing green badge) */}
+            {/* 1. Push-to-talk voice button (batch, not live streaming) */}
             <button
               type="button"
               onClick={() => setIsVoiceOverlayOpen(true)}
               className="h-10 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] border border-[#384536]/15 text-xs lg:text-sm font-black flex items-center gap-1.5 lg:gap-2 shadow-xs transition-all active:scale-95 shrink-0"
-              title={lang === 'ar' ? 'بدء محادثة صوتية حية (لايف)' : 'Start Live Voice Call'}
+              title={lang === 'ar' ? 'محادثة صوتية بالضغط والتحدث (تسجيل دفعة واحدة)' : 'Push-to-talk voice chat (batch recording)'}
             >
-              <span className="w-2.5 h-2.5 rounded-full bg-[#2F6E3E] animate-pulse" />
-              <span>{lang === 'ar' ? 'لايف' : 'Live'}</span>
+              <span>🎙️</span>
+              <span>{lang === 'ar' ? 'صوت' : 'Voice'}</span>
             </button>
 
             {/* 2. Microphone Dictation Button (Speech to Text directly into input) */}
@@ -940,27 +1000,14 @@ export default function DedicatedChatPage() {
         </div>
       </main>
 
-      {/* Futuristic Live Voice Call Overlay (ChatGPT / Gemini Live Experience) */}
+      {/* Push-to-talk voice overlay (batch recording, not live streaming) */}
       <LiveVoiceOverlay
         isOpen={isVoiceOverlayOpen}
         onClose={() => setIsVoiceOverlayOpen(false)}
         lang={lang}
         onNewMessage={handleVoiceNewMessage}
         centralMemory={centralMemory}
-        farmContext={{
-          fieldName,
-          areaFeddan,
-          canopyTempAnomalyC: 2.6,
-          prescribedIrrigationMm: 5.6,
-          hardpanDetected: wizardData?.subsoilIssue === 'hardpan',
-          previousCrop: wizardData?.previousCrop || 'برسيم بلدي',
-          soilType: wizardData?.soilType || 'طميية ثقيلة',
-          irrigationType: wizardData?.irrigationType || 'تنقيط',
-          primaryPriority: wizardData?.primaryPriority || 'water',
-          recommendedRotationTitle: 'الدورة التكيفية المتوازنة (برسيم ➔ قمح ديورم ➔ عباد شمس)',
-          waterSavedPercent: 46,
-          weatherSummary,
-        }}
+        farmContext={buildFieldContext()}
       />
     </div>
   );

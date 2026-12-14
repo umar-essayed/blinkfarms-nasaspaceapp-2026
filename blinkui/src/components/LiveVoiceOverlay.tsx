@@ -37,6 +37,15 @@ export default function LiveVoiceOverlay({
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const [volumeLevel, setVolumeLevel] = useState(0);
+  // Session generation: incremented on every close/stop so async continuations
+  // (recorder onstop, transcribe/chat fetches, TTS callbacks) from a dead
+  // session can never process audio, send chat, or speak after closing.
+  const sessionGenRef = useRef(0);
+  const discardRecordingRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const maxRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMutedRef = useRef(false);
+  const MAX_RECORD_MS = 60_000; // batch push-to-talk cap, matches server size limit
 
   useEffect(() => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -57,6 +66,8 @@ export default function LiveVoiceOverlay({
   }, [isOpen]);
 
   const startVoiceSession = async () => {
+    const gen = ++sessionGenRef.current;
+    discardRecordingRef.current = false;
     setErrorMessage(null);
     setUserTranscript('');
     setAssistantReply(
@@ -67,6 +78,10 @@ export default function LiveVoiceOverlay({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (gen !== sessionGenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
       // Audio analysis for pulsing orb effect
@@ -97,8 +112,8 @@ export default function LiveVoiceOverlay({
         console.warn('Audio analyzer not available', err);
       }
 
-      // Initial greeting voice
-      speakGreeting();
+      // Initial greeting voice (batch push-to-talk, not streaming)
+      if (gen === sessionGenRef.current) speakGreeting();
     } catch (err: any) {
       console.error('Microphone access denied:', err);
       setErrorMessage(
@@ -115,13 +130,13 @@ export default function LiveVoiceOverlay({
         ? 'أهلاً بك يا حاج، أنا سامعك.. اتفضل قول اللي شاغل بالك في أرضك.'
         : 'Hello! I am listening. Tell me what is happening on your farm.';
 
-    speakText(greeting, () => {
-      startListening();
-    });
+    // True push-to-talk: do not start recording until the user presses start.
+    speakText(greeting, () => setVoiceState('idle'));
   };
 
   const startListening = () => {
-    if (!streamRef.current) return;
+    if (!streamRef.current || isMutedRef.current) return;
+    const gen = sessionGenRef.current;
     if (synthRef.current?.speaking) synthRef.current.cancel();
 
     setVoiceState('listening');
@@ -142,16 +157,26 @@ export default function LiveVoiceOverlay({
       };
 
       mediaRecorder.onstop = () => {
+        if (maxRecordTimerRef.current) clearTimeout(maxRecordTimerRef.current);
+        // Closed/muted while recording: discard, never process or send.
+        if (discardRecordingRef.current || gen !== sessionGenRef.current) {
+          audioChunksRef.current = [];
+          return;
+        }
         const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
         if (audioBlob.size > 1000) {
-          processUserAudio(audioBlob);
+          processUserAudio(audioBlob, gen);
         } else {
-          // Empty audio, listen again
-          startListening();
+          setVoiceState('idle');
+          setErrorMessage(lang === 'ar' ? 'لم يُسجل صوت كافٍ. اضغط ابدأ الكلام وحاول مرة أخرى.' : 'Not enough audio recorded. Tap start and try again.');
         }
       };
 
+      discardRecordingRef.current = false;
       mediaRecorder.start(250);
+      maxRecordTimerRef.current = setTimeout(() => {
+        if (gen === sessionGenRef.current) stopListeningAndSend();
+      }, MAX_RECORD_MS);
     } catch (e: any) {
       console.error('Failed to start MediaRecorder:', e);
       setVoiceState('idle');
@@ -165,10 +190,14 @@ export default function LiveVoiceOverlay({
     }
   };
 
-  const processUserAudio = async (blob: Blob) => {
+  const processUserAudio = async (blob: Blob, gen: number) => {
     setVoiceState('processing');
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const alive = () => gen === sessionGenRef.current && !controller.signal.aborted;
     try {
-      // 1. Transcribe with Groq Whisper API
+      // 1. Batch transcription (Whisper) — field names must match the server:
+      //    file + language.
       const formData = new FormData();
       formData.append('file', blob, 'user_audio.webm');
       formData.append('language', lang);
@@ -176,10 +205,12 @@ export default function LiveVoiceOverlay({
       const transcribeRes = await fetch('/api/voice/transcribe', {
         method: 'POST',
         body: formData,
+        signal: controller.signal,
       });
-
+      if (!alive()) return;
       if (!transcribeRes.ok) {
-        throw new Error('فشل تفريغ الصوت عبر Whisper');
+        const errData = await transcribeRes.json().catch(() => ({}));
+        throw new Error(errData.error || (lang === 'ar' ? 'فشل تفريغ الصوت' : 'Transcription failed'));
       }
 
       const transcribeData = await transcribeRes.json();
@@ -192,17 +223,15 @@ export default function LiveVoiceOverlay({
         .trim();
 
       if (!transcribedText || /^(\s*موسيقى\s*|\s*موسيقي\s*|\s*music\s*|\.+)$/i.test(transcribedText)) {
-        // Ambient noise or silence detected, listen again without polluting chat
-        speakText(
-          lang === 'ar' ? 'أنا سامعك، اتفضل اتكلم في أي وقت..' : 'I am listening, please speak...',
-          () => startListening()
-        );
+        if (!alive()) return;
+        setVoiceState('idle');
+        setErrorMessage(lang === 'ar' ? 'لم أسمع كلامًا واضحًا. اضغط ابدأ الكلام وحاول مرة أخرى.' : 'No clear speech heard. Tap start and try again.');
         return;
       }
 
       setUserTranscript(transcribedText);
 
-      // 2. Query Groq GPT-OSS 120B Agricultural Brain
+      // 2. Chat reply (batch). A non-OK response is an error, never a reply.
       const chatRes = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -212,10 +241,17 @@ export default function LiveVoiceOverlay({
           context: farmContext,
           centralMemory,
         }),
+        signal: controller.signal,
       });
-
-      const chatData = await chatRes.json();
-      const rawReply = chatData.reply || (lang === 'ar' ? 'تم الفحص بنجاح.' : 'Processed.');
+      if (!alive()) return;
+      const chatData = await chatRes.json().catch(() => ({}));
+      if (!chatRes.ok || !chatData.reply) {
+        throw new Error(
+          chatData.reply || chatData.error ||
+            (lang === 'ar' ? 'تعذر الحصول على رد حاليًا.' : 'Could not get a reply right now.')
+        );
+      }
+      const rawReply = chatData.reply;
       
       // Clean reply for TTS (remove markdown tables, asterisks, etc.)
       const cleanedSpokenReply = rawReply
@@ -226,28 +262,28 @@ export default function LiveVoiceOverlay({
         .replace(/-{3,}/g, '')
         .trim();
 
+      if (!alive()) return;
       setAssistantReply(rawReply);
-
-      // 3. Record in parent chat history (dual persistence)
       onNewMessage(transcribedText, rawReply);
 
-      // 4. Speak response back via TTS
+      // 3. Speak the reply, then wait for the user to press-to-talk again.
       speakText(cleanedSpokenReply, () => {
-        // After speaking ends, auto-listen for farmer's reply
-        if (!isMuted) {
-          startListening();
-        }
+        if (gen === sessionGenRef.current) setVoiceState('idle');
       });
     } catch (err: any) {
-      console.error('Live voice processing error:', err);
-      setErrorMessage(err.message || 'حدث خطأ في معالجة الصوت.');
+      if (!alive() || err?.name === 'AbortError') return;
+      console.error('Voice processing error:', err);
+      setErrorMessage(err.message || (lang === 'ar' ? 'حدث خطأ في معالجة الصوت.' : 'Voice processing error.'));
       setVoiceState('idle');
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
   };
 
   const speakText = (text: string, onEnd?: () => void) => {
+    const gen = sessionGenRef.current;
     if (!synthRef.current) {
-      if (onEnd) onEnd();
+      if (onEnd && gen === sessionGenRef.current) onEnd();
       return;
     }
 
@@ -275,11 +311,13 @@ export default function LiveVoiceOverlay({
     }
 
     utterance.onend = () => {
+      if (gen !== sessionGenRef.current) return; // session closed: stay silent
       setVoiceState('idle');
       if (onEnd) onEnd();
     };
 
     utterance.onerror = (e) => {
+      if (gen !== sessionGenRef.current) return;
       console.warn('Speech synthesis error:', e);
       setVoiceState('idle');
       if (onEnd) onEnd();
@@ -289,12 +327,21 @@ export default function LiveVoiceOverlay({
   };
 
   const stopVoiceSession = () => {
-    if (synthRef.current?.speaking) {
-      synthRef.current.cancel();
+    // Invalidate the session first so recorder onstop / fetch continuations /
+    // TTS callbacks become no-ops, then stop hardware and speech immediately.
+    sessionGenRef.current += 1;
+    discardRecordingRef.current = true;
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
     }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      mediaRecorderRef.current.stop();
+    if (maxRecordTimerRef.current) clearTimeout(maxRecordTimerRef.current);
+    try { synthRef.current?.cancel(); } catch {}
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try { mediaRecorderRef.current.stop(); } catch {}
     }
+    mediaRecorderRef.current = null;
+    audioChunksRef.current = [];
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -310,15 +357,23 @@ export default function LiveVoiceOverlay({
   };
 
   const toggleMute = () => {
-    if (voiceState === 'listening') {
-      stopListeningAndSend();
-      setIsMuted(true);
-    } else if (isMuted) {
+    if (isMuted) {
+      isMutedRef.current = false;
       setIsMuted(false);
       startListening();
-    } else {
-      setIsMuted(true);
+      return;
     }
+    // Mute immediately: cancel speech, discard any in-progress recording
+    // (do NOT send it), and abort in-flight processing.
+    isMutedRef.current = true;
+    setIsMuted(true);
+    discardRecordingRef.current = true;
+    try { synthRef.current?.cancel(); } catch {}
+    if (abortRef.current) abortRef.current.abort();
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try { mediaRecorderRef.current.stop(); } catch {}
+    }
+    setVoiceState('idle');
   };
 
   if (!isOpen) return null;
@@ -338,21 +393,21 @@ export default function LiveVoiceOverlay({
           />
           <div className="flex flex-col">
             <span className="text-sm font-bold text-[#FAF7F2] flex items-center gap-1.5">
-              <span>BlinkAI Voice Mode</span>
+              <span>{lang === 'ar' ? 'محادثة صوتية بالضغط والتحدث' : 'Push-to-Talk Voice Chat'}</span>
             </span>
             <span className="text-[11px] text-[#C7D3C5]">
               {voiceState === 'listening' && (lang === 'ar' ? 'أنا سامعك.. اتفضل اتكلم' : 'Listening to you...')}
-              {voiceState === 'processing' && (lang === 'ar' ? 'جاري التحليل واستدعاء بيانات ناسا...' : 'Processing with NASA Data...')}
+              {voiceState === 'processing' && (lang === 'ar' ? 'جاري تفريغ التسجيل وتجهيز الرد...' : 'Transcribing recording & preparing reply...')}
               {voiceState === 'speaking' && (lang === 'ar' ? 'BlinkAI يتحدث الآن' : 'BlinkAI is speaking...')}
-              {voiceState === 'idle' && (lang === 'ar' ? 'جاهز للمحادثة' : 'Ready')}
+              {voiceState === 'idle' && (lang === 'ar' ? 'اضغط ابدأ الكلام، سجّل، ثم اضغط تم الكلام (تسجيل دفعة واحدة، ليس بثًا مباشرًا)' : 'Press start, speak, then press done (batch recording, not live streaming)')}
             </span>
           </div>
         </div>
 
         <button
-          onClick={onClose}
+          onClick={() => { stopVoiceSession(); onClose(); }}
           className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[#FAF7F2] flex items-center justify-center transition-all"
-          title={lang === 'ar' ? 'إنهاء المكالمة والرجوع للشات' : 'End Call'}
+          title={lang === 'ar' ? 'إغلاق الصوت والرجوع للشات' : 'Close voice and return to chat'}
         >
           ✕
         </button>
@@ -430,7 +485,7 @@ export default function LiveVoiceOverlay({
           </div>
         </div>
 
-        {/* Live Audio Transcript Subtitles */}
+        {/* Transcript of the last batch exchange */}
         <div className="w-full mt-6 px-4 text-center space-y-2">
           {userTranscript && (
             <div className="p-2.5 rounded-2xl bg-[#253024]/80 border border-[#EFDFC8]/15 text-xs sm:text-sm text-[#FAF7F2] font-medium">
@@ -489,9 +544,9 @@ export default function LiveVoiceOverlay({
 
         {/* End Call Button */}
         <button
-          onClick={onClose}
+          onClick={() => { stopVoiceSession(); onClose(); }}
           className="w-13 h-13 rounded-full bg-[#A8382B] hover:bg-[#912F24] text-white flex items-center justify-center text-lg shadow-lg shadow-[#A8382B]/30 transition-all active:scale-95"
-          title={lang === 'ar' ? 'إنهاء المكالمة والرجوع للشات' : 'End Call'}
+          title={lang === 'ar' ? 'إغلاق الصوت والرجوع للشات' : 'Close voice and return to chat'}
         >
           📞
         </button>
