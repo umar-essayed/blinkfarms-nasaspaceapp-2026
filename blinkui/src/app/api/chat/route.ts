@@ -3,7 +3,6 @@ import { buildSystemPrompt } from '@/lib/ai/systemPromptBuilder';
 import { AGENT_TOOL_DEFINITIONS, executeAgentTool, ToolInvocationResult } from '@/lib/ai/agentTools';
 import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
 import { appendMessage, createConversation, getConversation } from '@/lib/server/store';
-import { AGENT_TOOL_DEFINITIONS, executeAgentTool } from '@/lib/ai/agentTools';
 import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
 
 // Server-only key. Never expose to the client. Read per request so setting

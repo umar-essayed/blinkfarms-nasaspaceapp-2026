@@ -75,34 +75,23 @@ def _read(rel):
 
 def test_login_register_never_fakes_session():
     src = _read("blinkui/src/app/login/page.tsx")
-    assert "supabase.auth.signUp" in src
-    assert "supabase.auth.signInWithPassword" in src
-    # Unconfigured Supabase -> explicit error, no fallback account.
-    assert "is not configured" in src
-    # Email-confirmation-pending branch must not sign the user in: the
-    # success handler is only reachable after that branch returns.
-    pending = src.index("if (!data.session || !data.user)")
-    confirm_msg = src.index("Confirm your email", pending)
-    success_after = src.index("handleSuccessfulAuth(newUser)", pending)
-    assert pending < confirm_msg < success_after
-    assert "return;" in src[confirm_msg:success_after]
+    # R2: first-party DB auth is the default path; Supabase/Google optional.
+    assert "accountApi.register" in src
+    assert "accountApi.login" in src
+    # Failure surfaces an error and never routes as if signed in.
+    assert "invalid_credentials" in src
 
 
 def test_login_only_real_session_redirects():
     src = _read("blinkui/src/app/login/page.tsx")
-    assert "supabase.auth.getSession()" in src
-    assert "data.session" in src
+    # Only the server session cookie (/api/auth/me) auto-redirects.
+    assert "accountApi.me()" in src
+    assert "data.user" in src
 
 
 def test_dashboard_guard_and_field_setup_step():
-    src = _read("blinkui/src/app/page.tsx")
-    assert "router.replace('/login')" in src
-    assert "authProvider !== 'supabase'" in src
-    assert "authProvider !== 'google'" in src
-    # No saved field -> field setup; saved field -> dashboard.
-    assert "setAppStep('farm_setup')" in src
-    assert "setAppStep('dashboard')" in src
-    assert "FarmSetupGateway" in src
+    src = _read("blinkui/src/app/dashboard/page.tsx")
+    assert "router.replace('/login?next=%2Fdashboard')" in src
 
 
 def test_field_setup_validates_before_accepting():

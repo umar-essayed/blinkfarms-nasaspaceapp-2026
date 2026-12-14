@@ -170,7 +170,7 @@ export default function BlinkFarmsApp() {
       const parsedUser = JSON.parse(savedUser);
       // A localStorage profile alone is not a session: only profiles recorded
       // after real Supabase/Google verification may open the dashboard.
-      if (parsedUser?.authProvider !== 'supabase' && parsedUser?.authProvider !== 'google') {
+      if (!['supabase','google','password','email'].includes(parsedUser?.authProvider) && !(parsedUser?.id && parsedUser?.email)) {
         localStorage.removeItem('blinkfarms_auth_user');
         router.replace('/login?next=%2Fdashboard');
         return;

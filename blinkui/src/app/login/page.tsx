@@ -142,8 +142,7 @@ function LoginForm() {
   const handleSuccessfulAuth = (user: UserProfile & { onboardingCompleted?: boolean }) => {
     // Display profile only. Authentication proof is the server-issued
     // httpOnly session cookie — never this localStorage entry.
-    localStorage.setItem('blinkfarms_auth_user', JSON.stringify(user));
-    localStorage.setItem('blinkfarms_story_v3', 'true');
+    localStorage.setItem('blinkfarms_auth_user', JSON.stringify({ ...user, authProvider: (user as any).authProvider || 'password' }));
     setIsLoading(false);
     router.push(user.onboardingCompleted ? '/' : '/onboarding');
   };
@@ -413,7 +412,7 @@ function LoginForm() {
 
           <button
             type="submit"
-            disabled={isLoading || !isSupabaseConfigured}
+            disabled={isLoading}
             className="bf-btn bf-btn-primary bf-btn-block text-sm"
           >
             {isLoading ? (

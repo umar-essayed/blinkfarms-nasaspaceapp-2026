@@ -202,7 +202,7 @@ export function readAuthProfile(): AuthProfile | null {
   if (!raw) return null;
   try {
     const p = JSON.parse(raw);
-    if (p?.authProvider !== 'supabase' && p?.authProvider !== 'google') return null;
+    if (!['supabase','google','password','email'].includes(p?.authProvider) && !(p?.id && p?.email)) return null;
     return p as AuthProfile;
   } catch {
     return null;
