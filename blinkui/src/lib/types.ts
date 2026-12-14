@@ -1,9 +1,38 @@
 // ==============================================================================
 // BlinkFarms — Core Types & Interfaces
-// Definitive Engineering & Agroclimatology Architecture
+// A numeric field means "a value was actually returned/computed".
+// Anything unknown is `null` and the UI renders it as unavailable —
+// never as a plausible-looking default.
 // ==============================================================================
 
 export type Language = 'ar' | 'en';
+
+/**
+ * Availability of a data slice, as the UI must present it.
+ * - ready: real values returned by the engine/source
+ * - degraded: source responded with synthetic/fallback data (withhold numbers)
+ * - not_configured: source needs a key/account that is not set up yet
+ * - error: request failed; empty: nothing loaded for this field yet
+ */
+export type DataAvailabilityStatus =
+  | 'loading'
+  | 'ready'
+  | 'degraded'
+  | 'not_configured'
+  | 'error'
+  | 'empty';
+
+/** Provenance as returned by the calculation engine (fields optional:
+ *  older/other responses may omit them, and the UI must say so). */
+export interface TelemetryProvenanceInfo {
+  data_source?: string;
+  is_degraded?: boolean;
+  warning?: string | null;
+  nasa_observation_date?: string | null;
+  generated_at_utc?: string;
+  nasa_parameters?: string[];
+  derived_biophysical_fluxes?: string[];
+}
 
 export type AgronomicCategoryId =
   | 'cereals'
@@ -288,16 +317,17 @@ export interface FlashDroughtTelemetry {
   coordinates: [number, number]; // [lat, lon]
   currentDate: string;
   
-  // Current Remote Sensing Real-Time Values
-  canopyTempC: number;           // ECOSTRESS Tc
-  airTempC: number;              // NASA POWER Tair
-  canopyTempAnomalyC: number;    // Fever: Tc - Tbaseline (+2 to +8°C)
-  currentESI: number;            // ECOSTRESS Evaporative Stress Index (0.0 - 1.0)
-  deltaESI7d: number;            // 7-day velocity of stress collapse
-  currentNDVI: number;           // HLS Greenness (still green during shock)
-  rootZoneMoistureMm: number;    // SMAP 30m downscaled root moisture
-  prescribedIrrigationMm: number;// Recommended irrigation depth to quench deficit
-  prescribedVolumeM3Ha: number;  // Volume per hectare
+  // Engine-returned values. Plant indicators are model outputs unless
+  // `provenance` documents a real observation behind them.
+  canopyTempC: number;           // Modelled canopy temperature
+  airTempC: number;              // Air temperature input used by the engine
+  canopyTempAnomalyC: number;    // Canopy minus reference, as computed
+  currentESI: number;            // Modelled evaporative stress index (0..1)
+  deltaESI7d: number;            // 7-day ESI change, as computed
+  currentNDVI: number;           // NDVI value returned by the engine
+  rootZoneMoistureMm: number;    // Modelled root-zone moisture
+  prescribedIrrigationMm: number;// Engine irrigation depth recommendation
+  prescribedVolumeM3Ha: number;  // Volume per hectare (unit conversion)
   
   // Alert Signals
   isFlashDroughtAlert: boolean;
@@ -306,9 +336,12 @@ export interface FlashDroughtTelemetry {
   alertDetailAr: string;
   alertDetailEn: string;
   
-  // Time Series Comparison (NDVI vs ESI over 45-60 days to prove 14-day lead time)
   historyDays: DailyTrajectoryPoint[];
   dailyTrajectory45d?: DailyTrajectoryPoint[];
+
+  /** Attached by the UI from the engine response, when present. */
+  provenance?: TelemetryProvenanceInfo;
+  dataStatus?: DataAvailabilityStatus;
 }
 
 export interface ToolInvocation {
@@ -344,15 +377,17 @@ export interface UnifiedFarmVitals {
   fieldNameEn: string;
   coordinates: [number, number];
   areaFeddan: number;
+  /** Observation date of the underlying inputs (not "now"). */
   lastUpdatedIso: string;
+  provenance?: TelemetryProvenanceInfo;
+  dataStatus?: DataAvailabilityStatus;
 
-  // Integrated Thermodynamics (Air vs Canopy)
   temperature: {
-    ambientAirC: number;           // NASA POWER T_air
-    ambientMaxC: number;
-    ambientMinC: number;
-    canopyTempC: number;           // ECOSTRESS T_c
-    deltaTC: number;               // Delta T = T_c - T_air (Canopy fever / cooling differential)
+    ambientAirC: number;
+    ambientMaxC: number | null;    // null when no weather record supplied it
+    ambientMinC: number | null;
+    canopyTempC: number;           // Modelled canopy temperature
+    deltaTC: number;               // Canopy minus air/reference, as computed
     thermodynamicState: 'cooling_efficiently' | 'mild_warming' | 'fever_shutdown';
     summaryAr: string;
     summaryEn: string;
@@ -360,10 +395,10 @@ export interface UnifiedFarmVitals {
 
   // Plant Hydrology & Stomatal Dynamics
   hydrology: {
-    evaporativeStressIndex: number;// ESI (0.0 - 1.0)
-    deltaESI7d: number;            // 7-day velocity of stress collapse
-    rootZoneMoistureMm: number;    // SMAP 30m downscaled root moisture
-    rootZoneMoisturePercent: number;// Percentage of Total Available Water (TAW)
+    evaporativeStressIndex: number;// Modelled ESI (0..1)
+    deltaESI7d: number;
+    rootZoneMoistureMm: number;    // Modelled root-zone moisture
+    rootZoneMoisturePercent: number | null; // null: denominator not in contract
     subsoilStatus: 'abundant' | 'adequate' | 'deficit_deep_irrigation_needed';
     summaryAr: string;
     summaryEn: string;
@@ -375,7 +410,7 @@ export interface UnifiedFarmVitals {
     volumePerFeddanM3: number;     // depthMm * 4.20083
     volumeTotalFieldM3: number;    // volumePerFeddanM3 * areaFeddan
     urgencyLevel: 'routine_maintenance' | 'early_deficit_replenish' | 'emergency_quenching';
-    optimalWindowAr: string;       // e.g. "مع طراوة الفجر (5:00 - 7:30 ص)"
+    optimalWindowAr: string;       // Only set from an hourly forecast; else says so
     optimalWindowEn: string;
     summaryAr: string;
     summaryEn: string;
@@ -383,11 +418,11 @@ export interface UnifiedFarmVitals {
 
   // Unified Agrochemical Spray Window (Single Source of Truth)
   sprayWindow: {
-    isSafeToSpray: boolean;        // True ONLY if wind <= 15 km/h AND rain < 0.2 mm AND temp <= 32C AND !isFlashDroughtAlert
-    windSpeedKmH: number;
-    relativeHumidityPct: number;
-    rainMm: number;
-    fungalSporeRisk: 'low' | 'moderate' | 'high';
+    isSafeToSpray: boolean | null; // null = not computed (no real weather record)
+    windSpeedKmH: number | null;
+    relativeHumidityPct: number | null;
+    rainMm: number | null;
+    fungalSporeRisk: 'low' | 'moderate' | 'high' | 'unknown';
     verdictAr: string;
     verdictEn: string;
     recommendedTimeSlotAr: string;
@@ -396,9 +431,9 @@ export interface UnifiedFarmVitals {
 
   // Early Flash Drought Threat Detection
   flashDroughtThreat: {
-    level: 1 | 2 | 3;              // 1: Stable, 2: Watch (48h), 3: Alert (Canopy Fever)
+    level: 1 | 2 | 3;
     isAlert: boolean;
-    daysToIrreversibleBrowning: number; // e.g. 14 days lead time over NDVI
+    daysToIrreversibleBrowning: number | null; // null: no validated lead time
     currentNDVI: number;
     warningNarrativeAr: string;
     warningNarrativeEn: string;

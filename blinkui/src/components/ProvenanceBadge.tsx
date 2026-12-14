@@ -1,71 +1,88 @@
 import React from 'react';
 import { DataState, QualityStatus } from '@/lib/provenanceTypes';
+import { t } from '@/lib/i18n';
+import type { Language } from '@/lib/types';
+
+/**
+ * Badge states: the provenance contract states plus honest UI states.
+ * The badge only ever describes what the caller actually knows —
+ * there is no default "measured" quality and no default LIVE.
+ */
+export type BadgeState =
+  | DataState
+  | 'DEGRADED'
+  | 'NOT_CONFIGURED'
+  | 'UNAVAILABLE'
+  | 'LOADING';
 
 interface ProvenanceBadgeProps {
-  state: DataState;
+  state: BadgeState;
   quality?: QualityStatus;
   source?: string;
-  timestamp?: string;
+  /** Observation date/time (not retrieval time). */
+  timestamp?: string | null;
   resolution?: string;
-  lang?: 'ar' | 'en';
+  lang?: Language;
 }
+
+const STYLES: Record<BadgeState, string> = {
+  LIVE: 'bg-leaf-soft text-leaf border-leaf/40',
+  HISTORICAL: 'bg-canal-soft text-canal border-canal/40',
+  ESTIMATED: 'bg-wheat-soft text-wheat border-wheat-fill/60',
+  SIMULATED: 'bg-wheat-soft text-wheat border-wheat-fill/60',
+  USER_INPUT: 'bg-paper-2 text-ink-2 border-ink/25',
+  DEGRADED: 'bg-clay-soft text-clay border-clay/40',
+  NOT_CONFIGURED: 'bg-paper-2 text-muted border-ink/25',
+  UNAVAILABLE: 'bg-paper-2 text-muted border-ink/25',
+  LOADING: 'bg-paper-2 text-muted border-ink/25',
+};
 
 export default function ProvenanceBadge({
   state,
-  quality = 'measured_high',
+  quality,
   source,
   timestamp,
   resolution,
   lang = 'ar',
 }: ProvenanceBadgeProps) {
-  const getBadgeStyle = () => {
-    switch (state) {
-      case 'LIVE':
-        return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20';
-      case 'HISTORICAL':
-        return 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20';
-      case 'ESTIMATED':
-        return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20';
-      case 'SIMULATED':
-        return 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20';
-      case 'USER_INPUT':
-        return 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20';
-      default:
-        return 'bg-neutral-500/10 text-neutral-600 dark:text-neutral-400 border-neutral-500/20';
-    }
+  const d = t(lang);
+  const label: Record<BadgeState, string> = {
+    LIVE: d.live,
+    HISTORICAL: d.historical,
+    ESTIMATED: d.estimate,
+    SIMULATED: d.simulation,
+    USER_INPUT: d.userInput,
+    DEGRADED: d.statusDegraded,
+    NOT_CONFIGURED: d.statusNotConfigured,
+    UNAVAILABLE: d.statusUnavailable,
+    LOADING: d.statusLoading,
   };
 
-  const getLabel = () => {
-    if (lang === 'ar') {
-      switch (state) {
-        case 'LIVE': return 'رصد حي ومباشر 🟢';
-        case 'HISTORICAL': return 'أرشيف مناخي تاريخي 🔵';
-        case 'ESTIMATED': return 'تقدير فيزيائي موثوق 🟡';
-        case 'SIMULATED': return 'محاكاة ديناميكية 🟣';
-        case 'USER_INPUT': return 'مدخلات المزارع الحقلية 👤';
-      }
-    }
-    return state;
-  };
+  const dateLabel = timestamp
+    ? new Date(timestamp).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')
+    : null;
 
   return (
-    <div className="inline-flex items-center gap-1.5 flex-wrap">
+    <span className="inline-flex items-center gap-1.5 flex-wrap">
       <span
-        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border tracking-wide font-mono ${getBadgeStyle()}`}
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${STYLES[state]}`}
       >
-        <span>{getLabel()}</span>
-        {quality === 'synthetic_fixture' && <span title="Synthetic Benchmark">🧪</span>}
+        {label[state]}
+        {quality === 'synthetic_fixture' && (
+          <span>({d.simulation})</span>
+        )}
       </span>
       {source && (
-        <span className="text-[10px] text-neutral-400 font-medium font-sans">
-          {source} {resolution ? `(${resolution})` : ''}
+        <span className="text-[11px] text-muted font-medium">
+          {d.source}: {source}
+          {resolution ? ` (${resolution})` : ''}
         </span>
       )}
-      {timestamp && (
-        <span className="text-[10px] text-neutral-400 font-mono">
-          {new Date(timestamp).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')}
+      {dateLabel && (
+        <span className="text-[11px] text-muted bf-num">
+          {d.observationDate}: {dateLabel}
         </span>
       )}
-    </div>
+    </span>
   );
 }

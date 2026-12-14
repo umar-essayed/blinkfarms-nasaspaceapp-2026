@@ -1,12 +1,18 @@
 // ==============================================================================
-// BlinkFarms — VeloceRoot Biophysical Engine (Lightweight Compatibility Layer)
-// Single Source of Truth has been migrated to Python Scientific Core (engine_py)
-// Pure Data Constants re-exported from fieldPresets.ts (Zero Synthetic Math)
+// BlinkFarms — client-side vitals derivation (no synthetic telemetry).
+//
+// Rules enforced here:
+// - There is NO local fallback telemetry. If the engine did not return
+//   values, callers get `null`/an explicit unavailable error, never a
+//   plausible-looking constant (the old ESI 0.84 / NDVI 0.81 / 88mm /
+//   fixed-date generator is deleted).
+// - Derived numbers are only unit conversions or arithmetic on values
+//   that were actually returned, and unknowns stay `null`.
+// - No lead-time, spray-clock, or savings claims are produced here.
 // ==============================================================================
 
 import {
   FlashDroughtTelemetry,
-  FieldMemoryState,
   UnifiedFarmVitals,
   Language,
   FieldPreset,
@@ -18,64 +24,33 @@ import { fetchTelemetryFromPython } from './pythonBridgeClient';
 export { DEMO_FIELDS, deriveFieldMemoryFromCoords };
 export type { FieldPreset };
 
-/**
- * Lightweight synchronous generator for initial client render before Python bridge resolves.
- * Strictly uses real physical baselines and preset coordinates (Zero Math.sin/cos synthetic hacks).
- */
-export function generateFieldTelemetry(
-  lat: number,
-  lon: number,
-  fieldId: string,
-  nameAr: string,
-  nameEn: string,
-  simulateShock: boolean = false
-): FlashDroughtTelemetry {
-  const match = DEMO_FIELDS.find(
-    (f) => Math.abs(f.coordinates[0] - lat) < 0.15 && Math.abs(f.coordinates[1] - lon) < 0.15
-  );
-
-  const baseAirTemp = match ? (lat < 25.0 ? 38.5 : 32.0) : 31.5;
-  const isShock = Boolean(simulateShock);
-  const esi = isShock ? 0.36 : 0.84;
-  const canopyTemp = isShock ? baseAirTemp + 3.8 : baseAirTemp - 2.5;
-  const canopyFever = isShock ? 6.3 : -2.5;
-
-  return {
-    fieldId,
-    fieldNameAr: nameAr,
-    fieldNameEn: nameEn,
-    coordinates: [Number(lat.toFixed(4)), Number(lon.toFixed(4))],
-    currentDate: '2026-07-22',
-    canopyTempC: Number(canopyTemp.toFixed(1)),
-    airTempC: Number(baseAirTemp.toFixed(1)),
-    canopyTempAnomalyC: Number(canopyFever.toFixed(1)),
-    currentESI: esi,
-    deltaESI7d: isShock ? -0.22 : 0.01,
-    currentNDVI: isShock ? 0.79 : 0.81,
-    rootZoneMoistureMm: isShock ? 38.0 : 88.0,
-    prescribedIrrigationMm: isShock ? 42.0 : 18.0,
-    prescribedVolumeM3Ha: isShock ? 420 : 180,
-    isFlashDroughtAlert: isShock,
-    alertHeadlineAr: isShock
-      ? '⚠️ إنذار مبكر: جفاف ومضي نشط (حمى مسام المحصول)'
-      : '✅ حالة ممتازة: ري متزن وتبريد نتحي طبيعي',
-    alertHeadlineEn: isShock
-      ? '⚠️ Early Warning: Active Flash Drought (Canopy Fever)'
-      : '✅ Optimal Condition: Balanced Transpiration & Adequate Moisture',
-    alertDetailAr: isShock
-      ? 'النبات حران ومقفل مسامه، والعطش في عروقه قبل ظهور أي اصفرار بـ 14 يوماً.'
-      : 'الزرع بيعرق ويتنفس بصورة ممتازة ولا يوجد أي إجهاد مائي أو حراري.',
-    alertDetailEn: isShock
-      ? 'Canopy fever detected: stomatal closure active 14 days prior to optical NDVI browning.'
-      : 'Optimal transpiration cooling: stomata open and no thermal or water stress detected.',
-    historyDays: [],
-    dailyTrajectory45d: [],
-  };
+export class TelemetryUnavailableError extends Error {
+  readonly code = 'TELEMETRY_UNAVAILABLE';
+  constructor(message = 'Field telemetry is unavailable: no engine response.') {
+    super(message);
+    this.name = 'TelemetryUnavailableError';
+  }
 }
 
 /**
- * Async authoritative telemetry loader querying the Python Scientific Microservice
+ * @deprecated Kept only so legacy callers fail loudly instead of receiving
+ * invented numbers. There is no synchronous local telemetry source.
+ * Use fetchTelemetryFromPython and handle its failure as "unavailable".
  */
+export function generateFieldTelemetry(
+  _lat: number,
+  _lon: number,
+  _fieldId: string,
+  _nameAr: string,
+  _nameEn: string,
+  _simulateShock: boolean = false
+): FlashDroughtTelemetry {
+  throw new TelemetryUnavailableError(
+    'Local synthetic telemetry was removed. Fetch from the engine or show unavailable.'
+  );
+}
+
+/** Authoritative telemetry loader: engine response or a thrown error. */
 export async function getLiveFieldTelemetry(
   lat: number,
   lon: number,
@@ -90,122 +65,124 @@ export async function getLiveFieldTelemetry(
     fieldNameAr,
     fieldNameEn,
   });
+  if (!res.success || !res.telemetry) {
+    throw new TelemetryUnavailableError(
+      res.error || 'Engine returned no telemetry for this field.'
+    );
+  }
   return res.telemetry;
 }
 
+const FEDDAN_M2 = 4200.83; // 1 feddan = 4200.83 m² (unit definition)
+
 /**
- * Builds unified vitals structure from telemetry and weather observations
+ * Build display vitals strictly from returned telemetry + an optional
+ * weather observation record. Returns null when telemetry is absent.
+ * Weather-derived fields are null unless the weather record is a real
+ * observation (LIVE/HISTORICAL); an ESTIMATED record is not used to
+ * declare spray safety.
  */
 export function buildUnifiedFarmVitals(
-  telemetry: FlashDroughtTelemetry,
+  telemetry: FlashDroughtTelemetry | null,
   weatherObs: DailyWeatherObservation | null,
   areaFeddan: number,
   lang: Language = 'ar'
-): UnifiedFarmVitals {
-  const isAr = lang === 'ar';
-  const ambientAirC = weatherObs?.t_air_mean_c?.value ?? telemetry.airTempC;
-  const ambientMaxC = weatherObs?.t_air_max_c?.value ?? ambientAirC + 5.0;
-  const ambientMinC = weatherObs?.t_air_min_c?.value ?? ambientAirC - 6.5;
+): UnifiedFarmVitals | null {
+  if (!telemetry) return null;
+  void lang;
+
+  const weatherIsObserved =
+    weatherObs !== null &&
+    (weatherObs.t_air_mean_c.data_state === 'LIVE' ||
+      weatherObs.t_air_mean_c.data_state === 'HISTORICAL');
+
+  const ambientAirC = weatherIsObserved
+    ? weatherObs.t_air_mean_c.value
+    : telemetry.airTempC;
+  const ambientMaxC = weatherIsObserved ? weatherObs.t_air_max_c.value : null;
+  const ambientMinC = weatherIsObserved ? weatherObs.t_air_min_c.value : null;
   const canopyTempC = telemetry.canopyTempC;
   const deltaTC = telemetry.canopyTempAnomalyC;
 
-  const thermodynamicState: 'cooling_efficiently' | 'mild_warming' | 'fever_shutdown' =
+  const thermodynamicState: UnifiedFarmVitals['temperature']['thermodynamicState'] =
     telemetry.isFlashDroughtAlert || deltaTC > 2.0
       ? 'fever_shutdown'
       : deltaTC > 0.5
-      ? 'mild_warming'
-      : 'cooling_efficiently';
+        ? 'mild_warming'
+        : 'cooling_efficiently';
 
   const tempSummaryAr =
     thermodynamicState === 'fever_shutdown'
-      ? `حمى نباتية نشطة: مسام المحصول مغلقة وحرارة الأوراق أعلى من الطبيعي بـ +${deltaTC.toFixed(1)}°م.`
+      ? `المحرك رافع تنبيه إجهاد، وفارق حرارة المجموع الخضري المحسوب +${deltaTC.toFixed(1)}°م.`
       : thermodynamicState === 'mild_warming'
-      ? `المحصول يبدأ بالشعور بالحرارة (+${deltaTC.toFixed(1)}°م فوق النطاق المثالي).`
-      : `المحصول يتنفس ويبدد الحرارة بكفاءة (تبريد نتحي طبيعي: -${Math.abs(deltaTC).toFixed(1)}°م).`;
-
+        ? `فارق حرارة محسوب +${deltaTC.toFixed(1)}°م فوق المرجع — يستحق المتابعة.`
+        : `فارق حرارة محسوب ${deltaTC.toFixed(1)}°م، والمحرك مش رافع تنبيه.`;
   const tempSummaryEn =
     thermodynamicState === 'fever_shutdown'
-      ? `Canopy fever: Stomatal shutdown (+${deltaTC.toFixed(1)}°C above unstressed baseline).`
+      ? `Engine stress alert is active; modelled canopy difference is +${deltaTC.toFixed(1)}°C.`
       : thermodynamicState === 'mild_warming'
-      ? `Mild heat accumulation (+${deltaTC.toFixed(1)}°C above unstressed baseline).`
-      : `Healthy transpiration cooling (-${Math.abs(deltaTC).toFixed(1)}°C below air temperature).`;
+        ? `Modelled canopy difference is +${deltaTC.toFixed(1)}°C above reference — worth watching.`
+        : `Modelled canopy difference is ${deltaTC.toFixed(1)}°C and no engine alert is active.`;
 
-  const rootZoneMoistureMm = telemetry.rootZoneMoistureMm;
-  const rootZoneMoisturePercent = Math.min(100, Math.max(10, Math.round((rootZoneMoistureMm / 110) * 100)));
-
-  const subsoilStatus: 'abundant' | 'adequate' | 'deficit_deep_irrigation_needed' =
+  const subsoilStatus: UnifiedFarmVitals['hydrology']['subsoilStatus'] =
     telemetry.isFlashDroughtAlert || telemetry.currentESI < 0.45
       ? 'deficit_deep_irrigation_needed'
       : telemetry.currentESI > 0.75
-      ? 'abundant'
-      : 'adequate';
+        ? 'abundant'
+        : 'adequate';
 
   const hydroSummaryAr =
     subsoilStatus === 'deficit_deep_irrigation_needed'
-      ? 'عجز رطوبي حاد في منطقة الجذور النشطة؛ يتطلب رياً عميقاً عاجلاً.'
+      ? 'مؤشر الإجهاد المحسوب منخفض؛ راجع رطوبة التربة فعليًا قبل قرار ري كبير.'
       : subsoilStatus === 'abundant'
-      ? 'مخزون الرطوبة الأرضية متاح بوفرة ولا يوجد إجهاد عطش.'
-      : 'مستوى الرطوبة في النطاق الملائم لنشاط الامتصاص النباتي.';
-
+        ? 'مؤشر الإجهاد المحسوب مرتفع نسبيًا (تقدير نموذج، مش قياس تربة).'
+        : 'مؤشر الإجهاد المحسوب في نطاق متوسط (تقدير نموذج، مش قياس تربة).';
   const hydroSummaryEn =
     subsoilStatus === 'deficit_deep_irrigation_needed'
-      ? 'Severe root-zone moisture deficit; deep quenching irrigation required.'
+      ? 'Modelled stress index is low; verify soil moisture in the field before a large irrigation.'
       : subsoilStatus === 'abundant'
-      ? 'Abundant subsoil moisture available; transpiration unimpeded.'
-      : 'Adequate root-zone moisture for steady crop transpiration.';
+        ? 'Modelled stress index is relatively high (model estimate, not a soil measurement).'
+        : 'Modelled stress index is mid-range (model estimate, not a soil measurement).';
 
   const depthMm = telemetry.prescribedIrrigationMm;
-  const volumePerFeddanM3 = Math.round(depthMm * 4.20083);
-  const volumeTotalFieldM3 = Math.round(volumePerFeddanM3 * areaFeddan);
+  const volumePerFeddanM3 = Math.round((depthMm / 1000) * FEDDAN_M2);
+  const volumeTotalFieldM3 =
+    areaFeddan > 0 ? Math.round(volumePerFeddanM3 * areaFeddan) : 0;
 
-  const urgencyLevel: 'routine_maintenance' | 'early_deficit_replenish' | 'emergency_quenching' =
+  const urgencyLevel: UnifiedFarmVitals['irrigationPrescription']['urgencyLevel'] =
     telemetry.isFlashDroughtAlert
       ? 'emergency_quenching'
       : depthMm > 25
-      ? 'early_deficit_replenish'
-      : 'routine_maintenance';
+        ? 'early_deficit_replenish'
+        : 'routine_maintenance';
 
-  const irrigSummaryAr =
-    urgencyLevel === 'emergency_quenching'
-      ? `ري إسعافي عاجل: ${depthMm.toFixed(1)} مم (${volumePerFeddanM3.toLocaleString()} م³/فدان) لخفض حمى المسام.`
-      : `ري صيانة دوري: ${depthMm.toFixed(1)} مم (${volumePerFeddanM3.toLocaleString()} م³/فدان) لتعويض استهلاك النتح.`;
+  // Spray safety only from an observed weather record.
+  const windSpeedKmH = weatherIsObserved
+    ? Math.round(weatherObs.wind_speed_ms.value * 3.6)
+    : null;
+  const relativeHumidityPct = weatherIsObserved
+    ? Math.round(weatherObs.rh_pct.value)
+    : null;
+  const rainMm = weatherIsObserved ? weatherObs.precipitation_mm.value : null;
+  const isSafeToSpray =
+    windSpeedKmH === null || rainMm === null
+      ? null
+      : windSpeedKmH <= 15 && rainMm < 0.2 && ambientAirC <= 34;
 
-  const irrigSummaryEn =
-    urgencyLevel === 'emergency_quenching'
-      ? `Emergency quenching: ${depthMm.toFixed(1)} mm (${volumePerFeddanM3.toLocaleString()} m³/feddan).`
-      : `Routine replenishment: ${depthMm.toFixed(1)} mm (${volumePerFeddanM3.toLocaleString()} m³/feddan).`;
+  const fungalSporeRisk: UnifiedFarmVitals['sprayWindow']['fungalSporeRisk'] =
+    relativeHumidityPct === null
+      ? 'unknown'
+      : relativeHumidityPct > 75
+        ? 'high'
+        : relativeHumidityPct > 55
+          ? 'moderate'
+          : 'low';
 
-  const windSpeedKmH = weatherObs ? Math.round((weatherObs.wind_speed_ms?.value ?? 3.0) * 3.6) : 11;
-  const relativeHumidityPct = weatherObs ? Math.round(weatherObs.rh_pct?.value ?? 38) : 38;
-  const rainMm = weatherObs?.precipitation_mm?.value ?? 0;
-  const isSafeToSpray = windSpeedKmH <= 15 && rainMm < 0.2 && ambientAirC <= 34 && !telemetry.isFlashDroughtAlert;
-
-  const fungalSporeRisk: 'low' | 'moderate' | 'high' =
-    relativeHumidityPct > 75 ? 'high' : relativeHumidityPct > 55 ? 'moderate' : 'low';
-
-  const verdictAr = isSafeToSpray
-    ? 'الظروف الجوية مثالية للرش والمكافحة الحشرية والفطرية.'
-    : 'غير مناسب للرش حالياً (سرعة الرياح أو إجهاد النبات).';
-
-  const verdictEn = isSafeToSpray
-    ? 'Atmospheric conditions optimal for crop spraying.'
-    : 'Unfavorable spray window (wind drift or crop heat stress).';
-
-  const threatLevel: 1 | 2 | 3 = telemetry.isFlashDroughtAlert ? 3 : telemetry.currentESI < 0.6 ? 2 : 1;
-
-  const warningNarrativeAr =
-    threatLevel === 3
-      ? 'رادار ناسا يرصد هبوط النتح وارتفاع حرارة المسام قبل اصفرار الأوراق بـ 14 يوماً.'
-      : threatLevel === 2
-      ? 'انخفاض تدريجي في مؤشر النتح، يُوصى ببدء دورة الري التعويضية خلال 48 ساعة.'
-      : 'معدلات النتح متزنة تماماً والمحصول في حالة فسيولوجية ممتازة.';
-
-  const warningNarrativeEn =
-    threatLevel === 3
-      ? 'NASA radar detects early transpiration collapse 14 days before visible NDVI browning.'
-      : threatLevel === 2
-      ? 'Gradual transpiration decline; replenish within 48 hours to avoid stress.'
-      : 'Transpiration rates balanced; crop in excellent biophysical health.';
+  const threatLevel: 1 | 2 | 3 = telemetry.isFlashDroughtAlert
+    ? 3
+    : telemetry.currentESI < 0.6
+      ? 2
+      : 1;
 
   return {
     fieldId: telemetry.fieldId,
@@ -213,7 +190,10 @@ export function buildUnifiedFarmVitals(
     fieldNameEn: telemetry.fieldNameEn,
     coordinates: telemetry.coordinates,
     areaFeddan,
-    lastUpdatedIso: new Date().toISOString(),
+    lastUpdatedIso:
+      telemetry.provenance?.nasa_observation_date || telemetry.currentDate,
+    provenance: telemetry.provenance,
+    dataStatus: telemetry.dataStatus,
     temperature: {
       ambientAirC,
       ambientMaxC,
@@ -227,8 +207,10 @@ export function buildUnifiedFarmVitals(
     hydrology: {
       evaporativeStressIndex: telemetry.currentESI,
       deltaESI7d: telemetry.deltaESI7d,
-      rootZoneMoistureMm,
-      rootZoneMoisturePercent,
+      rootZoneMoistureMm: telemetry.rootZoneMoistureMm,
+      // Percent needs a field-capacity denominator the contract does not
+      // carry; the engine may supply it in its own unifiedVitals.
+      rootZoneMoisturePercent: null,
       subsoilStatus,
       summaryAr: hydroSummaryAr,
       summaryEn: hydroSummaryEn,
@@ -238,10 +220,10 @@ export function buildUnifiedFarmVitals(
       volumePerFeddanM3,
       volumeTotalFieldM3,
       urgencyLevel,
-      optimalWindowAr: 'مع طراوة الصباح الباكر (5:00 - 8:00 ص) أو بعد العصر (5:30 م)',
-      optimalWindowEn: 'Early morning (5:00 - 8:00 AM) or late afternoon (5:30 PM)',
-      summaryAr: irrigSummaryAr,
-      summaryEn: irrigSummaryEn,
+      optimalWindowAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا غير متاح حاليًا',
+      optimalWindowEn: 'Not computed — needs an hourly forecast',
+      summaryAr: `عمق الري المرجع من المحرك: ${depthMm.toFixed(1)} مم (${volumePerFeddanM3.toLocaleString('ar-EG')} م³/فدان بالتحويل).`,
+      summaryEn: `Engine irrigation depth: ${depthMm.toFixed(1)} mm (${volumePerFeddanM3.toLocaleString('en-US')} m³/feddan by conversion).`,
     },
     sprayWindow: {
       isSafeToSpray,
@@ -249,18 +231,38 @@ export function buildUnifiedFarmVitals(
       relativeHumidityPct,
       rainMm,
       fungalSporeRisk,
-      verdictAr,
-      verdictEn,
-      recommendedTimeSlotAr: 'الفترة الآمنة: 6:00 ص إلى 8:30 ص مع هدوء الرياح',
-      recommendedTimeSlotEn: 'Safest slot: 6:00 to 8:30 AM with calm winds',
+      verdictAr:
+        isSafeToSpray === null
+          ? 'غير محسوبة — لا يوجد سجل طقس مرصود كافٍ.'
+          : isSafeToSpray
+            ? 'الرياح والمطر والحرارة المرصودة ضمن حدود الرش المستخدمة هنا.'
+            : 'الظروف المرصودة خارج حدود الرش المستخدمة هنا.',
+      verdictEn:
+        isSafeToSpray === null
+          ? 'Not computed — no sufficient observed weather record.'
+          : isSafeToSpray
+            ? 'Observed wind, rain, and temperature are within the spray limits used here.'
+            : 'Observed conditions are outside the spray limits used here.',
+      recommendedTimeSlotAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا',
+      recommendedTimeSlotEn: 'Not computed — needs an hourly forecast',
     },
     flashDroughtThreat: {
       level: threatLevel,
       isAlert: threatLevel === 3,
-      daysToIrreversibleBrowning: 14,
+      daysToIrreversibleBrowning: null,
       currentNDVI: telemetry.currentNDVI,
-      warningNarrativeAr,
-      warningNarrativeEn,
+      warningNarrativeAr:
+        threatLevel === 3
+          ? 'المحرك رافع تنبيه إجهاد بناءً على مؤشراته المحسوبة. لا يوجد زمن سبق (lead time) مثبت ميدانيًا لهذا التنبيه.'
+          : threatLevel === 2
+            ? 'مؤشر الإجهاد المحسوب منخفض نسبيًا؛ المتابعة والتحقق الميداني أهم من أي رقم سبق غير مثبت.'
+            : 'المحرك مش رافع تنبيه إجهاد حاليًا بناءً على مؤشراته المحسوبة.',
+      warningNarrativeEn:
+        threatLevel === 3
+          ? 'The engine is raising a stress alert from its modelled indicators. No field-validated lead time exists for this alert.'
+          : threatLevel === 2
+            ? 'The modelled stress index is relatively low; field checking matters more than any unvalidated lead-time figure.'
+            : 'The engine is not raising a stress alert from its modelled indicators right now.',
     },
   };
 }

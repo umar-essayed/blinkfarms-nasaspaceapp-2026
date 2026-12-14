@@ -1,87 +1,93 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import {
-  Language,
+  DataAvailabilityStatus,
   FieldMemoryState,
-  UnifiedFarmVitals,
   FlashDroughtTelemetry,
+  Language,
   RotationStrategy,
+  TelemetryProvenanceInfo,
+  UnifiedFarmVitals,
 } from '@/lib/types';
 import { DailyWeatherObservation } from '@/lib/provenanceTypes';
 import {
+  DEFAULT_PRIORITIES,
   DEMO_FIELDS,
   FieldPreset,
-  deriveFieldMemoryFromCoords,
-  DEFAULT_PRIORITIES,
   UserPriorities,
+  deriveFieldMemoryFromCoords,
 } from '@/lib/fieldPresets';
-import {
-  generateFieldTelemetry,
-  buildUnifiedFarmVitals,
-} from '@/lib/veloceRootEngine';
+import { buildUnifiedFarmVitals } from '@/lib/veloceRootEngine';
 import { simulateRotationStrategies } from '@/lib/fieldShiftEngine';
 import {
-  fetchTelemetryFromPython,
   fetchSimulationFromPython,
+  fetchTelemetryFromPython,
 } from '@/lib/pythonBridgeClient';
+import { dirFor, t } from '@/lib/i18n';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
 import ProfileModal from '@/components/ProfileModal';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import { UserProfile } from '@/components/AuthGateway';
 import FarmerMorningVitals from '@/components/FarmerMorningVitals';
+import NasaWeatherCard from '@/components/NasaWeatherCard';
+import DroughtThreatGauge from '@/components/DroughtThreatGauge';
 import CropRotationPlanner from '@/components/CropRotationPlanner';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
 import {
   LightningIcon,
-  RefreshIcon,
+  MapPinIcon,
   MessageCircleIcon,
+  RefreshIcon,
+  UserIcon,
 } from '@/components/Icons';
 
-// Dynamically import Clean Leaflet Satellite Map
 const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   ssr: false,
   loading: () => (
-    <div className="w-full aspect-[16/9] min-h-[220px] max-h-[520px] rounded-3xl bg-neutral-900 animate-pulse flex flex-col items-center justify-center text-xs font-semibold text-neutral-400 gap-2">
-      <span className="text-3xl animate-spin">🛰️</span>
-      <span>تحميل خريطة الأقمار الصناعية...</span>
+    <div
+      className="bf-card w-full aspect-[16/10] min-h-[240px] max-h-[520px] flex flex-col items-center justify-center gap-2 p-4"
+      role="status"
+      aria-busy="true"
+    >
+      <div className="bf-skeleton h-8 w-40" />
+      <span className="text-xs font-bold text-muted">جاري تحميل الخريطة…</span>
     </div>
   ),
 });
 
+type SimulationStatus = 'loading' | 'ready' | 'local';
+
 export default function BlinkFarmsApp() {
   const router = useRouter();
-  const [lang, setLang] = useState<Language>('en');
+  const [lang, setLang] = useState<Language>('ar');
+  const d = t(lang);
   const [activeTab, setActiveTab] = useState<'radar' | 'rotation'>('radar');
-
-  // Application Flow State
   const [appStep, setAppStep] = useState<'farm_setup' | 'dashboard'>('dashboard');
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
 
-  // Field Location State (Default: Nile Delta, Egypt)
-  const [currentLat, setCurrentLat] = useState<number>(30.850);
-  const [currentLon, setCurrentLon] = useState<number>(31.050);
-  const [currentFieldName, setCurrentFieldName] = useState<string>('دلتا النيل (طنطا / الغربية)');
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('nile_delta');
-  const [currentAreaFeddan, setCurrentAreaFeddan] = useState<number>(15);
+  const [currentLat, setCurrentLat] = useState(30.85);
+  const [currentLon, setCurrentLon] = useState(31.05);
+  const [currentFieldName, setCurrentFieldName] =
+    useState('دلتا النيل (طنطا / الغربية)');
+  const [selectedPresetId, setSelectedPresetId] = useState('nile_delta');
+  const [currentAreaFeddan, setCurrentAreaFeddan] = useState(15);
   const [customPolygon, setCustomPolygon] = useState<[number, number][] | null>(null);
 
-  const activePreset = useMemo(() => {
-    return DEMO_FIELDS.find(p => p.id === selectedPresetId);
-  }, [selectedPresetId]);
+  const activePreset = useMemo(
+    () => DEMO_FIELDS.find((p) => p.id === selectedPresetId),
+    [selectedPresetId]
+  );
 
   const activePolygonBoundary = useMemo(() => {
-    if (selectedPresetId !== 'custom') {
-      return activePreset?.polygonBoundary;
-    }
-    if (customPolygon && customPolygon.length >= 3) {
-      return customPolygon;
-    }
+    if (selectedPresetId !== 'custom') return activePreset?.polygonBoundary;
+    if (customPolygon && customPolygon.length >= 3) return customPolygon;
     return undefined;
   }, [selectedPresetId, activePreset, customPolygon]);
 
@@ -89,59 +95,65 @@ export default function BlinkFarmsApp() {
     if (selectedPresetId !== 'custom' && activePreset) {
       return lang === 'ar' ? activePreset.nameAr : activePreset.nameEn;
     }
-    if (selectedPresetId === 'custom') {
-      if (currentFieldName.includes('قطعة محددة') || currentFieldName.includes('Custom Parcel')) {
-        return lang === 'ar' ? `قطعة محددة (${currentAreaFeddan} فدان)` : `Custom Parcel (${currentAreaFeddan} fed)`;
-      }
-      if (currentFieldName.startsWith('حقل (') || currentFieldName.startsWith('Field (')) {
-        return lang === 'ar'
-          ? `حقل (${currentLat.toFixed(2)}°, ${currentLon.toFixed(2)}°)`
-          : `Field (${currentLat.toFixed(2)}°, ${currentLon.toFixed(2)}°)`;
-      }
-    }
     return currentFieldName;
-  }, [selectedPresetId, activePreset, lang, currentFieldName, currentAreaFeddan, currentLat, currentLon]);
+  }, [selectedPresetId, activePreset, lang, currentFieldName]);
 
-  // Agronomic Rotation Wizard State
-  const [isWizardCompleted, setIsWizardCompleted] = useState<boolean>(false);
+  const [isWizardCompleted, setIsWizardCompleted] = useState(false);
   const [wizardAnswers, setWizardAnswers] = useState<WizardAnswers | null>(null);
-  const [customMemoryOverrides, setCustomMemoryOverrides] = useState<Partial<FieldMemoryState> | null>(null);
-
-  // Sliders for 3-Year Rotation Preferences (TOPSIS)
+  const [customMemoryOverrides, setCustomMemoryOverrides] =
+    useState<Partial<FieldMemoryState> | null>(null);
   const [priorities, setPriorities] = useState<UserPriorities>(DEFAULT_PRIORITIES);
-  const [selectedStrategyId, setSelectedStrategyId] = useState<'balanced' | 'water_saving' | 'current'>('balanced');
-  const [whatIfWaterCutPercent, setWhatIfWaterCutPercent] = useState<number>(0);
-  const [whatIfHeatwaveC, setWhatIfHeatwaveC] = useState<number>(0);
+  const [selectedStrategyId, setSelectedStrategyId] =
+    useState<'balanced' | 'water_saving' | 'current'>('balanced');
+  const [whatIfWaterCutPercent, setWhatIfWaterCutPercent] = useState(0);
+  const [whatIfHeatwaveC, setWhatIfHeatwaveC] = useState(0);
 
-  // NASA Science Lab & Diagnostic Modal State
   const [scienceModalConfig, setScienceModalConfig] = useState<{
     isOpen: boolean;
     tab: 'diagnostic' | 'satellites' | 'equations' | 'topsis';
     eqId?: number;
     targetMetric?: 'health' | 'irrigation' | 'spray' | 'temp' | 'drought' | 'rotation';
-  }>({
-    isOpen: false,
-    tab: 'diagnostic',
-    targetMetric: 'health',
-  });
+  }>({ isOpen: false, tab: 'diagnostic', targetMetric: 'health' });
 
-  // Check LocalStorage on initial client mount to orchestrate journey
+  // ---- Field data state: null means unavailable, never a default number.
+  const [weatherObs, setWeatherObs] = useState<DailyWeatherObservation | null>(null);
+  const [liveTelemetry, setLiveTelemetry] = useState<FlashDroughtTelemetry | null>(null);
+  const [serverVitals, setServerVitals] = useState<UnifiedFarmVitals | null>(null);
+  const [liveStrategies, setLiveStrategies] = useState<RotationStrategy[] | null>(null);
+  const [telemetryStatus, setTelemetryStatus] =
+    useState<DataAvailabilityStatus>('loading');
+  const [simulationStatus, setSimulationStatus] = useState<SimulationStatus>('loading');
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  /** Changing field wipes every trace of the previous field's data. */
+  const clearFieldData = useCallback(() => {
+    setLiveTelemetry(null);
+    setServerVitals(null);
+    setLiveStrategies(null);
+    setWeatherObs(null);
+    setTelemetryStatus('loading');
+    setSimulationStatus('loading');
+    setScienceModalConfig((prev) => ({ ...prev, isOpen: false }));
+  }, []);
+
+  const retryTelemetry = useCallback(() => {
+    setTelemetryStatus('loading');
+    setRetryNonce((n) => n + 1);
+  }, []);
+
+  // Restore session / journey state.
   useEffect(() => {
-    const savedLang = localStorage.getItem('blinkfarms_lang') as Language;
-    if (savedLang) {
-      setLang(savedLang);
-      document.documentElement.lang = savedLang;
-      document.documentElement.dir = savedLang === 'ar' ? 'rtl' : 'ltr';
-    }
+    const savedLang = localStorage.getItem('blinkfarms_lang') as Language | null;
+    const effectiveLang: Language = savedLang === 'en' ? 'en' : 'ar';
+    setLang(effectiveLang);
+    document.documentElement.lang = effectiveLang;
+    document.documentElement.dir = dirFor(effectiveLang);
 
     const searchParams = new URLSearchParams(window.location.search);
-    if (searchParams.get('tab') === 'rotation') {
-      setActiveTab('rotation');
-    }
+    if (searchParams.get('tab') === 'rotation') setActiveTab('rotation');
 
     const seenStory = localStorage.getItem('blinkfarms_story_v3');
     const savedUser = localStorage.getItem('blinkfarms_auth_user');
-
     if (!seenStory) {
       router.replace('/onboarding');
       return;
@@ -153,10 +165,9 @@ export default function BlinkFarmsApp() {
     try {
       setCurrentUser(JSON.parse(savedUser));
     } catch {
-      // ignore parse error
+      setCurrentUser(null);
     }
 
-    // Restore Agronomic Wizard persistence
     const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
     const savedCompleted = localStorage.getItem('blinkfarms_wizard_completed');
     const savedOverrides = localStorage.getItem('blinkfarms_field_memory_overrides');
@@ -168,31 +179,32 @@ export default function BlinkFarmsApp() {
         const parsed = JSON.parse(savedWizard);
         setWizardAnswers(parsed);
         setIsWizardCompleted(true);
-        if (parsed.areaFeddan) setCurrentAreaFeddan(parsed.areaFeddan);
-      } catch (e) {
-        console.error('Failed to parse wizard answers', e);
+        if (parsed.areaFeddan > 0) setCurrentAreaFeddan(parsed.areaFeddan);
+      } catch {
+        /* corrupted local state: wizard will re-run */
       }
     }
     if (savedOverrides) {
       try {
         setCustomMemoryOverrides(JSON.parse(savedOverrides));
-      } catch {}
+      } catch {
+        /* ignore */
+      }
     }
     if (savedPriorities) {
       try {
         setPriorities(JSON.parse(savedPriorities));
-      } catch {}
+      } catch {
+        /* ignore */
+      }
     }
     if (savedArea) {
-      try {
-        setCurrentAreaFeddan(Number(savedArea));
-      } catch {}
+      const area = Number(savedArea);
+      if (Number.isFinite(area) && area > 0) setCurrentAreaFeddan(area);
     }
 
-    // Check if the user has selected a project/farm before
     const savedPresetId = localStorage.getItem('blinkfarms_selected_preset');
     if (!savedPresetId) {
-      // Must open the Farm Setup Gateway modal immediately on first login!
       setAppStep('farm_setup');
     } else {
       setSelectedPresetId(savedPresetId);
@@ -200,58 +212,34 @@ export default function BlinkFarmsApp() {
       if (matched) {
         setCurrentLat(matched.coordinates[0]);
         setCurrentLon(matched.coordinates[1]);
-        setCurrentFieldName(savedLang === 'en' ? matched.nameEn : matched.nameAr);
+        setCurrentFieldName(effectiveLang === 'en' ? matched.nameEn : matched.nameAr);
         setCurrentAreaFeddan(Math.round(matched.areaHa * 2.38));
       } else if (savedPresetId === 'custom') {
         const savedCustomPoly = localStorage.getItem('blinkfarms_custom_polygon');
         if (savedCustomPoly) {
           try {
             const poly = JSON.parse(savedCustomPoly);
-            if (poly && poly.length >= 3) {
-              setCustomPolygon(poly);
-            }
-          } catch {}
+            if (Array.isArray(poly) && poly.length >= 3) setCustomPolygon(poly);
+          } catch {
+            /* ignore */
+          }
         }
         const savedCustomName = localStorage.getItem('blinkfarms_custom_name');
         if (savedCustomName) setCurrentFieldName(savedCustomName);
+        const savedCustomArea = Number(localStorage.getItem('blinkfarms_custom_area'));
+        if (Number.isFinite(savedCustomArea) && savedCustomArea > 0) {
+          setCurrentAreaFeddan(savedCustomArea);
+        }
       }
       setAppStep('dashboard');
     }
   }, [router]);
 
-  // NASA POWER Weather Observation State
-  const [weatherObs, setWeatherObs] = useState<DailyWeatherObservation | null>(null);
-
-  // Python Bridge Live Telemetry & Simulation States
-  const [liveTelemetry, setLiveTelemetry] = useState<FlashDroughtTelemetry | null>(null);
-  const [liveVitals, setLiveVitals] = useState<UnifiedFarmVitals | null>(null);
-  const [liveStrategies, setLiveStrategies] = useState<RotationStrategy[] | null>(null);
-
-  // Baseline Telemetry (Instant hydration fallback before Python bridge response)
-  const fallbackTelemetry = useMemo(() => {
-    return generateFieldTelemetry(
-      currentLat,
-      currentLon,
-      `f_${currentLat}_${currentLon}`,
-      currentFieldName,
-      currentFieldName,
-      false
-    );
-  }, [currentLat, currentLon, currentFieldName]);
-
-  const telemetry = liveTelemetry || fallbackTelemetry;
-
-  // Unified Farm Vitals (Single Source of Truth)
-  const fallbackVitals = useMemo(() => {
-    return buildUnifiedFarmVitals(telemetry, weatherObs, currentAreaFeddan, lang);
-  }, [telemetry, weatherObs, currentAreaFeddan, lang]);
-
-  const unifiedVitals = liveVitals || fallbackVitals;
-
-  // Fetch real-time biophysical telemetry directly from Python FastAPI Bridge
+  // Engine telemetry for the current field only.
   useEffect(() => {
     let cancelled = false;
-    const loadLiveTelemetry = async () => {
+    setTelemetryStatus('loading');
+    (async () => {
       try {
         const res = await fetchTelemetryFromPython({
           lat: currentLat,
@@ -260,65 +248,135 @@ export default function BlinkFarmsApp() {
           fieldNameEn: currentFieldName,
           areaFeddan: currentAreaFeddan,
           polygonBoundary: activePolygonBoundary,
-          subParcels: selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels,
+          subParcels:
+            selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels,
           lang,
         });
-        if (!cancelled && res.success && res.telemetry) {
-          setLiveTelemetry(res.telemetry);
-          if (res.unifiedVitals) {
-            setLiveVitals(res.unifiedVitals);
-          }
+        if (cancelled) return;
+        const provenance = res.provenance as TelemetryProvenanceInfo | undefined;
+        const degraded =
+          provenance?.is_degraded === true ||
+          /FALLBACK|SYNTHETIC/i.test(provenance?.data_source || '');
+        if (!res.success || !res.telemetry) {
+          setLiveTelemetry(null);
+          setServerVitals(null);
+          setTelemetryStatus('error');
+          return;
         }
-      } catch (e) {
-        // Standby on local physical baseline if microservice is idle or starting
+        if (degraded) {
+          // Synthetic fallback numbers are withheld, not displayed.
+          setLiveTelemetry(null);
+          setServerVitals(null);
+          setTelemetryStatus('degraded');
+          return;
+        }
+        const telemetry: FlashDroughtTelemetry = {
+          ...res.telemetry,
+          provenance,
+          dataStatus: 'ready',
+        };
+        setLiveTelemetry(telemetry);
+        if (res.unifiedVitals) {
+          // Strip unvalidated claims the server contract still carries.
+          setServerVitals({
+            ...res.unifiedVitals,
+            provenance,
+            dataStatus: 'ready',
+            irrigationPrescription: {
+              ...res.unifiedVitals.irrigationPrescription,
+              optimalWindowAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا غير متاح حاليًا',
+              optimalWindowEn: 'Not computed — needs an hourly forecast',
+            },
+            sprayWindow: {
+              ...res.unifiedVitals.sprayWindow,
+              recommendedTimeSlotAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا',
+              recommendedTimeSlotEn: 'Not computed — needs an hourly forecast',
+            },
+            flashDroughtThreat: {
+              ...res.unifiedVitals.flashDroughtThreat,
+              daysToIrreversibleBrowning: null,
+            },
+          });
+        } else {
+          setServerVitals(null);
+        }
+        setTelemetryStatus('ready');
+      } catch {
+        if (cancelled) return;
+        setLiveTelemetry(null);
+        setServerVitals(null);
+        setTelemetryStatus('error');
       }
-    };
-    loadLiveTelemetry();
+    })();
     return () => {
       cancelled = true;
     };
-  }, [currentLat, currentLon, currentFieldName, currentAreaFeddan, activePolygonBoundary, lang]);
+  }, [
+    currentLat,
+    currentLon,
+    currentFieldName,
+    currentAreaFeddan,
+    activePolygonBoundary,
+    activePreset,
+    selectedPresetId,
+    lang,
+    retryNonce,
+  ]);
 
-  // Real-Time Dynamic Field Memory ($F_{state}$)
-  const fieldMemory = useMemo(() => {
+  const unifiedVitals = useMemo<UnifiedFarmVitals | null>(() => {
+    if (!liveTelemetry) return null;
+    return (
+      serverVitals ??
+      buildUnifiedFarmVitals(liveTelemetry, weatherObs, currentAreaFeddan, lang)
+    );
+  }, [liveTelemetry, serverVitals, weatherObs, currentAreaFeddan, lang]);
+
+  const fieldMemory = useMemo<FieldMemoryState>(() => {
     const base = deriveFieldMemoryFromCoords(currentLat, currentLon);
-    if (customMemoryOverrides) {
-      return {
-        ...base,
-        ...customMemoryOverrides,
-      };
-    }
+    if (customMemoryOverrides) return { ...base, ...customMemoryOverrides };
     if (wizardAnswers) {
       return {
         ...base,
         previousCropId: wizardAnswers.previousCrop,
         hardpanDetected: wizardAnswers.subsoilIssue === 'hardpan',
-        salinityRiskLevel: wizardAnswers.subsoilIssue === 'salinity' ? ('moderate' as const) : ('normal' as const),
-        carryoverWaterFraction: wizardAnswers.irrigationType === 'drip' ? 0.70 : (wizardAnswers.irrigationType === 'pivot' ? 0.60 : 0.45),
-        soilErrorIndex: wizardAnswers.subsoilIssue === 'hardpan' ? 1.45 : (wizardAnswers.subsoilIssue === 'salinity' ? 1.30 : 0.85),
+        salinityRiskLevel:
+          wizardAnswers.subsoilIssue === 'salinity' ? 'moderate' : 'normal',
+        carryoverWaterFraction:
+          wizardAnswers.irrigationType === 'drip'
+            ? 0.7
+            : wizardAnswers.irrigationType === 'pivot'
+              ? 0.6
+              : 0.45,
+        soilErrorIndex:
+          wizardAnswers.subsoilIssue === 'hardpan'
+            ? 1.45
+            : wizardAnswers.subsoilIssue === 'salinity'
+              ? 1.3
+              : 0.85,
       };
     }
     return base;
   }, [currentLat, currentLon, wizardAnswers, customMemoryOverrides]);
 
-  // Real-Time 3-Year / 6-Season Crop Rotation Simulations (FAO AquaCrop + DSSAT Sequence)
-  const fallbackStrategies = useMemo(() => {
-    return simulateRotationStrategies(
-      fieldMemory,
-      priorities,
-      currentLat,
-      currentLon,
-      whatIfWaterCutPercent,
-      whatIfHeatwaveC
-    );
-  }, [fieldMemory, priorities, currentLat, currentLon, whatIfWaterCutPercent, whatIfHeatwaveC]);
+  // Local rotation simulation exists only as a labelled fallback.
+  const localStrategies = useMemo(
+    () =>
+      simulateRotationStrategies(
+        fieldMemory,
+        priorities,
+        currentLat,
+        currentLon,
+        whatIfWaterCutPercent,
+        whatIfHeatwaveC
+      ),
+    [fieldMemory, priorities, currentLat, currentLon, whatIfWaterCutPercent, whatIfHeatwaveC]
+  );
+  const strategies = liveStrategies ?? localStrategies;
 
-  const strategies = liveStrategies || fallbackStrategies;
-
-  // Fetch real-time rotation simulation directly from Python FastAPI Bridge
   useEffect(() => {
     let cancelled = false;
-    const loadLiveSimulation = async () => {
+    setSimulationStatus('loading');
+    (async () => {
       try {
         const res = await fetchSimulationFromPython({
           lat: currentLat,
@@ -329,52 +387,70 @@ export default function BlinkFarmsApp() {
           whatIfHeatwaveC,
           areaFeddan: currentAreaFeddan,
           polygonBoundary: activePolygonBoundary,
-          subParcels: selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels,
+          subParcels:
+            selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels,
           lang,
-          allowedCategories: (wizardAnswers?.cropCategory && wizardAnswers.cropCategory !== 'all') ? [wizardAnswers.cropCategory] : undefined,
+          allowedCategories:
+            wizardAnswers?.cropCategory && wizardAnswers.cropCategory !== 'all'
+              ? [wizardAnswers.cropCategory]
+              : undefined,
         });
-        if (!cancelled && res.success && res.strategies && res.strategies.length > 0) {
+        if (cancelled) return;
+        if (res.success && res.strategies && res.strategies.length > 0) {
           setLiveStrategies(res.strategies);
+          setSimulationStatus('ready');
+        } else {
+          setLiveStrategies(null);
+          setSimulationStatus('local');
         }
-      } catch (e) {
-        // Standby on local baseline if microservice is idle or starting
+      } catch {
+        if (cancelled) return;
+        setLiveStrategies(null);
+        setSimulationStatus('local');
       }
-    };
-    loadLiveSimulation();
+    })();
     return () => {
       cancelled = true;
     };
-  }, [fieldMemory, priorities, currentLat, currentLon, whatIfWaterCutPercent, whatIfHeatwaveC, currentAreaFeddan, activePolygonBoundary, lang, wizardAnswers]);
-
-  const activeStrategy = useMemo(() => {
-    return strategies.find(s => s.id === selectedStrategyId) || strategies[0];
-  }, [strategies, selectedStrategyId]);
-
-  const bestStrategy = activeStrategy;
+  }, [
+    fieldMemory,
+    priorities,
+    currentLat,
+    currentLon,
+    whatIfWaterCutPercent,
+    whatIfHeatwaveC,
+    currentAreaFeddan,
+    activePolygonBoundary,
+    activePreset,
+    selectedPresetId,
+    lang,
+    wizardAnswers,
+    retryNonce,
+  ]);
 
   const toggleLang = () => {
-    const nextLang = lang === 'ar' ? 'en' : 'ar';
+    const nextLang: Language = lang === 'ar' ? 'en' : 'ar';
     setLang(nextLang);
     localStorage.setItem('blinkfarms_lang', nextLang);
     document.documentElement.lang = nextLang;
-    document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
-
+    document.documentElement.dir = dirFor(nextLang);
     if (selectedPresetId !== 'custom' && activePreset) {
       setCurrentFieldName(nextLang === 'ar' ? activePreset.nameAr : activePreset.nameEn);
-    } else if (selectedPresetId === 'custom') {
-      if (currentFieldName.includes('قطعة محددة') || currentFieldName.includes('Custom Parcel')) {
-        setCurrentFieldName(nextLang === 'ar' ? `قطعة محددة (${currentAreaFeddan} فدان)` : `Custom Parcel (${currentAreaFeddan} fed)`);
-      } else if (currentFieldName.startsWith('حقل (') || currentFieldName.startsWith('Field (')) {
-        setCurrentFieldName(nextLang === 'ar' ? `حقل (${currentLat.toFixed(2)}°, ${currentLon.toFixed(2)}°)` : `Field (${currentLat.toFixed(2)}°, ${currentLon.toFixed(2)}°)`);
-      }
     }
   };
 
-  // Handle Preset Selection
+  const validCoords = (lat: number, lon: number) =>
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180;
+
   const handleSelectPreset = (preset: FieldPreset) => {
+    clearFieldData();
     setSelectedPresetId(preset.id);
     setCustomPolygon(null);
-    setLiveTelemetry(null);
     localStorage.setItem('blinkfarms_selected_preset', preset.id);
     localStorage.removeItem('blinkfarms_custom_polygon');
     setCurrentLat(preset.coordinates[0]);
@@ -384,15 +460,20 @@ export default function BlinkFarmsApp() {
     setAppStep('dashboard');
   };
 
-  // Handle Custom Farm Selection
-  const handleSelectCustom = (lat: number, lon: number, name: string, areaFeddan: number) => {
+  const handleSelectCustom = (
+    lat: number,
+    lon: number,
+    name: string,
+    areaFeddan: number
+  ) => {
+    if (!validCoords(lat, lon)) return;
+    clearFieldData();
     setSelectedPresetId('custom');
     localStorage.setItem('blinkfarms_selected_preset', 'custom');
-    setLiveTelemetry(null);
     setCurrentLat(lat);
     setCurrentLon(lon);
     setCurrentFieldName(name);
-    setCurrentAreaFeddan(areaFeddan);
+    if (areaFeddan > 0) setCurrentAreaFeddan(areaFeddan);
     const delta = 0.003;
     setCustomPolygon([
       [lat - delta, lon - delta],
@@ -403,14 +484,12 @@ export default function BlinkFarmsApp() {
     setAppStep('dashboard');
   };
 
-  // Handle Map Click or Drag
   const handleLocationChange = (newLat: number, newLon: number, customName?: string) => {
+    if (!validCoords(newLat, newLon)) return;
+    clearFieldData();
     setSelectedPresetId('custom');
-    setLiveTelemetry(null);
     setCurrentLat(newLat);
     setCurrentLon(newLon);
-
-    // Only create a default box if no custom polygon was explicitly defined by the user
     if (!customPolygon || customPolygon.length < 3) {
       const delta = 0.0028;
       setCustomPolygon([
@@ -420,20 +499,20 @@ export default function BlinkFarmsApp() {
         [newLat + delta, newLon - delta],
       ]);
     }
-
-    if (customName) {
-      setCurrentFieldName(customName);
-    } else {
-      setCurrentFieldName(
-        lang === 'ar'
-          ? `حقل (${newLat.toFixed(2)}°, ${newLon.toFixed(2)}°)`
-          : `Field (${newLat.toFixed(2)}°, ${newLon.toFixed(2)}°)`
-      );
-    }
+    setCurrentFieldName(
+      customName ||
+        (lang === 'ar'
+          ? `حقل (${newLat.toFixed(2)}°، ${newLon.toFixed(2)}°)`
+          : `Field (${newLat.toFixed(2)}°, ${newLon.toFixed(2)}°)`)
+    );
   };
 
-  // Handle Interactive Touch/Finger Polygon Drawing
-  const handleCustomPolygonChange = (coords: [number, number][], areaFeddan: number) => {
+  const handleCustomPolygonChange = (
+    coords: [number, number][],
+    areaFeddan: number
+  ) => {
+    if (!coords.length || !coords.every(([la, lo]) => validCoords(la, lo))) return;
+    clearFieldData();
     setSelectedPresetId('custom');
     setCustomPolygon(coords);
     localStorage.setItem('blinkfarms_selected_preset', 'custom');
@@ -442,28 +521,40 @@ export default function BlinkFarmsApp() {
       setCurrentAreaFeddan(areaFeddan);
       localStorage.setItem('blinkfarms_custom_area', String(areaFeddan));
     }
-    setLiveTelemetry(null);
-    if (coords.length > 0) {
-      const avgLat = coords.reduce((acc, c) => acc + c[0], 0) / coords.length;
-      const avgLon = coords.reduce((acc, c) => acc + c[1], 0) / coords.length;
-      setCurrentLat(Number(avgLat.toFixed(4)));
-      setCurrentLon(Number(avgLon.toFixed(4)));
-      const customName = lang === 'ar' ? `قطعة محددة (${areaFeddan} فدان)` : `Custom Parcel (${areaFeddan} fed)`;
-      setCurrentFieldName(customName);
-      localStorage.setItem('blinkfarms_custom_name', customName);
-    }
+    const avgLat = coords.reduce((acc, c) => acc + c[0], 0) / coords.length;
+    const avgLon = coords.reduce((acc, c) => acc + c[1], 0) / coords.length;
+    setCurrentLat(Number(avgLat.toFixed(4)));
+    setCurrentLon(Number(avgLon.toFixed(4)));
+    const customName =
+      lang === 'ar' ? `قطعة محددة (${areaFeddan} فدان)` : `Custom parcel (${areaFeddan} fed)`;
+    setCurrentFieldName(customName);
+    localStorage.setItem('blinkfarms_custom_name', customName);
   };
 
-  // GPS Locate
   const handleLocateMe = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition((pos) => {
-        handleLocationChange(pos.coords.latitude, pos.coords.longitude, lang === 'ar' ? 'موقعي (GPS)' : 'My GPS Location');
-      });
+    setGpsError(null);
+    if (!navigator.geolocation) {
+      setGpsError(
+        lang === 'ar' ? 'المتصفح لا يدعم تحديد الموقع.' : 'Geolocation is not supported here.'
+      );
+      return;
     }
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        handleLocationChange(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          lang === 'ar' ? 'موقعي (GPS)' : 'My GPS location'
+        ),
+      () =>
+        setGpsError(
+          lang === 'ar'
+            ? 'تعذر تحديد موقعك — راجع إذن الموقع أو اختر الحقل من الخريطة.'
+            : 'Could not get your location — check permission or pick the field on the map.'
+        )
+    );
   };
 
-  // Handle Agronomic Wizard Finish
   const handleWizardComplete = (
     answers: WizardAnswers,
     updatedPriorities: UserPriorities,
@@ -472,22 +563,59 @@ export default function BlinkFarmsApp() {
     setWizardAnswers(answers);
     setPriorities(updatedPriorities);
     setCustomMemoryOverrides(updatedMemory);
-    setCurrentAreaFeddan(answers.areaFeddan);
+    if (answers.areaFeddan > 0) setCurrentAreaFeddan(answers.areaFeddan);
     setIsWizardCompleted(true);
-
     localStorage.setItem('blinkfarms_wizard_answers', JSON.stringify(answers));
     localStorage.setItem('blinkfarms_wizard_completed', 'true');
-    localStorage.setItem('blinkfarms_field_memory_overrides', JSON.stringify(updatedMemory));
+    localStorage.setItem(
+      'blinkfarms_field_memory_overrides',
+      JSON.stringify(updatedMemory)
+    );
     localStorage.setItem('blinkfarms_priorities', JSON.stringify(updatedPriorities));
     localStorage.setItem('blinkfarms_area_feddan', String(answers.areaFeddan));
   };
 
-  return (
-    <div
-      dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="min-h-screen bg-[#F8F5EE] text-[#243023] transition-colors pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none"
+  const openScience = (
+    tab?: 'diagnostic' | 'satellites' | 'equations' | 'topsis',
+    eqId?: number,
+    targetMetric?: 'health' | 'irrigation' | 'spray' | 'temp' | 'drought' | 'rotation'
+  ) =>
+    setScienceModalConfig({
+      isOpen: true,
+      tab: tab || 'diagnostic',
+      eqId,
+      targetMetric: targetMetric || 'health',
+    });
+
+  const navButton = (
+    tab: 'radar' | 'rotation',
+    label: string,
+    icon: React.ReactNode
+  ) => (
+    <button
+      type="button"
+      onClick={() => setActiveTab(tab)}
+      aria-current={activeTab === tab ? 'page' : undefined}
+      className={`px-3 py-1.5 rounded-[10px] flex items-center gap-1.5 text-xs font-black border ${
+        activeTab === tab
+          ? 'bg-ink text-paper border-ink'
+          : 'text-muted border-transparent hover:text-ink'
+      }`}
     >
-      {/* Farm Selection Gateway */}
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+
+  return (
+    <div dir={dirFor(lang)} className="bf-ledger-bg min-h-screen w-full max-w-full overflow-x-hidden pb-24 md:pb-10">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[6000] focus:bg-ink focus:text-paper focus:px-3 focus:py-2 focus:rounded-lg text-sm font-bold"
+      >
+        {d.skipToContent}
+      </a>
+
       {appStep === 'farm_setup' && (
         <FarmSetupGateway
           lang={lang}
@@ -496,14 +624,14 @@ export default function BlinkFarmsApp() {
         />
       )}
 
-      {/* Profile Modal */}
       <ProfileModal
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
         user={currentUser}
         lang={lang}
-        farmAcreage={currentAreaFeddan}
+        farmAcreage={currentAreaFeddan > 0 ? currentAreaFeddan : null}
         fieldName={displayFieldName}
+        dataStatus={telemetryStatus}
         onLogout={() => {
           localStorage.removeItem('blinkfarms_auth_user');
           setCurrentUser(null);
@@ -513,134 +641,126 @@ export default function BlinkFarmsApp() {
         onOpenFarmSetup={() => setAppStep('farm_setup')}
       />
 
-      {/* Ultra-Fluid Organic Top Bar: Logo + Field Picker + Nav + Profile */}
-      <header className="sticky top-0 z-40 bg-[#F8F5EE]/85 backdrop-blur-2xl border-b border-[#384536]/10 w-full transition-all">
-        <div className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
-          {/* Brand + Field Picker */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button
-              onClick={() => setActiveTab('radar')}
-              className="flex items-center gap-2 shrink-0 focus:outline-none group"
-            >
-              <img
-                src="/logo.png"
-                alt="BlinkFarms"
-                className="w-8 h-8 sm:w-9 sm:h-9 object-contain drop-shadow-sm group-hover:scale-105 active:scale-95 transition-transform"
-              />
-              <span className="text-sm sm:text-base font-extrabold tracking-tight text-[#243023] leading-none hidden sm:block">
+      <header className="sticky top-0 z-40 bg-paper/95 border-b-2 border-ink/15 w-full">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('radar')}
+            className="flex items-center gap-2 shrink-0"
+            aria-label="BlinkFarms"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.svg" alt="" className="w-9 h-9 rounded-[10px]" />
+            <span className="text-start leading-none">
+              <span className="block text-base font-black tracking-tight text-ink">
                 BlinkFarms
               </span>
-            </button>
+              <span className="hidden lg:block text-[10px] font-bold text-muted mt-0.5">
+                {d.tagline}
+              </span>
+            </span>
+          </button>
 
-            {/* Field Dropdown / Switcher */}
-            <div className="flex items-center bg-[#EDE6D9] p-1 rounded-2xl min-w-0 max-w-[170px] sm:max-w-[260px] lg:max-w-[340px] border border-[#384536]/10 shadow-sm">
-              <select
-                value={selectedPresetId}
-                onChange={(e) => {
-                  if (e.target.value === 'open_setup') {
-                    setAppStep('farm_setup');
-                  } else {
-                    const p = DEMO_FIELDS.find(f => f.id === e.target.value);
-                    if (p) handleSelectPreset(p);
-                  }
-                }}
-                className="bg-transparent text-xs font-bold text-[#243023] px-2 py-1 focus:outline-none cursor-pointer truncate min-w-0 flex-1"
-              >
-                {selectedPresetId === 'custom' && (
-                  <option value="custom" className="bg-[#FAF7F2] font-bold text-[#2F6E3E]">
-                    📍 {displayFieldName}
-                  </option>
-                )}
-                {DEMO_FIELDS.map(f => (
-                  <option key={f.id} value={f.id} className="bg-[#FAF7F2] text-[#243023]">
-                    {lang === 'ar' ? f.nameAr : f.nameEn}
-                  </option>
-                ))}
-                <option value="open_setup" className="bg-[#FAF7F2] font-bold text-[#384536]">
-                  {lang === 'ar' ? '➕ تحديد حقل آخر...' : '➕ Change Field...'}
+          <div className="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 lg:max-w-md flex items-center gap-1.5 bg-paper-2 border-[1.5px] border-ink/20 rounded-[12px] p-1">
+            <label htmlFor="field-picker" className="sr-only">
+              {d.fieldLabel}
+            </label>
+            <select
+              id="field-picker"
+              value={selectedPresetId}
+              onChange={(e) => {
+                if (e.target.value === 'open_setup') {
+                  setAppStep('farm_setup');
+                } else {
+                  const p = DEMO_FIELDS.find((f) => f.id === e.target.value);
+                  if (p) handleSelectPreset(p);
+                }
+              }}
+              className="bg-transparent text-[13px] font-black text-ink px-2 py-1.5 cursor-pointer truncate min-w-0 flex-1"
+            >
+              {selectedPresetId === 'custom' && (
+                <option value="custom">{displayFieldName}</option>
+              )}
+              {DEMO_FIELDS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {(lang === 'ar' ? f.nameAr : f.nameEn) +
+                    (lang === 'ar' ? ' · عينة' : ' · sample')}
                 </option>
-              </select>
-              <button
-                onClick={handleLocateMe}
-                className="p-1 rounded-xl bg-white hover:bg-[#F2ECE1] text-[#384536] shadow-sm text-xs shrink-0 transition-colors"
-                title={lang === 'ar' ? 'موقعي بالـ GPS' : 'GPS Location'}
-              >
-                📍
-              </button>
-            </div>
+              ))}
+              <option value="open_setup">+ {d.changeField}</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleLocateMe}
+              aria-label={d.gpsLocate}
+              title={d.gpsLocate}
+              className="shrink-0 w-8 h-8 rounded-[9px] bg-paper-card border border-ink/20 text-canal flex items-center justify-center"
+            >
+              <MapPinIcon className="w-4 h-4" />
+            </button>
           </div>
 
-          {/* Desktop/Tablet 3 Navigation Tabs */}
-          <nav className="hidden md:flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold shrink-0 border border-[#384536]/10 shadow-sm">
-            <button
-              onClick={() => setActiveTab('radar')}
-              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 ${
-                activeTab === 'radar'
-                  ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold'
-                  : 'text-[#576855] hover:text-[#243023]'
-              }`}
-            >
-              <LightningIcon className="w-4 h-4" />
-              <span>{lang === 'ar' ? 'الرادار' : 'Radar'}</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('rotation')}
-              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 ${
-                activeTab === 'rotation'
-                  ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold'
-                  : 'text-[#576855] hover:text-[#243023]'
-              }`}
-            >
-              <RefreshIcon className="w-4 h-4" />
-              <span>{lang === 'ar' ? 'الدورة' : 'Rotation'}</span>
-            </button>
-
+          <nav
+            aria-label={d.mainNav}
+            className="order-2 lg:order-3 hidden md:flex items-center gap-1 bg-paper-2 border-[1.5px] border-ink/15 rounded-[12px] p-1 shrink-0 ms-auto lg:ms-0"
+          >
+            {navButton('radar', d.tabRadar, <LightningIcon className="w-4 h-4" />)}
+            {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
             <Link
               href="/chat"
-              className="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 text-[#576855] hover:text-[#384536] active:scale-95 font-bold"
+              className="px-3 py-1.5 rounded-[10px] flex items-center gap-1.5 text-xs font-black text-muted hover:text-ink"
             >
-              <img src="/blink-ai-logo.png" alt="BlinkAI" className="w-4 h-4 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
-              <span>BlinkAI</span>
+              <MessageCircleIcon className="w-4 h-4" />
+              <span>{d.tabChat}</span>
             </Link>
           </nav>
 
-          {/* Right Controls: Profile Button + Language Switcher */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Real Profile Button */}
+          <div className="order-2 lg:order-4 flex items-center gap-2 shrink-0 ms-auto md:ms-0">
             <button
+              type="button"
               onClick={() => setIsProfileModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] border border-[#384536]/10 text-xs font-bold transition-all active:scale-95 shadow-sm"
-              title={lang === 'ar' ? 'الملف الشخصي للمزارع' : 'Farmer Profile'}
+              aria-label={d.profile}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-paper-2 border-[1.5px] border-ink/15 text-xs font-black text-ink"
             >
-              <span className="text-sm">👤</span>
-              <span className="hidden sm:inline">
-                {currentUser?.name ? currentUser.name.split(' ')[0] : (lang === 'ar' ? 'حسابي' : 'Profile')}
+              <UserIcon className="w-4 h-4" size={16} />
+              <span className="hidden sm:inline max-w-[90px] truncate">
+                {currentUser?.name ? currentUser.name.split(' ')[0] : d.profile}
               </span>
             </button>
-
-            {/* Language Switcher */}
             <button
+              type="button"
               onClick={toggleLang}
-              className="px-3 py-1.5 rounded-2xl bg-[#384536] text-[#FAF7F2] hover:bg-[#253024] text-xs font-bold shadow-sm active:scale-95 transition-all"
+              className="px-3 py-1.5 rounded-[10px] bg-ink text-paper text-xs font-black shadow-stamp-sm"
             >
-              {lang === 'ar' ? 'English' : 'عربي'}
+              {d.languageToggle}
             </button>
           </div>
         </div>
+        {gpsError && (
+          <p role="alert" className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pb-2 text-xs font-bold text-clay">
+            {gpsError}
+          </p>
+        )}
       </header>
 
-      {/* Main Flow Content (Edge-to-Edge Fluid Background) */}
-      <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0">
-        {/* =========================================================================
-            TAB 1: HOME / FIELD RADAR
-           ========================================================================= */}
+      <main id="main" className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 w-full min-w-0">
+        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+          <p className="text-[13px] font-bold text-muted">
+            {d.fieldLabel}:{' '}
+            <span className="text-ink font-black">{displayFieldName}</span>
+            {selectedPresetId !== 'custom' && (
+              <span className="ms-2 px-2 py-0.5 rounded-full bg-wheat-soft border border-wheat-fill/60 text-wheat text-[11px] font-black">
+                {lang === 'ar' ? 'حقل عينة' : 'Sample field'}
+              </span>
+            )}
+          </p>
+          <PwaInstallPrompt lang={lang} />
+        </div>
+
         {activeTab === 'radar' && (
-          <div className="space-y-5 animate-fadeIn">
-            {/* ROW 1: SATELLITE MAP (7 COLS) + CORE DECISIONS & HEALTH RING (5 COLS) */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-              {/* 1. CRYSTAL-CLEAR SATELLITE MAP */}
-              <div className="w-full min-w-0 lg:col-span-7 xl:col-span-7">
+          <div className="space-y-4 animate-fadeIn">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+              <div className="w-full min-w-0 lg:col-span-7">
                 <SplitFieldMap
                   lat={currentLat}
                   lon={currentLon}
@@ -648,47 +768,63 @@ export default function BlinkFarmsApp() {
                   lang={lang}
                   onLocationChange={handleLocationChange}
                   onCustomPolygonChange={handleCustomPolygonChange}
-                  isShockActive={telemetry.isFlashDroughtAlert}
+                  isShockActive={liveTelemetry?.isFlashDroughtAlert ?? false}
                   polygonBoundary={activePolygonBoundary}
-                  subParcels={selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels}
+                  subParcels={
+                    selectedPresetId === 'custom'
+                      ? undefined
+                      : activePreset?.internalSubParcels
+                  }
                 />
               </div>
-
-              {/* 2. Operations Side Card: Health Ring & 3 Daily Decisions */}
-              <div className="w-full min-w-0 lg:col-span-5 xl:col-span-5">
+              <div className="w-full min-w-0 lg:col-span-5">
                 <FarmerMorningVitals
-                  telemetry={telemetry}
+                  telemetry={liveTelemetry}
                   vitals={unifiedVitals}
+                  status={telemetryStatus}
                   areaFeddan={currentAreaFeddan}
                   lang={lang}
                   mode="side_decisions"
-                  onOpenScienceModal={(tab, eqId, targetMetric) =>
-                    setScienceModalConfig({ isOpen: true, tab: tab || 'diagnostic', eqId, targetMetric: targetMetric || 'health' })
-                  }
+                  onOpenScienceModal={openScience}
+                  onRetry={retryTelemetry}
                 />
               </div>
             </div>
 
-            {/* ROW 2: DEEP SCIENCE GAUGES UNDER MAP (FULL WIDTH ACROSS DASHBOARD) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div className="w-full min-w-0 lg:col-span-7">
+                <NasaWeatherCard
+                  lat={currentLat}
+                  lon={currentLon}
+                  lang={lang}
+                  onObsLoaded={setWeatherObs}
+                />
+              </div>
+              <div className="w-full min-w-0 lg:col-span-5">
+                <DroughtThreatGauge
+                  telemetry={liveTelemetry}
+                  vitals={unifiedVitals}
+                  status={telemetryStatus}
+                  lang={lang}
+                />
+              </div>
+            </div>
+
             <FarmerMorningVitals
-              telemetry={telemetry}
+              telemetry={liveTelemetry}
               vitals={unifiedVitals}
+              status={telemetryStatus}
               areaFeddan={currentAreaFeddan}
               lang={lang}
               mode="bottom_gauges"
-              onOpenScienceModal={(tab, eqId, targetMetric) =>
-                setScienceModalConfig({ isOpen: true, tab: tab || 'diagnostic', eqId, targetMetric: targetMetric || 'health' })
-              }
+              onOpenScienceModal={openScience}
+              onRetry={retryTelemetry}
             />
           </div>
         )}
 
-        {/* =========================================================================
-            TAB 2: CROP ROTATION & FIELD SOIL HEALTH
-           ========================================================================= */}
         {activeTab === 'rotation' && (
-          <div className="space-y-6 animate-fadeIn">
-            {/* Show Agronomic Wizard if not yet completed */}
+          <div className="space-y-4 animate-fadeIn">
             {!isWizardCompleted ? (
               <AgronomicWizard
                 lang={lang}
@@ -699,9 +835,22 @@ export default function BlinkFarmsApp() {
                 fieldName={displayFieldName}
                 polygonBoundary={activePolygonBoundary}
               />
+            ) : simulationStatus === 'loading' ? (
+              <div className="bf-card p-5" role="status" aria-busy="true">
+                <p className="text-sm font-black text-ink">{d.rotationLoading}</p>
+                <div className="bf-skeleton h-10 w-full mt-3" />
+                <div className="bf-skeleton h-10 w-4/5 mt-2" />
+              </div>
             ) : (
-              <div className="space-y-4">
-                {/* 3-Year / 6-Season Smart Crop Rotation Planner */}
+              <div className="space-y-3">
+                {simulationStatus === 'local' && (
+                  <p
+                    role="status"
+                    className="bf-card border-wheat-fill px-4 py-3 text-[13px] font-bold text-wheat leading-relaxed"
+                  >
+                    {d.rotationLocalSim}
+                  </p>
+                )}
                 <CropRotationPlanner
                   strategies={strategies}
                   selectedStrategyId={selectedStrategyId}
@@ -717,52 +866,55 @@ export default function BlinkFarmsApp() {
                   setWhatIfWaterCutPercent={setWhatIfWaterCutPercent}
                   whatIfHeatwaveC={whatIfHeatwaveC}
                   setWhatIfHeatwaveC={setWhatIfHeatwaveC}
-                  onOpenScienceModal={(tab, eqId, targetMetric) =>
-                    setScienceModalConfig({ isOpen: true, tab: tab || 'diagnostic', eqId, targetMetric: targetMetric || 'rotation' })
-                  }
+                  onOpenScienceModal={openScience}
                 />
               </div>
             )}
           </div>
         )}
 
+        <footer className="mt-8 pt-4 border-t-2 border-ink/10 flex items-start gap-2">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.svg" alt="" className="w-5 h-5 rounded shrink-0 mt-0.5" />
+          <p className="text-[11px] text-muted leading-relaxed">{d.disclaimer}</p>
+        </footer>
       </main>
 
-      {/* Mobile Bottom Navigation Bar (Dashboard View: Radar, Rotation, Link to Chat) */}
       <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-[2000] bg-[#FAF7F2]/95 backdrop-blur-2xl border-t border-[#384536]/10 px-6 py-2 pb-5 flex items-center justify-around shadow-2xl max-w-full overflow-hidden"
+        aria-label={d.mainNav}
+        className="md:hidden fixed bottom-0 inset-x-0 z-[2000] bg-paper-card/97 border-t-2 border-ink/15 px-4 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] flex items-center justify-around"
       >
         <button
+          type="button"
           onClick={() => setActiveTab('radar')}
-          className={`flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-4 rounded-2xl transition-all active:scale-95 ${
-            activeTab === 'radar' ? 'text-[#384536] bg-[#384536]/10' : 'text-[#576855]'
+          aria-current={activeTab === 'radar' ? 'page' : undefined}
+          className={`flex flex-col items-center gap-0.5 text-[11px] font-black py-1.5 px-4 rounded-[10px] ${
+            activeTab === 'radar' ? 'text-paper bg-ink' : 'text-muted'
           }`}
         >
-          <LightningIcon className="w-5 h-5" />
-          <span>{lang === 'ar' ? 'الرادار' : 'Radar'}</span>
+          <LightningIcon className="w-5 h-5" size={20} />
+          <span>{d.tabRadar}</span>
         </button>
-
         <button
+          type="button"
           onClick={() => setActiveTab('rotation')}
-          className={`flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-4 rounded-2xl transition-all active:scale-95 ${
-            activeTab === 'rotation' ? 'text-[#384536] bg-[#384536]/10' : 'text-[#576855]'
+          aria-current={activeTab === 'rotation' ? 'page' : undefined}
+          className={`flex flex-col items-center gap-0.5 text-[11px] font-black py-1.5 px-4 rounded-[10px] ${
+            activeTab === 'rotation' ? 'text-paper bg-ink' : 'text-muted'
           }`}
         >
-          <RefreshIcon className="w-5 h-5" />
-          <span>{lang === 'ar' ? 'الدورة' : 'Rotation'}</span>
+          <RefreshIcon className="w-5 h-5" size={20} />
+          <span>{d.tabRotation}</span>
         </button>
-
         <Link
           href="/chat"
-          className="flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-3 rounded-2xl transition-all active:scale-95 text-[#576855] hover:text-[#384536]"
+          className="flex flex-col items-center gap-0.5 text-[11px] font-black py-1.5 px-4 rounded-[10px] text-muted"
         >
-          <img src="/blink-ai-logo.png" alt="BlinkAI" className="w-5 h-5 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
-          <span>BlinkAI</span>
+          <MessageCircleIcon className="w-5 h-5" size={20} />
+          <span>{d.tabChat}</span>
         </Link>
       </nav>
 
-      {/* Full-Screen NASA Science Lab & Diagnostic Modal */}
       <NasaScienceLabModal
         isOpen={scienceModalConfig.isOpen}
         onClose={() => setScienceModalConfig((prev) => ({ ...prev, isOpen: false }))}
@@ -770,8 +922,9 @@ export default function BlinkFarmsApp() {
         focusEquationId={scienceModalConfig.eqId}
         targetMetric={scienceModalConfig.targetMetric}
         lang={lang}
-        telemetry={telemetry}
+        telemetry={liveTelemetry}
         vitals={unifiedVitals}
+        status={telemetryStatus}
       />
     </div>
   );
