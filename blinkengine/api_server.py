@@ -59,12 +59,15 @@ from crop_rotation_engine import run_rotation_simulation
 from master_crop_database import CATEGORIES, get_crop, filter_crops
 from field_memory_store import GLOBAL_FIELD_MEMORY_STORE
 from audit_logger import sanitize_id, resolve_run_dir
+from live_data import SOURCE_REGISTRY, fetch_live_bundle, fetch_source
 
 app = FastAPI(
     title="BlinkEngine API",
     version="3.6.0-honest",
-    description="Engine API. Weather: NASA POWER daily (delayed, gridded). "
-                "No SMAP/ECOSTRESS/HLS ingestion; missing inputs return null/unavailable.",
+    description="Engine API. Live data: Open-Meteo forecast, NASA POWER daily "
+                "(delayed), SoilGrids, Sentinel-2/Landsat scenes + COG point NDVI, "
+                "MODIS NDVI — each with provenance/degraded state. SMAP/ECOSTRESS/"
+                "HLS need an Earthdata token and report not_configured without one.",
 )
 
 ALLOWED_ORIGINS = [
@@ -219,8 +222,15 @@ def health_check():
         "engine": "BlinkEngine",
         "version": "3.6.0-honest",
         "data_sources": {
-            "connected": ["NASA POWER daily agroclimatology (gridded, delayed; not real-time, not a field sensor)"],
-            "not_ingested": ["SMAP", "ECOSTRESS", "HLS/Sentinel-2/Landsat", "Sentinel-1 SAR", "GPM IMERG", "SoilGrids", "SRTM"],
+            "connected": [
+                "Open-Meteo forecast (model, keyless)",
+                "NASA POWER daily agroclimatology (gridded, delayed; not real-time, not a field sensor)",
+                "SoilGrids v2.0 soil properties (static 250 m modelled map, keyless)",
+                "Sentinel-2 L2A / Landsat C2 L2 scenes + COG point NDVI via Earth Search STAC (keyless)",
+                "MODIS MOD13Q1 NDVI via ORNL DAAC subset (keyless, weeks of lag)",
+            ],
+            "not_ingested": ["SMAP", "ECOSTRESS", "HLS (Earthdata token required; metadata search only when configured)", "Sentinel-1 SAR", "GPM IMERG", "SRTM"],
+            "live_data_endpoint": "/api/v1/live-data?lat=<lat>&lon=<lon>",
         },
         "anonymous_access": ALLOW_ANONYMOUS,
         "server_time_utc": datetime.now(timezone.utc).isoformat(),
@@ -951,6 +961,35 @@ def get_specific_audit_run_endpoint(run_id: str):
         "trace": trace_data,
         "report_markdown": report_md,
     }
+
+
+# --- Live data sources ---------------------------------------------------------
+# Real external sources, each returning the live_data envelope (status, data,
+# provenance with retrieved_at / observation age / degraded reasons). Auth is
+# required: these endpoints spend upstream quota and TiTiler reads.
+
+@app.get("/api/v1/live-data/sources", dependencies=[Depends(verify_api_authorization)])
+def live_data_sources_endpoint():
+    return {"success": True, "sources": SOURCE_REGISTRY}
+
+
+@app.get("/api/v1/live-data", dependencies=[Depends(verify_api_authorization)])
+def live_data_bundle_endpoint(lat: float, lon: float, sources: Optional[str] = None):
+    wanted = [s.strip() for s in sources.split(",") if s.strip()] if sources else None
+    try:
+        bundle = fetch_live_bundle(lat, lon, wanted)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"success": True, **bundle}
+
+
+@app.get("/api/v1/live-data/{source}", dependencies=[Depends(verify_api_authorization)])
+def live_data_source_endpoint(source: str, lat: float, lon: float):
+    try:
+        result = fetch_source(source, lat, lon)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"success": result["status"] != "unavailable", **result}
 
 
 if __name__ == "__main__":
