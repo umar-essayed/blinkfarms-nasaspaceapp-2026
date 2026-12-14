@@ -1,12 +1,21 @@
 // ==============================================================================
 // BlinkFarms — Supabase TypeScript Client (Frontend & API Routes)
-// Relational Tables + pgvector Similarity Functions
+//
+// The client is created ONLY when NEXT_PUBLIC_SUPABASE_URL (a valid https URL)
+// and NEXT_PUBLIC_SUPABASE_ANON_KEY are both set. When they are missing,
+// `supabase` is null and `isSupabaseConfigured` is false, so callers must
+// disable Supabase-backed features with an honest notice instead of crashing
+// at import/build time or pretending auth succeeded.
+//
+// Only the anon (publishable) key belongs here. A service-role key must
+// never be exposed through a NEXT_PUBLIC_* variable.
 // ==============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export interface FarmRecord {
   id: string;
+  owner_id: string | null;
   name: string;
   latitude: number;
   longitude: number;
@@ -17,6 +26,7 @@ export interface FarmRecord {
 export interface FieldMemoryRecord {
   id: string;
   farm_id: string;
+  owner_id: string | null;
   carryover_water_fraction: number;
   stress_frequency_36m: number;
   accumulated_heat_load: number;
@@ -26,58 +36,45 @@ export interface FieldMemoryRecord {
   previous_crop_id: string;
 }
 
-// Environment keys (strictly from environment variables)
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
-export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+function isValidSupabaseUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
 
-// Official Supabase JS Client for Auth & Database operations
-export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-  },
-});
+export const isSupabaseConfigured = Boolean(
+  SUPABASE_URL && SUPABASE_ANON_KEY && isValidSupabaseUrl(SUPABASE_URL)
+);
+
+export const supabase: SupabaseClient | null = isSupabaseConfigured
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    })
+  : null;
 
 /**
- * Searches the semantic vector knowledge base via Supabase Edge / RPC
+ * Semantic knowledge search.
+ *
+ * Returns an empty list unless a real embedding for the query can be
+ * produced and matched through the `match_agronomic_knowledge` RPC.
+ * No embedding provider is wired up yet, and the RPC requires a
+ * `query_embedding` vector, so this currently returns [] rather than
+ * fabricating agronomic advice or claiming a search happened.
+ * Wire an embedding model (same dimension as the schema, 1536) here
+ * before enabling this feature.
  */
-export async function searchSemanticKnowledge(query: string, lang: 'ar' | 'en' = 'ar'): Promise<string[]> {
-  if (!isSupabaseConfigured) {
-    // Local fallback knowledge
-    if (query.includes('أروي') || query.includes('irrigate')) {
-      return [
-        lang === 'ar'
-          ? 'المسبار العكسي يؤكد أن الري السريع يكسر حمى النبات ويغذي منطقة الجذور العميقة قبل تفاقم الجفاف.'
-          : 'Closed-loop probing confirms prompt irrigation quenches canopy fever and hydrates the 100cm root zone.'
-      ];
-    }
-    return [
-      lang === 'ar'
-        ? 'الدورات البقولية تثبت النيتروجين الحيوي وتوفر حتى 35% من استهلاك المياه الموسمي.'
-        : 'Leguminous rotation breaks pest cycles, replenishes organic nitrogen, and reduces seasonal water demand by up to 35%.'
-    ];
-  }
-
-  try {
-    // If Supabase is active, call the RPC vector search endpoint
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/match_agronomic_knowledge`, {
-      method: 'POST',
-      headers: {
-        'apikey': SUPABASE_ANON_KEY,
-        'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        match_threshold: 0.65,
-        match_count: 3
-      })
-    });
-    const data = await res.json();
-    return data.map((d: any) => lang === 'ar' ? d.content_ar : d.content_en);
-  } catch (err) {
-    console.warn('Vector search fallback:', err);
-    return [];
-  }
+export async function searchSemanticKnowledge(
+  _query: string,
+  _lang: 'ar' | 'en' = 'ar'
+): Promise<string[]> {
+  return [];
 }
