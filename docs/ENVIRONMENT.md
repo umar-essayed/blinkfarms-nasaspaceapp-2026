@@ -21,6 +21,10 @@
 | `EARTHDATA_BEARER_TOKEN` | فقط عند تفعيل Earthdata فعليًا | **نعم** | بدونه يجب أن تظهر مصادر Earthdata «غير مهيأة»، لا بيانات بديلة |
 | `NASA_POWER_API_BASE` | اختياري | لا | تجاوز عنوان NASA POWER (للاختبار/المرآة) |
 | `APPEEARS_API_BASE` | اختياري | لا | تجاوز عنوان AppEEARS |
+| `SOILGRIDS_API_BASE` | اختياري | لا | الافتراضي `https://rest.isric.org/soilgrids/v2.0` (نطاق rest.soilgrids.org كان ميتًا وقت الإثبات) |
+| `EARTH_SEARCH_BASE` | اختياري | لا | الافتراضي Earth Search STAC على AWS، بلا مفتاح |
+| `TITILER_BASE` | عند الإنتاج | لا | الافتراضي titiler.xyz العام (ديمو بلا SLA) لقراءة بكسل COG وحساب NDVI؛ في الإنتاج استضف TiTiler خاصًا |
+| `ORNL_MODIS_BASE` | اختياري | لا | الافتراضي ORNL DAAC MODIS subset REST، بلا مفتاح |
 | `SUPABASE_URL` | فقط مع Supabase | لا | بدونه يعمل المحرك بوضع محلي ويجب أن يعلن ذلك |
 | `SUPABASE_KEY` | فقط مع Supabase | **نعم** | لا تضع مفتاح service-role في أي كود يصل للمتصفح |
 
@@ -37,6 +41,8 @@
 |---|---|---|---|
 | `NEXT_PUBLIC_PYTHON_ENGINE_URL` | نعم عند فصل النشر | لا (عام) | عنوان المحرك كما يراه المتصفح، مثل `https://engine.example.com` |
 | `PYTHON_ENGINE_URL` | بديل خادمي فقط | لا | لا يصل للمتصفح؛ لا تعتمد عليه لنداءات العميل |
+| `ENGINE_API_URL` | لمسار `/api/live-data` | لا | عنوان المحرك خادميًا؛ بدونه يرجع المسار 503 not_configured صراحة |
+| `ENGINE_API_KEY` (واجهة) | مع `ENGINE_API_URL` | **نعم، خادمي فقط** | يُرسل للمحرك في `X-API-Key` من مسار live-data؛ لا تضعه في `NEXT_PUBLIC_*` |
 | `NEXT_PUBLIC_SUPABASE_URL` | فقط مع Supabase | لا (عام) | غيابه حاليًا يكسر تسجيل الدخول بدل تعطيل الميزة بأمان |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | فقط مع Supabase | لا (عام، محمي بـRLS) | anon فقط. أي مفتاح آخر هنا تسريب |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | فقط مع دخول Google | لا (عام) | معرّف OAuth client؛ التحقق الخادمي من التوكن شرط قبل اعتباره دخولًا حقيقيًا |

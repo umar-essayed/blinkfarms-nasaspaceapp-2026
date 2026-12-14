@@ -18,6 +18,7 @@
 export type DataState =
   | 'LIVE' // legacy only; do not emit for delayed daily data
   | 'DELAYED' // real external observation, published with latency
+  | 'FORECAST' // weather-model forecast (e.g. Open-Meteo); not an observation
   | 'DEGRADED' // real source, but this value was substituted/fill-replaced
   | 'HISTORICAL'
   | 'ESTIMATED'
