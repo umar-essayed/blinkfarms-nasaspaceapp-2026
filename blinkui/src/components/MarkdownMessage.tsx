@@ -57,154 +57,149 @@ export function AnimatedStreamingMessage({
   );
 }
 
-export default function MarkdownMessage({ content }: MarkdownMessageProps) {
-  // Parse special visual widget directives if present
-  // Examples:
-  // [WIDGET:SOIL_HEALTH:88]
-  // [WIDGET:MOISTURE:69]
-  // [WIDGET:SPRAY:safe]
-  // [WIDGET:ROTATION:cropName:profitK:waterPct]
-  
-  const renderInlineWidget = (rawToken: string) => {
-    const parts = rawToken.replace(/[\[\]]/g, '').split(':');
-    const type = parts[1];
+/**
+ * Widget tags come from model text, so their values are UNVERIFIED — they are
+ * never presented as sensor readings (no ECOSTRESS/SMAP/NASA labels, no fixed
+ * "excellent" verdict). Parsing is strict: malformed or ambiguous tokens
+ * (e.g. [WIDGET:SPRAY:unsafe] must never read as safe) render nothing.
+ * The system prompt forbids emitting these tags at all; this is defense in
+ * depth for old stored messages.
+ */
+function parseWidget(rawToken: string):
+  | { type: 'SOIL_HEALTH'; value: number }
+  | { type: 'MOISTURE'; value: number }
+  | { type: 'SPRAY'; safe: boolean }
+  | { type: 'ROTATION'; crop: string; profitK: number; waterPct: number }
+  | null {
+  const inner = rawToken.slice(1, -1); // strip [ ]
+  const parts = inner.split(':');
+  if (parts[0] !== 'WIDGET') return null;
+  const type = parts[1];
+  const pct = (v: string | undefined): number | null => {
+    if (v === undefined || !/^\d{1,3}$/.test(v.trim())) return null;
+    const n = Number(v);
+    return n >= 0 && n <= 100 ? n : null;
+  };
+  if (type === 'SOIL_HEALTH' || type === 'MOISTURE') {
+    if (parts.length !== 3) return null;
+    const value = pct(parts[2]);
+    return value === null ? null : { type, value };
+  }
+  if (type === 'SPRAY') {
+    if (parts.length !== 3) return null;
+    const token = (parts[2] || '').trim().toLowerCase();
+    if (token === 'safe' || token === 'true') return { type, safe: true };
+    if (token === 'unsafe' || token === 'false') return { type, safe: false };
+    return null; // anything else is ambiguous -> render nothing
+  }
+  if (type === 'ROTATION') {
+    if (parts.length !== 5) return null;
+    const crop = (parts[2] || '').trim().slice(0, 40);
+    const profitK = /^-?\d{1,4}$/.test((parts[3] || '').trim()) ? Number(parts[3]) : null;
+    const waterPct = pct(parts[4]);
+    if (!crop || profitK === null || waterPct === null) return null;
+    return { type, crop, profitK, waterPct };
+  }
+  return null;
+}
 
-    if (type === 'SOIL_HEALTH') {
-      const score = Math.min(100, Math.max(0, parseInt(parts[2] || '88', 10)));
+const UNVERIFIED_LABEL = 'قيمة وردت في نص الرد — ليست قياسًا موثقًا من حساس أو مصدر رسمي';
+
+export default function MarkdownMessage({ content }: MarkdownMessageProps) {
+  const renderInlineWidget = (rawToken: string, key: number) => {
+    const w = parseWidget(rawToken);
+    if (!w) return null;
+
+    if (w.type === 'SOIL_HEALTH') {
       const radius = 24;
       const circ = 2 * Math.PI * radius;
-      const offset = circ - (score / 100) * circ;
-
+      const offset = circ - (w.value / 100) * circ;
+      const verdict = w.value >= 75 ? 'مرتفعة حسب الرقم المذكور' : w.value >= 50 ? 'متوسطة حسب الرقم المذكور' : 'منخفضة حسب الرقم المذكور';
       return (
-        <div key={rawToken} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 flex items-center justify-between gap-3 shadow-xs not-prose">
+        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 flex items-center justify-between gap-3 shadow-xs not-prose">
           <div className="flex items-center gap-3">
             <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
               <svg className="w-12 h-12 transform -rotate-90">
                 <circle cx="24" cy="24" r={radius} stroke="#EDE6D9" strokeWidth="4" fill="transparent" />
-                <circle
-                  cx="24"
-                  cy="24"
-                  r={radius}
-                  stroke="#384536"
-                  strokeWidth="4"
-                  fill="transparent"
-                  strokeDasharray={circ}
-                  strokeDashoffset={offset}
-                  strokeLinecap="round"
-                />
+                <circle cx="24" cy="24" r={radius} stroke="#384536" strokeWidth="4" fill="transparent"
+                  strokeDasharray={circ} strokeDashoffset={offset} strokeLinecap="round" />
               </svg>
               <span className="absolute inset-0 flex items-center justify-center font-mono font-black text-xs text-[#243023]">
-                {score}%
+                {w.value}%
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-[#7E907C] font-bold block uppercase tracking-wider">رادار صحة الأرض</span>
-              <span className="text-xs font-black text-[#2F6E3E]">حالة ممتازة • نتح كامل 🟢</span>
+              <span className="text-[10px] text-[#7E907C] font-bold block">مؤشر صحة مذكور في الرد</span>
+              <span className="text-xs font-black text-[#384536]">{verdict}</span>
+              <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
             </div>
           </div>
-          <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#EDE6D9] text-[#384536] font-mono font-bold border border-[#384536]/10">
-            ECOSTRESS 70m
-          </span>
         </div>
       );
     }
 
-    if (type === 'MOISTURE') {
-      const pct = Math.min(100, Math.max(0, parseInt(parts[2] || '69', 10)));
+    if (w.type === 'MOISTURE') {
       return (
-        <div key={rawToken} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
+        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#243023] flex items-center gap-1.5">
-              <span>🌱</span>
-              <span>مقياس رطوبة الجذور (SMAP)</span>
-            </span>
-            <span className="font-mono font-bold text-[#2F6E3E]">{pct}%</span>
+            <span className="font-bold text-[#243023]">🌱 رطوبة مذكورة في الرد</span>
+            <span className="font-mono font-bold text-[#384536]">{w.value}%</span>
           </div>
           <div className="relative w-full h-2 rounded-full bg-[#EDE6D9] overflow-hidden flex">
-            <div
-              className="h-full rounded-full bg-[#384536]"
-              style={{ width: `${pct}%` }}
-            />
+            <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.value}%` }} />
           </div>
-          <div className="flex justify-between text-[9px] text-[#7E907C] font-medium">
-            <span>عطش (&lt;40%)</span>
-            <span className="text-[#2F6E3E] font-bold">النطاق المثالي</span>
-            <span>تشبع (&gt;80%)</span>
-          </div>
+          <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
         </div>
       );
     }
 
-    if (type === 'SPRAY') {
-      const isSafe = parts[2] !== 'false';
+    if (w.type === 'SPRAY') {
       return (
-        <div key={rawToken} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
+        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#243023] flex items-center gap-1.5">
-              <span>💨</span>
-              <span>ساعات الرش اليومية (NASA POWER)</span>
+            <span className="font-bold text-[#243023]">💨 حالة رش مذكورة في الرد</span>
+            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+              w.safe ? 'bg-[#EDE6D9] text-[#2F6E3E] border-[#2F6E3E]/30' : 'bg-[#A8382B]/10 text-[#A8382B] border-[#A8382B]/30'
+            }`}>
+              {w.safe ? 'ذُكر أنها آمنة' : 'ذُكر أنها غير آمنة ⚠️'}
             </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#EDE6D9] text-[#384536] font-bold border border-[#384536]/10">
-              {isSafe ? 'آمن حتى 10 ص ✅' : 'مؤجل لرياح ⚠️'}
-            </span>
           </div>
-          <div className="grid grid-cols-6 gap-1 h-2.5">
-            <div className="rounded bg-[#2F6E3E]/80" title="6-8 ص: آمن" />
-            <div className="rounded bg-[#2F6E3E]/80" title="8-10 ص: آمن" />
-            <div className="rounded bg-[#C08A3E]/40" title="10-12 م: رياح" />
-            <div className="rounded bg-[#EDE6D9]" title="12-2 م: حرارة" />
-            <div className="rounded bg-[#EDE6D9]" title="2-4 م: حرارة" />
-            <div className="rounded bg-[#2F6E3E]/40" title="4-6 م: انكسار الحرارة" />
-          </div>
-          <div className="flex justify-between text-[9px] text-[#7E907C] font-mono">
-            <span>6 ص</span>
-            <span>8 ص</span>
-            <span>10 ص</span>
-            <span>12 م</span>
-            <span>2 م</span>
-            <span>6 م</span>
-          </div>
+          <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL} — تحقق من الطقس الفعلي قبل الرش</span>
         </div>
       );
     }
 
-    if (type === 'ROTATION') {
-      const cropName = parts[2] || 'ذرة شامية';
-      const profitK = parts[3] || '52';
-      const waterPct = parts[4] || '24';
-      return (
-        <div key={rawToken} className="my-2.5 p-3.5 rounded-2xl bg-white border border-[#384536]/15 space-y-2 shadow-xs not-prose text-[#243023]">
-          <div className="flex items-center gap-2">
-            <span className="text-xl p-1 rounded-xl bg-[#EDE6D9] border border-[#384536]/10">🌽</span>
-            <div>
-              <span className="text-[10px] text-[#384536] font-bold block">ترشيح الدورة الذكية</span>
-              <span className="text-xs font-black text-[#243023]">{cropName}</span>
+    // ROTATION — bar widths derive from the stated values, profit may be negative.
+    const profitWidth = Math.min(100, Math.abs(w.profitK));
+    return (
+      <div key={key} className="my-2.5 p-3.5 rounded-2xl bg-white border border-[#384536]/15 space-y-2 shadow-xs not-prose text-[#243023]">
+        <div>
+          <span className="text-[10px] text-[#384536] font-bold block">ترشيح دورة مذكور في الرد</span>
+          <span className="text-xs font-black text-[#243023]">{w.crop}</span>
+        </div>
+        <div className="space-y-1.5 pt-1 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[#576855] text-[11px] font-bold">💰 المكسب المذكور:</span>
+            <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
+              <div className={`h-full rounded-full ${w.profitK >= 0 ? 'bg-[#2F6E3E]' : 'bg-[#A8382B]'}`} style={{ width: `${profitWidth}%` }} />
             </div>
+            <span className={`font-mono font-bold text-[11px] ${w.profitK >= 0 ? 'text-[#2F6E3E]' : 'text-[#A8382B]'}`}>
+              {w.profitK >= 0 ? '+' : ''}{w.profitK}k ج/ف
+            </span>
           </div>
-          <div className="space-y-1.5 pt-1 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-[#576855] text-[11px] font-bold">💰 المكسب:</span>
-              <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
-                <div className="h-full rounded-full bg-[#2F6E3E]" style={{ width: '85%' }} />
-              </div>
-              <span className="font-mono font-bold text-[#2F6E3E] text-[11px]">+{profitK}k ج/ف</span>
+          <div className="flex items-center justify-between">
+            <span className="text-[#576855] text-[11px] font-bold">💧 توفير المياه المذكور:</span>
+            <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
+              <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.waterPct}%` }} />
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-[#576855] text-[11px] font-bold">💧 توفير المياه:</span>
-              <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
-                <div className="h-full rounded-full bg-[#384536]" style={{ width: '70%' }} />
-              </div>
-              <span className="font-mono font-bold text-[#384536] text-[11px]">وفر {waterPct}%</span>
-            </div>
+            <span className="font-mono font-bold text-[#384536] text-[11px]">وفر {w.waterPct}%</span>
           </div>
         </div>
-      );
-    }
-
-    return null;
+        <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
+      </div>
+    );
   };
 
-  // Split content by widget tags if any
   const widgetRegex = /(\[WIDGET:[A-Z_]+:[^\]]+\])/g;
   const segments = content.split(widgetRegex);
 
@@ -212,9 +207,8 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
     <div className="prose prose-sm sm:prose-base lg:prose-lg dark:prose-invert max-w-none text-inherit leading-relaxed font-sans">
       {segments.map((seg, idx) => {
         if (seg.startsWith('[WIDGET:') && seg.endsWith(']')) {
-          return renderInlineWidget(seg);
+          return renderInlineWidget(seg, idx);
         }
-
         return (
           <ReactMarkdown
             key={idx}

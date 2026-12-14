@@ -1,203 +1,159 @@
 // ==============================================================================
-// BlinkFarms — Farmer AI Conversational Engine
-// Empathetic, Jargon-Free, Practical Agricultural Intelligence
+// BlinkFarms — Farmer AI Conversational Engine (offline/template replies)
+// Honesty contract: these replies only restate values passed in by the caller
+// (telemetry / strategy objects). They do not claim live NASA observation,
+// fixed lead times, fixed risk percentages, or measured hardpan depth.
+// Missing/non-finite inputs produce an explicit "unavailable" reply.
 // ==============================================================================
 
 import { ChatMessage, FlashDroughtTelemetry, RotationStrategy, FieldMemoryState, Language } from './types';
 
-export function getInitialBotGreeting(lang: Language, fieldName: string): ChatMessage {
-  if (lang === 'ar') {
-    return {
-      id: 'greeting_ar',
-      sender: 'assistant',
-      timestamp: 'الآن',
-      text: `أهلاً بك يا طيب! أنا مساعدك الزراعي الذكي في **BlinkFarms**. أنا هنا عشان أترجم لك صور أقمار ناسا الفضائية لنصائح عملية تفيدك في أرضك (${fieldName}). تقدر تسألني عن حالة الزرع اللحظية، ميعاد وكمية الري، أو أفضل المحاصيل اللي تزرعها السنين الجاية عشان توفر مية وتكسب أكتر.`,
-      suggestedAction: {
-        actionType: 'show_alert',
-        labelAr: 'فحص حرارة وعطش الزرع الآن',
-        labelEn: 'Check Canopy Stress & Water Need',
-      }
-    };
-  }
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+function unavailable(lang: Language, whatAr: string, whatEn: string): ChatMessage {
   return {
-    id: 'greeting_en',
+    id: `reply_${Date.now()}`,
     sender: 'assistant',
-    timestamp: 'Now',
-    text: `Hello! I am your **BlinkFarms** agricultural advisor. I translate NASA satellite observations into practical, everyday advice for your field (${fieldName}). Ask me about real-time crop thirst, optimal irrigation volume, or the most profitable crop rotations for your next 3 years.`,
+    timestamp: lang === 'ar' ? 'الآن' : 'Now',
+    text:
+      lang === 'ar'
+        ? `غير متاح حاليًا: ${whatAr}. لن أخترع رقمًا بديلًا — حدّد حقلًا وانتظر وصول بياناته أولًا.`
+        : `Currently unavailable: ${whatEn}. I won't invent a substitute number — select a field and wait for its data first.`,
     suggestedAction: {
       actionType: 'show_alert',
-      labelAr: 'فحص حرارة وعطش الزرع الآن',
-      labelEn: 'Check Canopy Stress & Water Need',
-    }
+      labelAr: 'فحص حالة الحقل',
+      labelEn: 'Check field status',
+    },
+  };
+}
+
+export function getInitialBotGreeting(lang: Language, fieldName: string): ChatMessage {
+  const fieldPart = fieldName?.trim()
+    ? lang === 'ar'
+      ? ` عن حقل (${fieldName})`
+      : ` about your field (${fieldName})`
+    : '';
+  return {
+    id: `greeting_${lang}`,
+    sender: 'assistant',
+    timestamp: lang === 'ar' ? 'الآن' : 'Now',
+    text:
+      lang === 'ar'
+        ? `أهلاً بك! أنا مساعدك الزراعي في **BlinkFarms**. أقدر أساعدك${fieldPart} بناءً على البيانات المتاحة فعليًا عن الحقل، وأي بيانات غير متاحة هقولك صراحة إنها غير متاحة بدل ما أخمنها. اسألني عن الري، أو المحصول المناسب، أو حالة التربة.`
+        : `Hello! I am your **BlinkFarms** agricultural assistant. I can help${fieldPart} based on data actually available for the field, and anything unavailable I will say so plainly instead of guessing. Ask me about irrigation, crop choice, or soil condition.`,
+    suggestedAction: {
+      actionType: 'show_alert',
+      labelAr: 'فحص حالة الحقل',
+      labelEn: 'Check field status',
+    },
   };
 }
 
 export function generateFarmerResponse(
   userQuery: string,
   lang: Language,
-  telemetry: FlashDroughtTelemetry,
-  memory: FieldMemoryState,
-  bestStrategy: RotationStrategy
+  telemetry: FlashDroughtTelemetry | null | undefined,
+  memory: FieldMemoryState | null | undefined,
+  bestStrategy: RotationStrategy | null | undefined
 ): ChatMessage {
-  const q = userQuery.toLowerCase();
+  const q = (userQuery || '').toLowerCase();
   const timestamp = lang === 'ar' ? 'الآن' : 'Now';
 
-  // Topic 1: Why irrigate when green? (NDVI Deception & Flash Drought)
-  if (q.includes('أروي') || q.includes('اخضر') || q.includes('أخضر') || q.includes('irrigate') || q.includes('green') || q.includes('thirst') || q.includes('عطش')) {
-    if (lang === 'ar') {
-      return {
-        id: `reply_${Date.now()}`,
-        sender: 'assistant',
-        timestamp,
-        text: `سؤال في وقته يا حاج! عينك والتطبيقات العادية بتشوف الزرع أخضر، لكن قمر ناسا الحراري كشف إن **حرارة ورق النبات زايدة بمقدار ${telemetry.canopyTempAnomalyC}°C عن الطبيعي**. ده معناه إن النبات قفل مسامه عشان يحبس المية ومش قادر يبرّد نفسه، ودي بداية **جفاف ومضي مفاجئ**. لو استنيت لما الورق يصفر، المحصول هيضيع لا قدر الله.\n\n💧 **نصيحتنا:** شغّل الري النهاردة بكمية **${telemetry.prescribedIrrigationMm} ملم** (حوالي **${telemetry.prescribedVolumeM3Ha} م³ للفدان/الهكتار**).`,
-        suggestedAction: {
-          actionType: 'irrigate_now',
-          labelAr: 'اعتماد كمية الري الموصى بها',
-          labelEn: 'Confirm Recommended Irrigation',
-        }
-      };
-    } else {
-      return {
-        id: `reply_${Date.now()}`,
-        sender: 'assistant',
-        timestamp,
-        text: `A very timely question! While standard vegetation indices (NDVI) still show lush green leaves, NASA's thermal sensors detected an internal canopy fever of **+${telemetry.canopyTempAnomalyC}°C**. The plant has shut its stomata to lock in water and stopped transpirational cooling—a clear sign of an imminent **Flash Drought**.\n\n💧 **Recommendation:** Irrigate today with **${telemetry.prescribedIrrigationMm} mm** (~**${telemetry.prescribedVolumeM3Ha} m³/ha**) to protect root-zone vascular health before chlorophyll breakdown occurs in ~14 days.`,
-        suggestedAction: {
-          actionType: 'irrigate_now',
-          labelAr: 'اعتماد كمية الري الموصى بها',
-          labelEn: 'Confirm Recommended Irrigation',
-        }
-      };
+  // Irrigation / thirst — only from caller-provided telemetry values.
+  if (/أروي|اخضر|أخضر|عطش|irrigate|green|thirst/.test(q)) {
+    if (!telemetry || !finite(telemetry.canopyTempAnomalyC) || !finite(telemetry.prescribedIrrigationMm)) {
+      return unavailable(lang, 'بيانات عطش/ري هذا الحقل', 'thirst/irrigation data for this field');
     }
-  }
-
-  // Topic 2: Crop Rotation Recommendations (FieldShift & TOPSIS)
-  if (q.includes('دورة') || q.includes('ازرع') || q.includes('محصول') || q.includes('crop') || q.includes('rotation') || q.includes('plant') || q.includes('next year')) {
-    const y1 = bestStrategy.years[0].crop;
-    const y2 = bestStrategy.years[1].crop;
-    const y3 = bestStrategy.years[2].crop;
-
-    if (lang === 'ar') {
-      return {
-        id: `reply_${Date.now()}`,
-        sender: 'assistant',
-        timestamp,
-        text: `بعد ما فحصنا طقس بلدكم لـ 30 سنة سابقة ومستوى الرطوبة في الأعماق، أفضل خطة مدروسة لأرضك للـ 3 مواسم القادمة هي: **(${y1.nameAr} ← ${y2.nameAr} ← ${y3.nameAr})**.\n\n🌟 **الفوائد المباشرة:**\n• هتوفر **${bestStrategy.totalWaterSavedPercent}% من مياه الري** مقارنة بالزراعة التقليدية.\n• ${y2.nameAr} هيثبت في أرضك **${bestStrategy.totalNitrogenAddedKgHa} كغ نيتروجين طبيعي** ببلاش يغنيك عن شيكارتين كيماوي.\n• مخاطر عطش وتلف المحصول هتنزل من 74% إلى **${bestStrategy.avgFailureRiskPercent}% فقط**!`,
-        suggestedAction: {
-          actionType: 'view_rotations',
-          labelAr: 'عرض جدول المقارنة الكامل للخيارات الثلاثة',
-          labelEn: 'Compare 3 Rotation Strategies',
-        }
-      };
-    } else {
-      return {
-        id: `reply_${Date.now()}`,
-        sender: 'assistant',
-        timestamp,
-        text: `Based on your subsoil memory and 30 years of NASA POWER climate patterns, your top-ranked 3-year rotation strategy is: **(${y1.nameEn} → ${y2.nameEn} → ${y3.nameEn})**.\n\n🌟 **Key Field Benefits:**\n• Saves **${bestStrategy.totalWaterSavedPercent}% irrigation water** vs. continuous monoculture.\n• Adds **+${bestStrategy.totalNitrogenAddedKgHa} kg N/ha of organic nitrogen** via legume fixation.\n• Reduces drought-induced crop failure risk from 74% down to just **${bestStrategy.avgFailureRiskPercent}%**.`,
-        suggestedAction: {
-          actionType: 'view_rotations',
-          labelAr: 'عرض جدول المقارنة الكامل للخيارات الثلاثة',
-          labelEn: 'Compare 3 Rotation Strategies',
-        }
-      };
-    }
-  }
-
-  // Topic 3: Explainable AI & Decision Rationale (XAI)
-  if (q.includes('ليه') || q.includes('سبب') || q.includes('استبعد') || q.includes('رفض') || q.includes('بدائل') || q.includes('why') || q.includes('reason') || q.includes('reject') || q.includes('xai')) {
-    if (lang === 'ar') {
-      return {
-        id: `reply_${Date.now()}`,
-        sender: 'assistant',
-        timestamp,
-        text: `سؤال ذكي جداً يا فنان! المحرك مبيقولكش "ازرع وخلاص"، بل بيفسرلك كل قرار وفق الميزان الذكي متعدد المعايير (TOPSIS) والموانع البيئية:\n\n1. **ليه الشعير الشتوي (جيزة 123/126) اتصدر الدورة؟**\n• لأن أولوية الحقل هي ترشيد المياه (وزن 40%) ومقاومة ملوحة التربة والرياح الجافة، والشعير بيستهلك مياه أقل بـ 35% من القمح مع تحمل ملوحة حتى 8.0 dS/m.\n\n2. **ليه استبعدنا الأرز المائي تماماً؟**\n• تم استبعاده لشراهته المائية الهائلة (>8000 م³/هكتار) وتعارضه الصريح مع قوانين الحفاظ على المياه الجوفية.\n\n3. **ليه استبعدنا الفول السوداني في رمال توشكى المتكررة؟**\n• لتفادي تفشي نيماتودا تعقد الجذور (Meloidogyne incognita) التي تهاجم الأراضي الرملية ما لم يُفصل بفاصل نجيلي صارم.`,
-        suggestedAction: {
-          actionType: 'view_rotations',
-          labelAr: 'فتح تقرير التفسير الكامل (XAI)',
-          labelEn: 'Open Full XAI Explanation Report',
-        }
-      };
-    } else {
-      return {
-        id: `reply_${Date.now()}`,
-        sender: 'assistant',
-        timestamp,
-        text: `A critical agronomic inquiry! BlinkEngine does not operate as an opaque black-box; decisions are driven by the transparent TOPSIS multi-criteria balance and biological barriers:\n\n1. **Why was Winter Barley (Giza 123) ranked #1?**\n• It optimizes for your water-saving priority (40% weight) and arid desert winds, consuming 35% less irrigation water while tolerating soil salinity up to 8.0 dS/m.\n\n2. **Why was Paddy Rice rejected?**\n• Excluded due to prohibitive consumptive water quotas (>8,000 m³/ha) and strict legal water basin protections.\n\n3. **Why were Peanuts barred in continuous sandy cycles?**\n• To stop destructive Root-Knot Nematode (*Meloidogyne incognita*) blooms without an intervening cereal break.`,
-        suggestedAction: {
-          actionType: 'view_rotations',
-          labelAr: 'View Full XAI Explanation',
-          labelEn: 'View Full XAI Explanation',
-        }
-      };
-    }
-  }
-
-  // Topic 4: Biophysical Equations & Scientific Validation (NASA Equations)
-  if (q.includes('معادلة') || q.includes('معادلات') || q.includes('حساب') || q.includes('فيزياء') || q.includes('equation') || q.includes('formula') || q.includes('penman') || q.includes('stewart') || q.includes('smap')) {
-    if (lang === 'ar') {
-      return {
-        id: `reply_${Date.now()}`,
-        sender: 'assistant',
-        timestamp,
-        text: `المحرك يعتمد على **24 معادلة فيزيائية حيوية دقيقة ومفتوحة المصدر بالكامل (Zero Mock Data)** مصنفة وفق المعايير الدولية:\n\n• **معادلة بنمان-مونتيث FAO-56:** لحساب الطلب البخري للغلاف الجوي ($ET_0$).\n• **معادلة ستيوارت FAO-33:** لربط العجز المائي بإنتاجية المحصول بدقة عشرية ($Y_a / Y_m$).\n• **رادار SMAP L4 مع إسقاط KKT:** تقليص دقة رطوبة التربة من 9 كم إلى 30 م مع حفظ الكتلة بخطأ $< 10^{-12}$.\n• **نموذج كامبل (Campbell, 1974):** لحساب جهود الشد السطحي لرطوبة التربة ($-74.6\\text{ kPa}$).`,
-        suggestedAction: {
-          actionType: 'show_alert',
-          labelAr: 'فتح مختبر المعادلات الفيزيائية الـ 24',
-          labelEn: 'Open 24 Equations Science Lab',
-        }
-      };
-    } else {
-      return {
-        id: `reply_${Date.now()}`,
-        sender: 'assistant',
-        timestamp,
-        text: `BlinkEngine computes strictly deterministic peer-reviewed biophysical equations (Zero Mock Data):\n\n• **FAO-56 Penman-Monteith:** Atmospheric reference evaporative demand ($ET_0$).\n• **FAO-33 Stewart Function:** Quantifying crop yield penalty from water deficit ($Y_a / Y_m$).\n• **SMAP L4 KKT Downscaling:** 9km to 30m root-zone soil moisture with strict mass conservation ($< 10^{-12}$ error).\n• **Campbell Soil Water Curve:** Matric capillary suction potential in sandy horizons ($-74.6\\text{ kPa}$).`,
-        suggestedAction: {
-          actionType: 'show_alert',
-          labelAr: 'Open 24 Equations Science Lab',
-          labelEn: 'Open 24 Equations Science Lab',
-        }
-      };
-    }
-  }
-
-  // Topic 5: Subsoil Compaction & Soil Health (Closed Loop Xi_soil_error)
-  if (q.includes('تربة') || q.includes('ملوحة') || q.includes('صماء') || q.includes('soil') || q.includes('salinity') || q.includes('hardpan') || q.includes('compaction')) {
-    const hardpanMsgAr = memory.hardpanDetected
-      ? `تحليل استجابة الري كشف وجود **طبقة صماء مضغوطة (Hardpan)** على عمق ~45 سم بتمنع المية من النزول للأعماق. بننصحك باستخدام محاصيل ذات وتد جذري عميق زي (عباد الشمس أو البرسيم الحجازي) لتفكيكها طبيعياً.`
-      : `استجابة التربة للري ممتازة والتصريف في الأعماق طبيعي دون وجود طبقات صماء معيقة.`;
-
-    const hardpanMsgEn = memory.hardpanDetected
-      ? `Closed-loop satellite probing detected a dense **subsoil hardpan compaction layer** at ~45 cm impeding root infiltration. We strongly suggest introducing deep taproot crops like sunflower or alfalfa to naturally break this barrier.`
-      : `Soil hydraulic percolation is healthy with no restrictive hardpan layers detected.`;
-
+    const anomaly = telemetry.canopyTempAnomalyC;
+    const dose = telemetry.prescribedIrrigationMm;
     return {
       id: `reply_${Date.now()}`,
       sender: 'assistant',
       timestamp,
-      text: lang === 'ar' ? hardpanMsgAr : hardpanMsgEn,
+      text:
+        lang === 'ar'
+          ? `حسب بيانات الحقل الممررة إليّ: فرق حرارة الغطاء النباتي عن المرجع **${anomaly > 0 ? '+' : ''}${anomaly}°C**، وجرعة الري المحسوبة **${dose} ملم**. دي قيم محسوبة من نموذج/بيانات الحقل المتاحة، مش قياسًا مباشرًا من حساس في أرضك، فاعتبرها تقديرًا للاسترشاد وقارنها بحالة التربة فعليًا قبل الري.`
+          : `From the field data passed to me: canopy temperature anomaly is **${anomaly > 0 ? '+' : ''}${anomaly}°C** and the computed irrigation dose is **${dose} mm**. These are model/data-derived estimates, not a direct sensor measurement in your soil — treat them as guidance and check actual soil condition before irrigating.`,
       suggestedAction: {
-        actionType: 'view_rotations',
-        labelAr: 'اختيار محاصيل تفكيك التربة',
-        labelEn: 'Select Soil-Rebuilding Crops',
-      }
+        actionType: 'irrigate_now',
+        labelAr: 'مراجعة كمية الري المقترحة',
+        labelEn: 'Review suggested irrigation',
+      },
     };
   }
 
-  // Default Fallback
+  // Rotation — only from caller-provided strategy.
+  if (/دورة|ازرع|محصول|rotation|plant|next year|crop/.test(q)) {
+    const crops = (bestStrategy?.years || [])
+      .map((y: any) => y?.crop || y?.seasons?.[0]?.crop)
+      .filter(Boolean);
+    if (!bestStrategy || crops.length === 0) {
+      return unavailable(lang, 'خطة دورة زراعية محسوبة لهذا الحقل', 'a computed rotation plan for this field');
+    }
+    const names = crops.map((c: any) => (lang === 'ar' ? c.nameAr : c.nameEn)).filter(Boolean).join(' ← ');
+    const waterSaved = finite(bestStrategy.totalWaterSavedPercent)
+      ? lang === 'ar'
+        ? `\n• توفير مياه تقديري حسب النموذج: **${bestStrategy.totalWaterSavedPercent}%** (تقدير، ليس وعدًا).`
+        : `\n• Model-estimated water saving: **${bestStrategy.totalWaterSavedPercent}%** (an estimate, not a promise).`
+      : '';
+    const nitrogen = finite(bestStrategy.totalNitrogenAddedKgHa)
+      ? lang === 'ar'
+        ? `\n• نيتروجين حيوي تقديري من البقوليات: **${bestStrategy.totalNitrogenAddedKgHa} كجم/هكتار**.`
+        : `\n• Estimated biological nitrogen from legumes: **${bestStrategy.totalNitrogenAddedKgHa} kg/ha**.`
+      : '';
+    return {
+      id: `reply_${Date.now()}`,
+      sender: 'assistant',
+      timestamp,
+      text:
+        lang === 'ar'
+          ? `الدورة المحسوبة لهذا الحقل: **(${names})**.${waterSaved}${nitrogen}`
+          : `Computed rotation for this field: **(${names})**.${waterSaved}${nitrogen}`,
+      suggestedAction: {
+        actionType: 'view_rotations',
+        labelAr: 'عرض مقارنة الدورات',
+        labelEn: 'Compare rotations',
+      },
+    };
+  }
+
+  // Soil / hardpan — only what user answers recorded; no measured depth claim.
+  if (/تربة|ملوحة|صماء|soil|salinity|hardpan|compaction/.test(q)) {
+    if (!memory || typeof memory.hardpanDetected !== 'boolean') {
+      return unavailable(lang, 'حالة باطن التربة المسجلة', 'recorded subsoil condition');
+    }
+    return {
+      id: `reply_${Date.now()}`,
+      sender: 'assistant',
+      timestamp,
+      text: memory.hardpanDetected
+        ? lang === 'ar'
+          ? 'حسب إجاباتك المسجلة، فيه اشتباه طبقة صماء/انضغاط في باطن التربة — بدون عمق مقاس، فمش هحدد رقمًا. التأكد يحتاج فحصًا ميدانيًا (حفرة/مقاومة اختراق). محاصيل وتدية عميقة الجذور قد تساعد تدريجيًا، لكنها ليست علاجًا مؤكدًا بدون تشخيص.'
+          : 'Per your recorded answers, subsoil compaction/hardpan is suspected — with no measured depth, so I will not state one. Confirmation needs a field check (pit / penetration resistance). Deep taproot crops may help gradually, but are not a confirmed cure without diagnosis.'
+        : lang === 'ar'
+          ? 'حسب إجاباتك المسجلة، لا يوجد اشتباه طبقة صماء. ده مبني على إجاباتك، مش على قياس ميداني.'
+          : 'Per your recorded answers, no hardpan is suspected. That is based on your answers, not a field measurement.',
+      suggestedAction: {
+        actionType: 'view_rotations',
+        labelAr: 'اختيار محاصيل لتحسين التربة',
+        labelEn: 'Select soil-improving crops',
+      },
+    };
+  }
+
+  // Default: honest scope, no invented capability claims.
   return {
     id: `reply_${Date.now()}`,
     sender: 'assistant',
     timestamp,
-    text: lang === 'ar'
-      ? `أنا تحت أمرك دائماً! تحب أعرض لك **حجم الري الموصى به اليوم لتفادي الجفاف الومضي**، ولا نراجع **المحاصيل الأنسب لأرضك الموسم القادم**؟`
-      : `I am always here to assist! Would you like me to show you the **exact irrigation volume needed today to prevent flash drought**, or explore **the best rotation crops for next season**?`,
+    text:
+      lang === 'ar'
+        ? 'أقدر أساعدك في الري والدورة الزراعية وحالة التربة بناءً على بيانات الحقل المتاحة فعليًا. اسألني عن واحدة منها، ولو البيانات غير متاحة هقولك صراحة.'
+        : 'I can help with irrigation, crop rotation, and soil condition based on field data actually available. Ask about one of them; if the data is unavailable, I will say so plainly.',
     suggestedAction: {
       actionType: 'show_alert',
-      labelAr: 'فحص إنذار الجفاف والري',
-      labelEn: 'Check Drought Alert & Irrigation',
-    }
+      labelAr: 'فحص حالة الحقل',
+      labelEn: 'Check field status',
+    },
   };
 }
