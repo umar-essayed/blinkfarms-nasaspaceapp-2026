@@ -60,6 +60,8 @@ from master_crop_database import CATEGORIES, get_crop, filter_crops
 from field_memory_store import GLOBAL_FIELD_MEMORY_STORE
 from audit_logger import sanitize_id, resolve_run_dir
 from live_data import SOURCE_REGISTRY, fetch_live_bundle, fetch_source
+from live_inputs import collect_live_inputs
+from live_engine import compute_live_recommendations
 
 app = FastAPI(
     title="BlinkEngine API",
@@ -231,6 +233,8 @@ def health_check():
             ],
             "not_ingested": ["SMAP", "ECOSTRESS", "HLS (Earthdata token required; metadata search only when configured)", "Sentinel-1 SAR", "GPM IMERG", "SRTM"],
             "live_data_endpoint": "/api/v1/live-data?lat=<lat>&lon=<lon>",
+            "connected": ["NASA POWER daily agroclimatology (gridded, delayed; not real-time, not a field sensor)", "Open-Meteo forecast model (weather/soil-moisture/ET0, keyless; model output, not field sensors)", "ISRIC SoilGrids 2.0 (static 250m soil map, keyless; not a soil lab test)"],
+            "not_ingested": ["SMAP", "ECOSTRESS", "HLS/Sentinel-2/Landsat", "Sentinel-1 SAR", "GPM IMERG", "SRTM"],
         },
         "anonymous_access": ALLOW_ANONYMOUS,
         "server_time_utc": datetime.now(timezone.utc).isoformat(),
@@ -599,6 +603,51 @@ def compute_telemetry(req: TelemetryRequest):
             "assumptions": assumptions,
         },
     }
+
+
+
+class LiveTelemetryRequest(BaseModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    crop_id: Optional[str] = None
+    area_feddan: Optional[float] = Field(None, gt=0)
+    ndvi: Optional[float] = Field(None, ge=-1.0, le=1.0)
+    kc: Optional[float] = Field(None, gt=0, le=2.0)
+    z_r_m: Optional[float] = Field(None, gt=0, le=3.0)
+    irrigation_efficiency: Optional[float] = Field(None, gt=0, le=1.0)
+    esi_prior_7d: Optional[float] = Field(None, ge=0.0, le=1.0)
+    gdd_accum: Optional[float] = Field(None, ge=0)
+    gdd_maturity: Optional[float] = Field(None, gt=0)
+    t_opt_c: Optional[float] = None
+    include_nasa_power: bool = True
+
+
+@app.post("/api/v1/telemetry/live", dependencies=[Depends(verify_api_authorization)])
+def compute_live_telemetry(req: LiveTelemetryRequest):
+    """
+    Engine equations on keyless live inputs (Open-Meteo + SoilGrids +
+    delayed NASA POWER). Every input/recommendation carries provenance,
+    degraded state and limitations; missing pieces are null with a reason.
+    Contract: docs/LIVE_DATA_CONTRACT.md. Never writes to field memory.
+    """
+    z_r, z_r_source = req.z_r_m, "caller_supplied"
+    if z_r is None and req.crop_id:
+        crop = req.crop_id.lower()
+        for key, val in ROOT_DEPTH_ASSUMPTIONS_M.items():
+            if key in crop:
+                z_r, z_r_source = val, f"typical_root_depth_assumption:{key} (uncalibrated)"
+                break
+    bundle = collect_live_inputs(req.lat, req.lon, include_nasa_power=req.include_nasa_power)
+    result = compute_live_recommendations(bundle, {
+        "ndvi": req.ndvi, "kc": req.kc, "z_r_m": z_r, "z_r_source": z_r_source,
+        "irrigation_efficiency": req.irrigation_efficiency,
+        "area_feddan": req.area_feddan, "esi_prior_7d": req.esi_prior_7d,
+        "gdd_accum": req.gdd_accum, "gdd_maturity": req.gdd_maturity,
+        "t_opt_c": req.t_opt_c,
+    })
+    result["success"] = True
+    result["crop_id"] = req.crop_id
+    return result
 
 
 @app.post("/api/v1/simulate", dependencies=[Depends(verify_api_authorization)])
