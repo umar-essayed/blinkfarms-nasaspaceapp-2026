@@ -15,18 +15,18 @@ export default function CropRotationRedirectPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     params.set('tab', 'rotation');
-    router.replace(`/?${params.toString()}`);
+    router.replace(`/dashboard?${params.toString()}`);
   }, [router]);
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-bg p-4 font-sans text-text">
-      <div className="bf-card w-full max-w-sm p-6 text-center" role="status" aria-busy="true">
-        <span className="bf-spinner mx-auto block text-primary" aria-hidden="true" />
-        <p className="mt-4 text-base font-semibold">جاري فتح خطة الدورة الزراعية…</p>
-        <p className="mt-1 text-sm text-text-2">Opening the crop rotation planner…</p>
+    <main className="bf-ledger-bg flex min-h-dvh items-center justify-center p-4 font-sans text-ink">
+      <div className="bf-card w-full max-w-sm p-5 text-center">
+        
+        <p className="text-sm font-black">جاري فتح خطة الدورة الزراعية…</p>
+        <p className="mt-1 text-xs font-bold text-muted">Opening the crop rotation planner…</p>
         <Link
-          href="/?tab=rotation"
-          className="bf-btn bf-btn-primary mt-5 w-full"
+          href="/dashboard?tab=rotation"
+          className="bf-btn bf-btn-primary bf-btn-block mt-4"
         >
           فتح الدورة / Open rotation
         </Link>

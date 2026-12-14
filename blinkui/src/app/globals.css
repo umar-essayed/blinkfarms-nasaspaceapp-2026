@@ -549,3 +549,131 @@ textarea:focus-visible,
   background: var(--bf-border-strong);
   border-radius: 9999px;
 }
+
+/*
+ * Design tokens — pages/flow slice contract for the design-system slice.
+ * Pages consume ONLY these --bf-* variables and the .bf-* component classes
+ * below (plus the Tailwind color names mapped to the same values in
+ * tailwind.config.ts). The design-system slice can restyle the whole flow by
+ * changing values here; class names and variable names are the stable API.
+ * Rules: flat paper surfaces, 1.5px ink rules, hard offset "stamp" shadow,
+ * no glass, no gradients (except the ledger rules), no emoji as icons,
+ * touch targets >= 44px, one primary action per screen.
+ */
+:root {
+  --bf-radius-sm: 10px;
+  --bf-radius: 14px;
+  --bf-radius-lg: 18px;
+  --bf-touch: 44px;
+  --bf-space-1: 4px;
+  --bf-space-2: 8px;
+  --bf-space-3: 12px;
+  --bf-space-4: 16px;
+  --bf-space-6: 24px;
+  --bf-space-8: 32px;
+  --bf-text-sm: 13px;
+  --bf-text-base: 15px;
+  --bf-text-lg: 18px;
+  --bf-text-xl: 24px;
+  --bf-danger: var(--bf-clay);
+  --bf-danger-soft: #f4dcd2;
+  --bf-ok: var(--bf-leaf);
+  --bf-ok-soft: #dce8d4;
+  --bf-warn: var(--bf-wheat);
+  --bf-warn-soft: #f3e3bc;
+  --bf-info: var(--bf-canal);
+  --bf-info-soft: #d3e6e4;
+}
+
+.bf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--bf-space-2);
+  min-height: var(--bf-touch);
+  padding: 10px 18px;
+  border-radius: var(--bf-radius-sm);
+  border: 1.5px solid var(--bf-ink);
+  font-size: var(--bf-text-sm);
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+.bf-btn:active { transform: translate(1px, 1px); }
+.bf-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.bf-btn-primary {
+  background: var(--bf-ink);
+  color: var(--bf-paper);
+  box-shadow: 3px 3px 0 rgba(23, 40, 29, 0.18);
+}
+.bf-btn-primary:hover:not(:disabled) { background: var(--bf-ink-2); }
+.bf-btn-ghost {
+  background: var(--bf-card);
+  color: var(--bf-ink);
+  border-color: var(--bf-line-strong);
+}
+.bf-btn-ghost:hover:not(:disabled) { background: var(--bf-paper-2); }
+.bf-btn-danger {
+  background: var(--bf-card);
+  color: var(--bf-danger);
+  border-color: var(--bf-danger);
+}
+.bf-btn-block { width: 100%; }
+
+.bf-input {
+  width: 100%;
+  min-height: var(--bf-touch);
+  padding: 10px 12px;
+  border-radius: var(--bf-radius-sm);
+  border: 1.5px solid var(--bf-line-strong);
+  background: var(--bf-card);
+  color: var(--bf-ink);
+  font-size: var(--bf-text-base);
+}
+.bf-input::placeholder { color: var(--bf-muted); opacity: 0.75; }
+.bf-input[aria-invalid='true'] { border-color: var(--bf-danger); }
+
+.bf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--bf-line-strong);
+  background: var(--bf-paper-2);
+  color: var(--bf-ink-2);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.bf-chip-ok { background: var(--bf-ok-soft); color: var(--bf-ok); border-color: rgba(46, 107, 52, 0.45); }
+.bf-chip-warn { background: var(--bf-warn-soft); color: var(--bf-warn); border-color: rgba(217, 164, 65, 0.7); }
+.bf-chip-danger { background: var(--bf-danger-soft); color: var(--bf-danger); border-color: rgba(168, 62, 34, 0.45); }
+.bf-chip-info { background: var(--bf-info-soft); color: var(--bf-info); border-color: rgba(20, 102, 107, 0.45); }
+
+/* Honest page states: loading / empty / error share one shape so a missing
+   number never looks different from a present one. */
+.bf-state {
+  background: var(--bf-card);
+  border: 1.5px dashed var(--bf-line-strong);
+  border-radius: var(--bf-radius);
+  padding: var(--bf-space-6) var(--bf-space-4);
+  text-align: center;
+}
+.bf-state-error { border-color: var(--bf-danger); border-style: solid; }
+
+.bf-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bf-paper-2);
+  border: 1px solid var(--bf-line);
+  overflow: hidden;
+}
+.bf-progress > div {
+  height: 100%;
+  background: var(--bf-leaf);
+  transition: width 0.25s ease;
+}

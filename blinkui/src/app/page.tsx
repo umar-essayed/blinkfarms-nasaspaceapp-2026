@@ -1,957 +1,236 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+// Public landing. No account needed to read what the product does, where its
+// numbers come from, and what it does not promise. No invented stats, users,
+// savings, or screenshots of fake fields.
+
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import dynamic from 'next/dynamic';
-import {
-  DataAvailabilityStatus,
-  FieldMemoryState,
-  FlashDroughtTelemetry,
-  Language,
-  RotationStrategy,
-  TelemetryProvenanceInfo,
-  UnifiedFarmVitals,
-} from '@/lib/types';
-import { DailyWeatherObservation } from '@/lib/provenanceTypes';
-import {
-  DEFAULT_PRIORITIES,
-  DEMO_FIELDS,
-  FieldPreset,
-  UserPriorities,
-  deriveFieldMemoryFromCoords,
-} from '@/lib/fieldPresets';
-import { buildUnifiedFarmVitals } from '@/lib/veloceRootEngine';
-import { simulateRotationStrategies } from '@/lib/fieldShiftEngine';
-import {
-  fetchSimulationFromPython,
-  fetchTelemetryFromPython,
-} from '@/lib/pythonBridgeClient';
-import { dirFor, t } from '@/lib/i18n';
-import FarmSetupGateway from '@/components/FarmSetupGateway';
-import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
-import ProfileModal from '@/components/ProfileModal';
-import PwaInstallPrompt from '@/components/PwaInstallPrompt';
-import { UserProfile } from '@/components/AuthGateway';
-import FarmerMorningVitals from '@/components/FarmerMorningVitals';
-import NasaWeatherCard from '@/components/NasaWeatherCard';
-import DroughtThreatGauge from '@/components/DroughtThreatGauge';
-import CropRotationPlanner from '@/components/CropRotationPlanner';
-import NasaScienceLabModal from '@/components/NasaScienceLabModal';
-import {
-  LightningIcon,
-  MapPinIcon,
-  MessageCircleIcon,
-  RefreshIcon,
-  UserIcon,
-} from '@/components/Icons';
+import type { Language } from '@/lib/types';
+import { readAuthProfile, readLang, writeLang } from '@/lib/flow';
 
-const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
-  ssr: false,
-  loading: () => (
-    <div
-      className="bf-card w-full aspect-[16/10] min-h-[240px] max-h-[520px] flex flex-col items-center justify-center gap-2 p-4"
-      role="status"
-      aria-busy="true"
-    >
-      <div className="bf-skeleton h-8 w-40" />
-      <span className="text-xs font-bold text-muted">جاري تحميل الخريطة…</span>
-    </div>
-  ),
-});
-
-type SimulationStatus = 'loading' | 'ready' | 'local';
-
-export default function BlinkFarmsApp() {
-  const router = useRouter();
+export default function LandingPage() {
   const [lang, setLang] = useState<Language>('ar');
-  const d = t(lang);
-  const [activeTab, setActiveTab] = useState<'radar' | 'rotation'>('radar');
-  const [appStep, setAppStep] = useState<'farm_setup' | 'dashboard'>('dashboard');
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [authed, setAuthed] = useState(false);
+  const ar = lang === 'ar';
 
-  const [currentLat, setCurrentLat] = useState(30.85);
-  const [currentLon, setCurrentLon] = useState(31.05);
-  const [currentFieldName, setCurrentFieldName] =
-    useState('دلتا النيل (طنطا / الغربية)');
-  const [selectedPresetId, setSelectedPresetId] = useState('nile_delta');
-  const [currentAreaFeddan, setCurrentAreaFeddan] = useState(15);
-  const [customPolygon, setCustomPolygon] = useState<[number, number][] | null>(null);
-
-  const activePreset = useMemo(
-    () => DEMO_FIELDS.find((p) => p.id === selectedPresetId),
-    [selectedPresetId]
-  );
-
-  const activePolygonBoundary = useMemo(() => {
-    if (selectedPresetId !== 'custom') return activePreset?.polygonBoundary;
-    if (customPolygon && customPolygon.length >= 3) return customPolygon;
-    return undefined;
-  }, [selectedPresetId, activePreset, customPolygon]);
-
-  const displayFieldName = useMemo(() => {
-    if (selectedPresetId !== 'custom' && activePreset) {
-      return lang === 'ar' ? activePreset.nameAr : activePreset.nameEn;
-    }
-    return currentFieldName;
-  }, [selectedPresetId, activePreset, lang, currentFieldName]);
-
-  const [isWizardCompleted, setIsWizardCompleted] = useState(false);
-  const [wizardAnswers, setWizardAnswers] = useState<WizardAnswers | null>(null);
-  const [customMemoryOverrides, setCustomMemoryOverrides] =
-    useState<Partial<FieldMemoryState> | null>(null);
-  const [priorities, setPriorities] = useState<UserPriorities>(DEFAULT_PRIORITIES);
-  const [selectedStrategyId, setSelectedStrategyId] =
-    useState<'balanced' | 'water_saving' | 'current'>('balanced');
-  const [whatIfWaterCutPercent, setWhatIfWaterCutPercent] = useState(0);
-  const [whatIfHeatwaveC, setWhatIfHeatwaveC] = useState(0);
-
-  const [scienceModalConfig, setScienceModalConfig] = useState<{
-    isOpen: boolean;
-    tab: 'diagnostic' | 'satellites' | 'equations' | 'topsis';
-    eqId?: number;
-    targetMetric?: 'health' | 'irrigation' | 'spray' | 'temp' | 'drought' | 'rotation';
-  }>({ isOpen: false, tab: 'diagnostic', targetMetric: 'health' });
-
-  // ---- Field data state: null means unavailable, never a default number.
-  const [weatherObs, setWeatherObs] = useState<DailyWeatherObservation | null>(null);
-  const [liveTelemetry, setLiveTelemetry] = useState<FlashDroughtTelemetry | null>(null);
-  const [serverVitals, setServerVitals] = useState<UnifiedFarmVitals | null>(null);
-  const [liveStrategies, setLiveStrategies] = useState<RotationStrategy[] | null>(null);
-  const [telemetryStatus, setTelemetryStatus] =
-    useState<DataAvailabilityStatus>('loading');
-  const [simulationStatus, setSimulationStatus] = useState<SimulationStatus>('loading');
-  const [retryNonce, setRetryNonce] = useState(0);
-
-  /** Changing field wipes every trace of the previous field's data. */
-  const clearFieldData = useCallback(() => {
-    setLiveTelemetry(null);
-    setServerVitals(null);
-    setLiveStrategies(null);
-    setWeatherObs(null);
-    setTelemetryStatus('loading');
-    setSimulationStatus('loading');
-    setScienceModalConfig((prev) => ({ ...prev, isOpen: false }));
+  useEffect(() => {
+    const l = readLang();
+    setLang(l);
+    document.documentElement.lang = l;
+    document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
+    setAuthed(Boolean(readAuthProfile()));
   }, []);
-
-  const retryTelemetry = useCallback(() => {
-    setTelemetryStatus('loading');
-    setRetryNonce((n) => n + 1);
-  }, []);
-
-  // Restore session / journey state.
-  useEffect(() => {
-    const savedLang = localStorage.getItem('blinkfarms_lang') as Language | null;
-    const effectiveLang: Language = savedLang === 'en' ? 'en' : 'ar';
-    setLang(effectiveLang);
-    document.documentElement.lang = effectiveLang;
-    document.documentElement.dir = dirFor(effectiveLang);
-
-    const searchParams = new URLSearchParams(window.location.search);
-    if (searchParams.get('tab') === 'rotation') setActiveTab('rotation');
-
-    const seenStory = localStorage.getItem('blinkfarms_story_v3');
-    const savedUser = localStorage.getItem('blinkfarms_auth_user');
-    if (!seenStory) {
-      router.replace('/onboarding');
-      return;
-    }
-    if (!savedUser) {
-      router.replace('/login');
-      return;
-    }
-    try {
-      const parsedUser = JSON.parse(savedUser);
-      // A localStorage profile alone is not a session: only profiles recorded
-      // after real Supabase/Google verification may open the dashboard.
-      if (parsedUser?.authProvider !== 'supabase' && parsedUser?.authProvider !== 'google') {
-        localStorage.removeItem('blinkfarms_auth_user');
-        router.replace('/login');
-        return;
-      }
-      setCurrentUser(parsedUser);
-    } catch {
-      localStorage.removeItem('blinkfarms_auth_user');
-      router.replace('/login');
-      return;
-    }
-
-    const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
-    const savedCompleted = localStorage.getItem('blinkfarms_wizard_completed');
-    const savedOverrides = localStorage.getItem('blinkfarms_field_memory_overrides');
-    const savedPriorities = localStorage.getItem('blinkfarms_priorities');
-    const savedArea = localStorage.getItem('blinkfarms_area_feddan');
-
-    if (savedCompleted === 'true' && savedWizard) {
-      try {
-        const parsed = JSON.parse(savedWizard);
-        setWizardAnswers(parsed);
-        setIsWizardCompleted(true);
-        if (parsed.areaFeddan > 0) setCurrentAreaFeddan(parsed.areaFeddan);
-      } catch {
-        /* corrupted local state: wizard will re-run */
-      }
-    }
-    if (savedOverrides) {
-      try {
-        setCustomMemoryOverrides(JSON.parse(savedOverrides));
-      } catch {
-        /* ignore */
-      }
-    }
-    if (savedPriorities) {
-      try {
-        setPriorities(JSON.parse(savedPriorities));
-      } catch {
-        /* ignore */
-      }
-    }
-    if (savedArea) {
-      const area = Number(savedArea);
-      if (Number.isFinite(area) && area > 0) setCurrentAreaFeddan(area);
-    }
-
-    const savedPresetId = localStorage.getItem('blinkfarms_selected_preset');
-    if (!savedPresetId) {
-      setAppStep('farm_setup');
-    } else {
-      setSelectedPresetId(savedPresetId);
-      const matched = DEMO_FIELDS.find((p) => p.id === savedPresetId);
-      if (matched) {
-        setCurrentLat(matched.coordinates[0]);
-        setCurrentLon(matched.coordinates[1]);
-        setCurrentFieldName(effectiveLang === 'en' ? matched.nameEn : matched.nameAr);
-        setCurrentAreaFeddan(Math.round(matched.areaHa * 2.38));
-      } else if (savedPresetId === 'custom') {
-        const savedCustomPoly = localStorage.getItem('blinkfarms_custom_polygon');
-        if (savedCustomPoly) {
-          try {
-            const poly = JSON.parse(savedCustomPoly);
-            if (Array.isArray(poly) && poly.length >= 3) setCustomPolygon(poly);
-          } catch {
-            /* ignore */
-          }
-        }
-        const savedCustomName = localStorage.getItem('blinkfarms_custom_name');
-        if (savedCustomName) setCurrentFieldName(savedCustomName);
-        const savedCustomArea = Number(localStorage.getItem('blinkfarms_custom_area'));
-        if (Number.isFinite(savedCustomArea) && savedCustomArea > 0) {
-          setCurrentAreaFeddan(savedCustomArea);
-        }
-      }
-      setAppStep('dashboard');
-    }
-  }, [router]);
-
-  // Engine telemetry for the current field only.
-  useEffect(() => {
-    let cancelled = false;
-    setTelemetryStatus('loading');
-    (async () => {
-      try {
-        const res = await fetchTelemetryFromPython({
-          lat: currentLat,
-          lon: currentLon,
-          fieldNameAr: currentFieldName,
-          fieldNameEn: currentFieldName,
-          areaFeddan: currentAreaFeddan,
-          polygonBoundary: activePolygonBoundary,
-          subParcels:
-            selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels,
-          lang,
-        });
-        if (cancelled) return;
-        const provenance = res.provenance as TelemetryProvenanceInfo | undefined;
-        const degraded =
-          provenance?.is_degraded === true ||
-          /FALLBACK|SYNTHETIC/i.test(provenance?.data_source || '');
-        if (!res.success || !res.telemetry) {
-          setLiveTelemetry(null);
-          setServerVitals(null);
-          setTelemetryStatus('error');
-          return;
-        }
-        if (degraded) {
-          // Synthetic fallback numbers are withheld, not displayed.
-          setLiveTelemetry(null);
-          setServerVitals(null);
-          setTelemetryStatus('degraded');
-          return;
-        }
-        const telemetry: FlashDroughtTelemetry = {
-          ...res.telemetry,
-          provenance,
-          dataStatus: 'ready',
-        };
-        setLiveTelemetry(telemetry);
-        if (res.unifiedVitals) {
-          // Strip unvalidated claims the server contract still carries.
-          setServerVitals({
-            ...res.unifiedVitals,
-            provenance,
-            dataStatus: 'ready',
-            irrigationPrescription: {
-              ...res.unifiedVitals.irrigationPrescription,
-              optimalWindowAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا غير متاح حاليًا',
-              optimalWindowEn: 'Not computed — needs an hourly forecast',
-            },
-            sprayWindow: {
-              ...res.unifiedVitals.sprayWindow,
-              recommendedTimeSlotAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا',
-              recommendedTimeSlotEn: 'Not computed — needs an hourly forecast',
-            },
-            flashDroughtThreat: {
-              ...res.unifiedVitals.flashDroughtThreat,
-              daysToIrreversibleBrowning: null,
-            },
-          });
-        } else {
-          setServerVitals(null);
-        }
-        setTelemetryStatus('ready');
-      } catch {
-        if (cancelled) return;
-        setLiveTelemetry(null);
-        setServerVitals(null);
-        setTelemetryStatus('error');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    currentLat,
-    currentLon,
-    currentFieldName,
-    currentAreaFeddan,
-    activePolygonBoundary,
-    activePreset,
-    selectedPresetId,
-    lang,
-    retryNonce,
-  ]);
-
-  const unifiedVitals = useMemo<UnifiedFarmVitals | null>(() => {
-    if (!liveTelemetry) return null;
-    return (
-      serverVitals ??
-      buildUnifiedFarmVitals(liveTelemetry, weatherObs, currentAreaFeddan, lang)
-    );
-  }, [liveTelemetry, serverVitals, weatherObs, currentAreaFeddan, lang]);
-
-  const fieldMemory = useMemo<FieldMemoryState>(() => {
-    const base = deriveFieldMemoryFromCoords(currentLat, currentLon);
-    if (customMemoryOverrides) return { ...base, ...customMemoryOverrides };
-    if (wizardAnswers) {
-      return {
-        ...base,
-        previousCropId: wizardAnswers.previousCrop,
-        hardpanDetected: wizardAnswers.subsoilIssue === 'hardpan',
-        salinityRiskLevel:
-          wizardAnswers.subsoilIssue === 'salinity' ? 'moderate' : 'normal',
-        carryoverWaterFraction:
-          wizardAnswers.irrigationType === 'drip'
-            ? 0.7
-            : wizardAnswers.irrigationType === 'pivot'
-              ? 0.6
-              : 0.45,
-        soilErrorIndex:
-          wizardAnswers.subsoilIssue === 'hardpan'
-            ? 1.45
-            : wizardAnswers.subsoilIssue === 'salinity'
-              ? 1.3
-              : 0.85,
-      };
-    }
-    return base;
-  }, [currentLat, currentLon, wizardAnswers, customMemoryOverrides]);
-
-  // Local rotation simulation exists only as a labelled fallback.
-  const localStrategies = useMemo(
-    () =>
-      simulateRotationStrategies(
-        fieldMemory,
-        priorities,
-        currentLat,
-        currentLon,
-        whatIfWaterCutPercent,
-        whatIfHeatwaveC
-      ),
-    [fieldMemory, priorities, currentLat, currentLon, whatIfWaterCutPercent, whatIfHeatwaveC]
-  );
-  const strategies = liveStrategies ?? localStrategies;
-
-  useEffect(() => {
-    let cancelled = false;
-    setSimulationStatus('loading');
-    (async () => {
-      try {
-        const res = await fetchSimulationFromPython({
-          lat: currentLat,
-          lon: currentLon,
-          priorities,
-          fieldMemory,
-          whatIfWaterCutPercent,
-          whatIfHeatwaveC,
-          areaFeddan: currentAreaFeddan,
-          polygonBoundary: activePolygonBoundary,
-          subParcels:
-            selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels,
-          lang,
-          allowedCategories:
-            wizardAnswers?.cropCategory && wizardAnswers.cropCategory !== 'all'
-              ? [wizardAnswers.cropCategory]
-              : undefined,
-        });
-        if (cancelled) return;
-        if (res.success && res.strategies && res.strategies.length > 0) {
-          setLiveStrategies(res.strategies);
-          setSimulationStatus('ready');
-        } else {
-          setLiveStrategies(null);
-          setSimulationStatus('local');
-        }
-      } catch {
-        if (cancelled) return;
-        setLiveStrategies(null);
-        setSimulationStatus('local');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    fieldMemory,
-    priorities,
-    currentLat,
-    currentLon,
-    whatIfWaterCutPercent,
-    whatIfHeatwaveC,
-    currentAreaFeddan,
-    activePolygonBoundary,
-    activePreset,
-    selectedPresetId,
-    lang,
-    wizardAnswers,
-    retryNonce,
-  ]);
 
   const toggleLang = () => {
-    const nextLang: Language = lang === 'ar' ? 'en' : 'ar';
-    setLang(nextLang);
-    localStorage.setItem('blinkfarms_lang', nextLang);
-    document.documentElement.lang = nextLang;
-    document.documentElement.dir = dirFor(nextLang);
-    if (selectedPresetId !== 'custom' && activePreset) {
-      setCurrentFieldName(nextLang === 'ar' ? activePreset.nameAr : activePreset.nameEn);
-    }
+    const next: Language = ar ? 'en' : 'ar';
+    setLang(next);
+    writeLang(next);
   };
 
-  const validCoords = (lat: number, lon: number) =>
-    Number.isFinite(lat) &&
-    Number.isFinite(lon) &&
-    lat >= -90 &&
-    lat <= 90 &&
-    lon >= -180 &&
-    lon <= 180;
+  const steps = ar
+    ? [
+        ['اعمل حسابك', 'بالبريد أو Google، من غير ما تدفع ولا تربط كارت.'],
+        ['تعريف قصير', '٣ خطوات: حدود البيانات، هدفك، وخطوة الحقل. قابل للتخطي والاستكمال.'],
+        ['ارسم حدود أرضك', 'زوايا الأرض بنفسك على الخريطة؛ المساحة من مضلعك، مش مربع مخترع.'],
+        ['قرار بمصدره', 'ري ودورة وطقس — كل رقم معاه مصدره وتاريخه، أو «غير متاح».'],
+      ]
+    : [
+        ['Create your account', 'Email or Google. No payment, no card.'],
+        ['Short onboarding', '3 steps: data limits, your goal, your field. Skippable and resumable.'],
+        ['Draw your boundary', 'Your corners on the map; area from your polygon, not an invented box.'],
+        ['Decisions with sources', 'Irrigation, rotation, weather — every number sourced and dated, or “unavailable”.'],
+      ];
 
-  const handleSelectPreset = (preset: FieldPreset) => {
-    clearFieldData();
-    setSelectedPresetId(preset.id);
-    setCustomPolygon(null);
-    localStorage.setItem('blinkfarms_selected_preset', preset.id);
-    localStorage.removeItem('blinkfarms_custom_polygon');
-    setCurrentLat(preset.coordinates[0]);
-    setCurrentLon(preset.coordinates[1]);
-    setCurrentFieldName(lang === 'ar' ? preset.nameAr : preset.nameEn);
-    setCurrentAreaFeddan(Math.round(preset.areaHa * 2.38));
-    setAppStep('dashboard');
-  };
+  const sources: [string, string, string, string][] = ar
+    ? [
+        ['NASA POWER', 'طقس يومي للحقل', 'متأخر أيام عن يومه', 'bf-chip-info'],
+        ['Esri World Imagery', 'صورة الخريطة للرسم', 'تاريخ الالتقاط غير معروف', 'bf-chip-warn'],
+        ['محرك BlinkFarms', 'تقديرات ري ودورة', 'نموذج أولي بلا معايرة ميدانية', 'bf-chip-warn'],
+        ['SMAP / ECOSTRESS', 'رطوبة تربة وحرارة كانوبي', 'غير مهيأة حاليًا — لا أرقام منها', 'bf-chip-danger'],
+      ]
+    : [
+        ['NASA POWER', 'Daily field weather', 'Published days late', 'bf-chip-info'],
+        ['Esri World Imagery', 'Basemap for drawing', 'Capture date unknown', 'bf-chip-warn'],
+        ['BlinkFarms engine', 'Irrigation & rotation estimates', 'Prototype model, no field calibration', 'bf-chip-warn'],
+        ['SMAP / ECOSTRESS', 'Soil moisture & canopy heat', 'Not configured — no numbers from them', 'bf-chip-danger'],
+      ];
 
-  const handleSelectCustom = (
-    lat: number,
-    lon: number,
-    name: string,
-    areaFeddan: number
-  ) => {
-    if (!validCoords(lat, lon)) return;
-    clearFieldData();
-    setSelectedPresetId('custom');
-    localStorage.setItem('blinkfarms_selected_preset', 'custom');
-    setCurrentLat(lat);
-    setCurrentLon(lon);
-    setCurrentFieldName(name);
-    if (areaFeddan > 0) setCurrentAreaFeddan(areaFeddan);
-    // A point is not a boundary: no invented square around the location.
-    // Boundaries exist only when the user draws them on the map.
-    setCustomPolygon(null);
-    localStorage.removeItem('blinkfarms_custom_polygon');
-    setAppStep('dashboard');
-  };
-
-  const handleLocationChange = (newLat: number, newLon: number, customName?: string) => {
-    if (!validCoords(newLat, newLon)) return;
-    clearFieldData();
-    setSelectedPresetId('custom');
-    setCurrentLat(newLat);
-    setCurrentLon(newLon);
-    // Moving the point invalidates any previously drawn boundary.
-    setCustomPolygon(null);
-    localStorage.removeItem('blinkfarms_custom_polygon');
-    setCurrentFieldName(
-      customName ||
-        (lang === 'ar'
-          ? `حقل (${newLat.toFixed(2)}°، ${newLon.toFixed(2)}°)`
-          : `Field (${newLat.toFixed(2)}°, ${newLon.toFixed(2)}°)`)
-    );
-  };
-
-  const handleCustomPolygonChange = (
-    coords: [number, number][],
-    areaFeddan: number
-  ) => {
-    if (!coords.length || !coords.every(([la, lo]) => validCoords(la, lo))) return;
-    clearFieldData();
-    setSelectedPresetId('custom');
-    setCustomPolygon(coords);
-    localStorage.setItem('blinkfarms_selected_preset', 'custom');
-    localStorage.setItem('blinkfarms_custom_polygon', JSON.stringify(coords));
-    if (areaFeddan > 0) {
-      setCurrentAreaFeddan(areaFeddan);
-      localStorage.setItem('blinkfarms_custom_area', String(areaFeddan));
-    }
-    const avgLat = coords.reduce((acc, c) => acc + c[0], 0) / coords.length;
-    const avgLon = coords.reduce((acc, c) => acc + c[1], 0) / coords.length;
-    setCurrentLat(Number(avgLat.toFixed(4)));
-    setCurrentLon(Number(avgLon.toFixed(4)));
-    const customName =
-      lang === 'ar' ? `قطعة محددة (${areaFeddan} فدان)` : `Custom parcel (${areaFeddan} fed)`;
-    setCurrentFieldName(customName);
-    localStorage.setItem('blinkfarms_custom_name', customName);
-  };
-
-  const handleLocateMe = () => {
-    setGpsError(null);
-    if (!navigator.geolocation) {
-      setGpsError(
-        lang === 'ar' ? 'المتصفح لا يدعم تحديد الموقع.' : 'Geolocation is not supported here.'
-      );
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        handleLocationChange(
-          pos.coords.latitude,
-          pos.coords.longitude,
-          lang === 'ar' ? 'موقعي (GPS)' : 'My GPS location'
-        ),
-      () =>
-        setGpsError(
-          lang === 'ar'
-            ? 'تعذر تحديد موقعك — راجع إذن الموقع أو اختر الحقل من الخريطة.'
-            : 'Could not get your location — check permission or pick the field on the map.'
-        )
-    );
-  };
-
-  const handleWizardComplete = (
-    answers: WizardAnswers,
-    updatedPriorities: UserPriorities,
-    updatedMemory: Partial<FieldMemoryState>
-  ) => {
-    setWizardAnswers(answers);
-    setPriorities(updatedPriorities);
-    setCustomMemoryOverrides(updatedMemory);
-    if (answers.areaFeddan > 0) setCurrentAreaFeddan(answers.areaFeddan);
-    setIsWizardCompleted(true);
-    localStorage.setItem('blinkfarms_wizard_answers', JSON.stringify(answers));
-    localStorage.setItem('blinkfarms_wizard_completed', 'true');
-    localStorage.setItem(
-      'blinkfarms_field_memory_overrides',
-      JSON.stringify(updatedMemory)
-    );
-    localStorage.setItem('blinkfarms_priorities', JSON.stringify(updatedPriorities));
-    localStorage.setItem('blinkfarms_area_feddan', String(answers.areaFeddan));
-  };
-
-  const openScience = (
-    tab?: 'diagnostic' | 'satellites' | 'equations' | 'topsis',
-    eqId?: number,
-    targetMetric?: 'health' | 'irrigation' | 'spray' | 'temp' | 'drought' | 'rotation'
-  ) =>
-    setScienceModalConfig({
-      isOpen: true,
-      tab: tab || 'diagnostic',
-      eqId,
-      targetMetric: targetMetric || 'health',
-    });
-
-  const navButton = (
-    tab: 'radar' | 'rotation',
-    label: string,
-    icon: React.ReactNode
-  ) => (
-    <button
-      type="button"
-      onClick={() => setActiveTab(tab)}
-      aria-current={activeTab === tab ? 'page' : undefined}
-      className="bf-nav-item"
-    >
-      {icon}
-      <span>{label}</span>
-    </button>
-  );
+  const limits = ar
+    ? [
+        'مش إنذار مبكر مثبت: مفيش lead time ولا دقة ميدانية موثقة لحد دلوقتي.',
+        'مش وعد توفير: أي رقم ربح أو مياه تقدير نموذج، مش نتيجة مضمونة.',
+        'العينات الجاهزة مش حدود رسمية ولا بيانات مشروع قومي.',
+        'بيانات حقلّك محفوظة على جهازك حاليًا، مش متزامنة بين الأجهزة.',
+      ]
+    : [
+        'Not a proven early warning: no validated lead time or field accuracy yet.',
+        'No savings promise: profit and water figures are model estimates.',
+        'Ready-made samples are not official boundaries or national-project data.',
+        'Your field data lives on this device for now, not synced across devices.',
+      ];
 
   return (
-    <div dir={dirFor(lang)} className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-bg">
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[6000] focus:bg-ink focus:text-paper focus:px-3 focus:py-2 focus:rounded-lg text-sm font-bold"
-      >
-        {d.skipToContent}
-      </a>
-
-      {appStep === 'farm_setup' && (
-        <FarmSetupGateway
-          lang={lang}
-          onSelectPreset={handleSelectPreset}
-          onSelectCustom={handleSelectCustom}
-        />
-      )}
-
-      <ProfileModal
-        isOpen={isProfileModalOpen}
-        onClose={() => setIsProfileModalOpen(false)}
-        user={currentUser}
-        lang={lang}
-        farmAcreage={currentAreaFeddan > 0 ? currentAreaFeddan : null}
-        fieldName={displayFieldName}
-        dataStatus={telemetryStatus}
-        onLogout={() => {
-          localStorage.removeItem('blinkfarms_auth_user');
-          setCurrentUser(null);
-          setIsProfileModalOpen(false);
-          router.push('/login');
-        }}
-        onOpenFarmSetup={() => setAppStep('farm_setup')}
-      />
-
-
-      {/* Desktop sidebar; mobile uses the bottom nav below. */}
-      <aside className="sticky top-0 hidden h-screen w-sidebar shrink-0 flex-col border-e border-border bg-surface p-4 lg:flex">
-        <button
-          type="button"
-          onClick={() => setActiveTab('radar')}
-          className="flex min-h-touch items-center gap-2 text-start"
-          aria-label="BlinkFarms"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.svg" alt="" className="h-9 w-9 rounded-md" />
-          <span className="leading-tight">
-            <span className="block text-base font-bold text-text">BlinkFarms</span>
-            <span className="block text-caption text-text-3">{d.tagline}</span>
-          </span>
-        </button>
-        <nav aria-label={d.mainNav} className="mt-6 space-y-1">
-          {navButton('radar', d.tabRadar, <LightningIcon className="w-5 h-5" size={20} />)}
-          {navButton('rotation', d.tabRotation, <RefreshIcon className="w-5 h-5" size={20} />)}
-          <Link href="/chat" className="bf-nav-item">
-            <MessageCircleIcon className="w-5 h-5" size={20} />
-            <span>{d.tabChat}</span>
-          </Link>
-        </nav>
-        <div className="mt-auto space-y-1 border-t border-border pt-3">
-          <button
-            type="button"
-            onClick={() => setIsProfileModalOpen(true)}
-            className="bf-nav-item"
-          >
-            <UserIcon className="w-5 h-5" size={20} />
-            <span className="truncate">
-              {currentUser?.name ? currentUser.name.split(' ')[0] : d.profile}
-            </span>
-          </button>
-          <button type="button" onClick={toggleLang} className="bf-nav-item">
-            <span className="w-5 text-center text-sm font-bold" aria-hidden="true">
-              {lang === 'ar' ? 'EN' : 'ع'}
-            </span>
-            <span>{d.languageToggle}</span>
-          </button>
-        </div>
-      </aside>
-
-      <div className="min-w-0 flex-1 pb-24 lg:pb-10">
-      <header className="sticky top-0 z-40 w-full border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-6">
-          <button
-            type="button"
-            onClick={() => setActiveTab('radar')}
-            className="flex min-h-touch shrink-0 items-center gap-2 lg:hidden"
-            aria-label="BlinkFarms"
-          >
+    <div dir={ar ? 'rtl' : 'ltr'} className="bf-ledger-bg min-h-dvh">
+      <header className="sticky top-0 z-40 bg-paper border-b-2 border-ink/15">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2">
+          <span className="flex items-center gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/logo.svg" alt="" className="w-9 h-9 rounded-[10px]" />
-            <span className="text-start leading-none">
-              <span className="block text-base font-bold tracking-tight text-ink">
-                BlinkFarms
-              </span>
-              <span className="hidden lg:block text-[10px] font-bold text-muted mt-0.5">
-                {d.tagline}
-              </span>
-            </span>
-          </button>
-
-          <div className="order-3 flex w-full items-center gap-1 rounded-lg border border-border-strong bg-surface p-1 sm:order-2 sm:w-auto sm:flex-1 sm:max-w-md">
-            <label htmlFor="field-picker" className="sr-only">
-              {d.fieldLabel}
-            </label>
-            <select
-              id="field-picker"
-              value={selectedPresetId}
-              onChange={(e) => {
-                if (e.target.value === 'open_setup') {
-                  setAppStep('farm_setup');
-                } else {
-                  const p = DEMO_FIELDS.find((f) => f.id === e.target.value);
-                  if (p) handleSelectPreset(p);
-                }
-              }}
-              className="min-h-touch min-w-0 flex-1 cursor-pointer truncate bg-transparent px-2 text-sm font-semibold text-text"
-            >
-              {selectedPresetId === 'custom' && (
-                <option value="custom">{displayFieldName}</option>
-              )}
-              {DEMO_FIELDS.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {(lang === 'ar' ? f.nameAr : f.nameEn) +
-                    (lang === 'ar' ? ' · عينة' : ' · sample')}
-                </option>
-              ))}
-              <option value="open_setup">+ {d.changeField}</option>
-            </select>
-            <button
-              type="button"
-              onClick={handleLocateMe}
-              aria-label={d.gpsLocate}
-              title={d.gpsLocate}
-              className="bf-icon-btn shrink-0 text-info"
-            >
-              <MapPinIcon className="w-4 h-4" />
+            <span className="font-black text-ink">BlinkFarms</span>
+            <span className="bf-chip bf-chip-warn hidden sm:inline-flex">{ar ? 'نموذج أولي' : 'Prototype'}</span>
+          </span>
+          <nav className="ms-auto flex items-center gap-2" aria-label={ar ? 'روابط البداية' : 'Start links'}>
+            <a href="#sources" className="hidden md:inline-flex bf-btn bf-btn-ghost !py-1.5 !px-3 text-xs">
+              {ar ? 'مصادر البيانات' : 'Data sources'}
+            </a>
+            <a href="#limits" className="hidden md:inline-flex bf-btn bf-btn-ghost !py-1.5 !px-3 text-xs">
+              {ar ? 'حدود المنتج' : 'Product limits'}
+            </a>
+            <button type="button" onClick={toggleLang} className="bf-btn bf-btn-ghost !py-1.5 !px-3 text-xs">
+              {ar ? 'English' : 'عربي'}
             </button>
-          </div>
-
-
-          <div className="order-2 flex shrink-0 items-center gap-2 ms-auto lg:hidden">
-            <button
-              type="button"
-              onClick={() => setIsProfileModalOpen(true)}
-              aria-label={d.profile}
-              className="bf-btn bf-btn-secondary bf-btn-sm"
-            >
-              <UserIcon className="w-4 h-4" size={16} />
-              <span className="hidden sm:inline max-w-[90px] truncate">
-                {currentUser?.name ? currentUser.name.split(' ')[0] : d.profile}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleLang}
-              className="bf-btn bf-btn-primary bf-btn-sm"
-            >
-              {d.languageToggle}
-            </button>
-          </div>
+            {authed ? (
+              <Link href="/dashboard" className="bf-btn bf-btn-primary !py-1.5 !px-4 text-xs">
+                {ar ? 'افتح حقلّي' : 'Open my field'}
+              </Link>
+            ) : (
+              <>
+                <Link href="/login" className="bf-btn bf-btn-ghost !py-1.5 !px-3 text-xs">
+                  {ar ? 'تسجيل الدخول' : 'Sign in'}
+                </Link>
+                <Link href="/login?mode=register" className="bf-btn bf-btn-primary !py-1.5 !px-4 text-xs">
+                  {ar ? 'ابدأ' : 'Start'}
+                </Link>
+              </>
+            )}
+          </nav>
         </div>
-        {gpsError && (
-          <p role="alert" className="mx-auto max-w-6xl px-4 pb-2 text-sm font-semibold text-danger sm:px-6">
-            {gpsError}
-          </p>
-        )}
       </header>
 
-      <main id="main" className="mx-auto w-full min-w-0 max-w-6xl px-4 pt-4 sm:px-6 sm:pt-6">
-        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
-          <p className="text-sm text-text-2">
-            {d.fieldLabel}:{' '}
-            <span className="font-semibold text-text">{displayFieldName}</span>
-            {selectedPresetId !== 'custom' && (
-              <span className="bf-badge bf-badge-warning ms-2">
-                {lang === 'ar' ? 'حقل عينة' : 'Sample field'}
-              </span>
-            )}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6">
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center py-10 sm:py-16">
+          <div>
+            <p className="bf-label">{ar ? 'دفتر الحقل الرقمي' : 'The digital field ledger'}</p>
+            <h1 className="mt-2 text-3xl sm:text-5xl font-black text-ink leading-tight">
+              {ar ? 'قرار الري والدورة، من بيانات تقدر تشوف مصدرها' : 'Irrigation and rotation decisions, from data whose source you can see'}
+            </h1>
+            <p className="mt-4 text-[15px] sm:text-base text-muted leading-relaxed max-w-xl">
+              {ar
+                ? 'ارسم حدود أرضك، وشوف طقسها اليومي بتاريخ رصده، وتقديرات ري ودورة موسومة كتقديرات. ولو البيانات مش موجودة، BlinkFarms بيقول «غير متاح» بدل ما يجمّل الرقم.'
+                : 'Draw your boundary, see daily weather with its observation date, and irrigation/rotation estimates labelled as estimates. When data is missing, BlinkFarms says “unavailable” instead of dressing up a number.'}
+            </p>
+            <div className="mt-6 flex flex-col sm:flex-row gap-2">
+              <Link href={authed ? '/dashboard' : '/login?mode=register'} className="bf-btn bf-btn-primary text-sm">
+                {authed ? (ar ? 'افتح حقلّي' : 'Open my field') : ar ? 'ابدأ بحقلّك' : 'Start with your field'}
+              </Link>
+              <a href="#limits" className="bf-btn bf-btn-ghost text-sm">
+                {ar ? 'إيه اللي مش بيعد بيه؟' : 'What does it not promise?'}
+              </a>
+            </div>
+            <p className="mt-3 text-xs font-bold text-muted">
+              {ar ? 'من غير دفع. الإعداد ٣ خطوات وقابل للتخطي.' : 'No payment. Setup is 3 steps and skippable.'}
+            </p>
+          </div>
+
+          <div className="bf-card p-5" aria-label={ar ? 'شكل بطاقة البيانات في المنتج' : 'How a data card looks in the product'}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="bf-label">{ar ? 'بطاقة بيانات — مثال للشكل' : 'Data card — shape example'}</span>
+              <span className="bf-chip">{ar ? 'مش بيانات حقل حقيقي' : 'Not real field data'}</span>
+            </div>
+            <p className="mt-3 text-lg font-black text-ink">{ar ? 'عمق ري اليوم' : 'Today’s irrigation depth'}</p>
+            <p className="text-4xl font-black text-ink mt-1">{ar ? 'غير متاح' : 'Unavailable'}</p>
+            <p className="text-sm text-muted mt-2 leading-relaxed">
+              {ar
+                ? 'لحد ما ترسم حقلّك ويرد المحرك ببيانات موثقة، مفيش رقم يتعرض هنا. ده مش عطل — دي القاعدة.'
+                : 'Until you draw your field and the engine returns sourced data, no number shows here. That is not a bug — it is the rule.'}
+            </p>
+            <dl className="mt-4 grid grid-cols-3 gap-2 text-xs">
+              {[
+                [ar ? 'المصدر' : 'Source', '—'],
+                [ar ? 'تاريخ الرصد' : 'Observed', '—'],
+                [ar ? 'الحالة' : 'State', ar ? 'بانتظار حقل' : 'Awaiting field'],
+              ].map(([k, v]) => (
+                <div key={k} className="bf-panel px-3 py-2">
+                  <dt className="bf-label">{k}</dt>
+                  <dd className="font-bold text-ink mt-0.5">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+
+        <section aria-labelledby="how" className="py-8 border-t-2 border-ink/10">
+          <h2 id="how" className="text-xl sm:text-2xl font-black text-ink">
+            {ar ? 'إزاي بيشتغل' : 'How it works'}
+          </h2>
+          <ol className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {steps.map(([title, desc], i) => (
+              <li key={title} className="bf-card p-4">
+                <span className="bf-num inline-flex w-8 h-8 items-center justify-center rounded-full bg-ink text-paper font-black text-sm">
+                  {i + 1}
+                </span>
+                <h3 className="mt-3 font-black text-ink">{title}</h3>
+                <p className="mt-1 text-[13px] text-muted leading-relaxed">{desc}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section id="sources" aria-labelledby="sources-h" className="py-8 border-t-2 border-ink/10 scroll-mt-20">
+          <h2 id="sources-h" className="text-xl sm:text-2xl font-black text-ink">
+            {ar ? 'مصادر البيانات وحالتها' : 'Data sources and their state'}
+          </h2>
+          <p className="mt-2 text-sm text-muted">
+            {ar ? 'الحالة دي وصف لتهيئة المنتج الحالي، مش فحص حي لحظة بلحظة.' : 'This describes the current product configuration, not a live check.'}
           </p>
-          <PwaInstallPrompt lang={lang} />
-        </div>
-
-        {activeTab === 'radar' && (
-          <div className="space-y-4 animate-fadeIn">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-              <div className="w-full min-w-0 lg:col-span-7">
-                <SplitFieldMap
-                  lat={currentLat}
-                  lon={currentLon}
-                  fieldName={displayFieldName}
-                  lang={lang}
-                  onLocationChange={handleLocationChange}
-                  onCustomPolygonChange={handleCustomPolygonChange}
-                  isShockActive={liveTelemetry?.isFlashDroughtAlert ?? false}
-                  polygonBoundary={activePolygonBoundary}
-                  subParcels={
-                    selectedPresetId === 'custom'
-                      ? undefined
-                      : activePreset?.internalSubParcels
-                  }
-                />
-              </div>
-              <div className="w-full min-w-0 lg:col-span-5">
-                <FarmerMorningVitals
-                  telemetry={liveTelemetry}
-                  vitals={unifiedVitals}
-                  status={telemetryStatus}
-                  areaFeddan={currentAreaFeddan}
-                  lang={lang}
-                  mode="side_decisions"
-                  onOpenScienceModal={openScience}
-                  onRetry={retryTelemetry}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              <div className="w-full min-w-0 lg:col-span-7">
-                <NasaWeatherCard
-                  lat={currentLat}
-                  lon={currentLon}
-                  lang={lang}
-                  onObsLoaded={setWeatherObs}
-                />
-              </div>
-              <div className="w-full min-w-0 lg:col-span-5">
-                <DroughtThreatGauge
-                  telemetry={liveTelemetry}
-                  vitals={unifiedVitals}
-                  status={telemetryStatus}
-                  lang={lang}
-                />
-              </div>
-            </div>
-
-            <FarmerMorningVitals
-              telemetry={liveTelemetry}
-              vitals={unifiedVitals}
-              status={telemetryStatus}
-              areaFeddan={currentAreaFeddan}
-              lang={lang}
-              mode="bottom_gauges"
-              onOpenScienceModal={openScience}
-              onRetry={retryTelemetry}
-            />
+          <div className="mt-5 bf-card overflow-hidden">
+            <ul className="divide-y divide-ink/10">
+              {sources.map(([name, what, state, chip]) => (
+                <li key={name} className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4">
+                  <span className="font-black text-ink sm:w-52 shrink-0" dir="auto">{name}</span>
+                  <span className="text-sm text-muted flex-1">{what}</span>
+                  <span className={`bf-chip ${chip}`}>{state}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-        )}
+        </section>
 
-        {activeTab === 'rotation' && (
-          <div className="space-y-4 animate-fadeIn">
-            {!isWizardCompleted ? (
-              <AgronomicWizard
-                lang={lang}
-                onComplete={handleWizardComplete}
-                initialAnswers={wizardAnswers}
-                lat={currentLat}
-                lon={currentLon}
-                fieldName={displayFieldName}
-                polygonBoundary={activePolygonBoundary}
-              />
-            ) : simulationStatus === 'loading' ? (
-              <div className="bf-card p-5" role="status" aria-busy="true">
-                <p className="text-sm font-bold text-ink">{d.rotationLoading}</p>
-                <div className="bf-skeleton h-10 w-full mt-3" />
-                <div className="bf-skeleton h-10 w-4/5 mt-2" />
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {simulationStatus === 'local' && (
-                  <p
-                    role="status"
-                    className="bf-card border-wheat-fill px-4 py-3 text-[13px] font-bold text-wheat leading-relaxed"
-                  >
-                    {d.rotationLocalSim}
-                  </p>
-                )}
-                <CropRotationPlanner
-                  strategies={strategies}
-                  selectedStrategyId={selectedStrategyId}
-                  onSelectStrategy={setSelectedStrategyId}
-                  areaFeddan={currentAreaFeddan}
-                  fieldName={displayFieldName}
-                  lang={lang}
-                  onOpenWizard={() => {
-                    setIsWizardCompleted(false);
-                    localStorage.setItem('blinkfarms_wizard_completed', 'false');
-                  }}
-                  whatIfWaterCutPercent={whatIfWaterCutPercent}
-                  setWhatIfWaterCutPercent={setWhatIfWaterCutPercent}
-                  whatIfHeatwaveC={whatIfHeatwaveC}
-                  setWhatIfHeatwaveC={setWhatIfHeatwaveC}
-                  onOpenScienceModal={openScience}
-                />
-              </div>
-            )}
+        <section id="limits" aria-labelledby="limits-h" className="py-8 border-t-2 border-ink/10 scroll-mt-20">
+          <h2 id="limits-h" className="text-xl sm:text-2xl font-black text-ink">
+            {ar ? 'إيه اللي BlinkFarms مش بيعد بيه' : 'What BlinkFarms does not promise'}
+          </h2>
+          <ul className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {limits.map((line) => (
+              <li key={line} className="bf-panel px-4 py-3.5 text-sm font-bold text-ink-2 leading-relaxed">
+                {line}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-8 bf-card p-5 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+            <div className="flex-1">
+              <h3 className="font-black text-ink">{ar ? 'جرّبه على حقلّك أو على عينة موسومة' : 'Try it on your field, or on a labelled sample'}</h3>
+              <p className="text-sm text-muted mt-1">
+                {ar ? 'تقدر تتخطى رسم الحدود وتجرّب بعينة الأول — هتفضل موسومة عينة طول الوقت.' : 'You can skip drawing and try a sample first — it stays labelled as a sample.'}
+              </p>
+            </div>
+            <Link href={authed ? '/fields' : '/login?mode=register'} className="bf-btn bf-btn-primary shrink-0">
+              {authed ? (ar ? 'حقولي' : 'My fields') : ar ? 'اعمل حسابك' : 'Create your account'}
+            </Link>
           </div>
-        )}
+        </section>
 
-        <footer className="mt-8 flex items-start gap-2 border-t border-border pt-4">
+        <footer className="py-8 border-t-2 border-ink/10 flex items-start gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.svg" alt="" className="w-5 h-5 rounded shrink-0 mt-0.5" />
-          <p className="text-caption text-text-3">{d.disclaimer}</p>
+          <p className="text-[11px] text-muted leading-relaxed">
+            {ar
+              ? 'BlinkFarms أداة دعم قرار استرشادية في مرحلة نموذج أولي. القرار النهائي للمزارع والمرشد المحلي، وأي رقم بلا مصدر وحالة وتاريخ لا يُعرض.'
+              : 'BlinkFarms is a prototype decision-support tool. The final call is the farmer’s and local advisor’s; any number without source, state, and date is not shown.'}
+          </p>
         </footer>
       </main>
-
-      </div>
-
-      <nav
-        aria-label={d.mainNav}
-        className="fixed inset-x-0 bottom-0 z-[2000] flex items-stretch justify-around border-t border-border bg-surface px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTab('radar')}
-          aria-current={activeTab === 'radar' ? 'page' : undefined}
-          className="bf-bottom-nav-item"
-        >
-          <LightningIcon className="w-5 h-5" size={20} />
-          <span>{d.tabRadar}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('rotation')}
-          aria-current={activeTab === 'rotation' ? 'page' : undefined}
-          className="bf-bottom-nav-item"
-        >
-          <RefreshIcon className="w-5 h-5" size={20} />
-          <span>{d.tabRotation}</span>
-        </button>
-        <Link
-          href="/chat"
-          className="bf-bottom-nav-item"
-        >
-          <MessageCircleIcon className="w-5 h-5" size={20} />
-          <span>{d.tabChat}</span>
-        </Link>
-      </nav>
-
-      <NasaScienceLabModal
-        isOpen={scienceModalConfig.isOpen}
-        onClose={() => setScienceModalConfig((prev) => ({ ...prev, isOpen: false }))}
-        initialTab={scienceModalConfig.tab}
-        focusEquationId={scienceModalConfig.eqId}
-        targetMetric={scienceModalConfig.targetMetric}
-        lang={lang}
-        telemetry={liveTelemetry}
-        vitals={unifiedVitals}
-        status={telemetryStatus}
-      />
     </div>
   );
 }
