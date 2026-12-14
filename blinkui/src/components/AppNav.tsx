@@ -50,7 +50,7 @@ export function MobileNav({
   return (
     <nav
       aria-label={lang === 'ar' ? 'التنقل الرئيسي' : 'Main navigation'}
-      className="md:hidden fixed bottom-0 inset-x-0 z-[2000] bg-paper-card border-t-2 border-ink/15 px-1 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] flex items-stretch justify-around"
+      className="bf-bottomnav"
     >
       {ORDER.map((s) =>
         onSection && (s === 'dashboard' || s === 'rotation') ? (
@@ -59,25 +59,21 @@ export function MobileNav({
             type="button"
             onClick={() => onSection(s)}
             aria-current={active === s ? 'page' : undefined}
-            className={`flex flex-1 flex-col items-center justify-center gap-0.5 min-h-11 text-[11px] font-black py-1.5 px-1 rounded-[10px] ${
-              active === s ? 'text-paper bg-ink' : 'text-muted'
-            }`}
+            className="bf-bottom-nav-item"
           >
             {ICONS[s]}
             <span>{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
           </button>
         ) : (
-        <Link
-          key={s}
-          href={LABELS[s].href}
-          aria-current={active === s ? 'page' : undefined}
-          className={`flex flex-1 flex-col items-center justify-center gap-0.5 min-h-11 text-[11px] font-black py-1.5 px-1 rounded-[10px] ${
-            active === s ? 'text-paper bg-ink' : 'text-muted'
-          }`}
-        >
-          {ICONS[s]}
-          <span>{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
-        </Link>
+          <Link
+            key={s}
+            href={LABELS[s].href}
+            aria-current={active === s ? 'page' : undefined}
+            className="bf-bottom-nav-item"
+          >
+            {ICONS[s]}
+            <span>{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
+          </Link>
         )
       )}
     </nav>
@@ -94,42 +90,49 @@ export function AppHeader({
   onToggleLang: () => void;
 }) {
   const ar = lang === 'ar';
+  const brand = (
+    <Link href="/dashboard" className="bf-brand" aria-label="BlinkFarms">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/logo.png" alt="" width={32} height={32} />
+      <span className="bf-brand-name">BlinkFarms</span>
+    </Link>
+  );
+  const langButton = (
+    <button type="button" onClick={onToggleLang} className="bf-btn bf-btn-ghost">
+      {ar ? 'English' : 'عربي'}
+    </button>
+  );
   return (
-    <header className="sticky top-0 z-40 bg-paper border-b-2 border-ink/15">
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 flex items-center gap-3">
-        <Link href="/dashboard" className="flex items-center gap-2 shrink-0" aria-label="BlinkFarms">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.svg" alt="" className="w-9 h-9 rounded-[10px]" />
-          <span className="text-base font-black tracking-tight text-ink">BlinkFarms</span>
-        </Link>
+    <>
+      {/* Mobile: logo + name + one button, nothing else. */}
+      <header className="bf-mobile-header">
+        <div className="bf-mobile-header-inner">
+          {brand}
+          <span className="ms-auto">{langButton}</span>
+        </div>
+      </header>
+      {/* Desktop: simple sidebar, hairline dividers, no boxes. */}
+      <aside className="bf-sidebar">
+        {brand}
         <nav
           aria-label={ar ? 'التنقل الرئيسي' : 'Main navigation'}
-          className="hidden md:flex items-center gap-1 ms-4"
+          className="bf-sidebar-nav"
         >
           {ORDER.map((s) => (
             <Link
               key={s}
               href={LABELS[s].href}
               aria-current={active === s ? 'page' : undefined}
-              className={`px-3 py-2 min-h-11 flex items-center rounded-[10px] text-[13px] font-black border ${
-                active === s
-                  ? 'bg-ink text-paper border-ink'
-                  : 'text-muted border-transparent hover:text-ink'
-              }`}
+              className="bf-nav-item"
             >
-              {ar ? LABELS[s].ar : LABELS[s].en}
+              {ICONS[s]}
+              <span>{ar ? LABELS[s].ar : LABELS[s].en}</span>
             </Link>
           ))}
         </nav>
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="bf-btn bf-btn-ghost ms-auto !min-h-11 !py-1.5 !px-3 text-xs"
-        >
-          {ar ? 'English' : 'عربي'}
-        </button>
-      </div>
-    </header>
+        <div className="bf-sidebar-footer">{langButton}</div>
+      </aside>
+    </>
   );
 }
 
@@ -184,7 +187,7 @@ export function PageLoading({ lang }: { lang: Language }) {
         <div className="bf-skeleton h-6 w-2/3" />
         <div className="bf-skeleton h-4 w-full" />
         <div className="bf-skeleton h-4 w-4/5" />
-        <p className="text-xs font-bold text-muted">
+        <p className="bf-caption">
           {lang === 'ar' ? 'جاري فتح الصفحة…' : 'Opening the page…'}
         </p>
       </div>

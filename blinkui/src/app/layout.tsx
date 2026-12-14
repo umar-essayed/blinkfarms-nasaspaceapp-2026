@@ -1,11 +1,20 @@
 import type { Metadata, Viewport } from 'next';
+import { Cairo } from 'next/font/google';
 import './globals.css';
+
+/* One font for the whole product: Cairo 400/600/800 (Arabic + Latin). */
+const cairo = Cairo({
+  subsets: ['arabic', 'latin'],
+  weight: ['400', '600', '800'],
+  variable: '--font-cairo',
+  display: 'swap',
+});
 
 /* Zoom stays allowed: no maximumScale / userScalable restrictions. */
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#1F5C36',
+  themeColor: '#14532D',
 };
 
 export const metadata: Metadata = {
@@ -19,12 +28,8 @@ export const metadata: Metadata = {
     title: 'BlinkFarms',
   },
   icons: {
-    icon: [
-      { url: '/logo.svg', type: 'image/svg+xml' },
-      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
-    ],
-    apple: '/apple-touch-icon.png',
+    icon: [{ url: '/logo.png', type: 'image/png', sizes: '512x512' }],
+    apple: '/logo.png',
   },
 };
 
@@ -34,20 +39,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ar" dir="rtl" className="w-full overflow-x-hidden">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossOrigin="anonymous"
-        />
-        <link
-          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
-          rel="stylesheet"
-        />
-      </head>
-      <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden font-sans bg-bg text-text">
+    <html lang="ar" dir="rtl" className={`${cairo.variable} w-full overflow-x-hidden`}>
+      <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden">
         {children}
         <script
           dangerouslySetInnerHTML={{
