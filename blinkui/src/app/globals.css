@@ -3,42 +3,70 @@
 @tailwind utilities;
 
 /*
- * BlinkFarms design tokens — round 3 (identity reset).
- * One palette, one font (Cairo 400/600/800, loaded in layout.tsx),
- * white background, hairline dividers instead of boxes, no gradients,
- * no beige, no capsules. Class names and --bf-* variables are the stable
- * API other slices consume; values here are the single source of truth.
- * NOTE: tailwind.config.ts still hardcodes the round-2 palette/font and
- * must be updated to mirror these values (outside this slice's scope).
+ * BlinkFarms design tokens — round 4: Omar's original identity (d8cfd16)
+ * restored on top of the honest round-3 structure. Forest ruin + cream
+ * frosting, organic translucent cards, soft large radii, one font
+ * (Cairo 400..900, loaded in layout.tsx). No new palette was invented:
+ * every value below is either copied verbatim from d8cfd16 or a tint /
+ * alpha of one of those colors. Two documented contrast adjustments
+ * (WCAG AA, small text >= 4.5:1, verified numerically):
+ *  - text-muted #7E907C was 3.13:1 on cream-bg -> darkened within the
+ *    same forest family to #5F735D (4.71 cream-bg / 5.13 white /
+ *    4.59 cream-100; do not put muted small text on cream frosting).
+ *  - earth-amber #B87314 is 3.51:1 on cream-bg: fine as accent / fill /
+ *    focus graphic, not as small text. Warning TEXT uses the same hue
+ *    darkened to #8F560E (5.50 cream-bg / 5.99 white / 4.58 frosting);
+ *    --bf-warning-fill and --bf-accent keep the original #B87314.
+ * Class names and --bf-* variables are the stable API other slices
+ * consume; values here are the single source of truth, mirrored in
+ * tailwind.config.ts.
  */
 :root {
-  --bf-bg: #ffffff;
-  --bf-surface: #ffffff;
-  --bf-surface-2: #f4f7f4;
-  --bf-surface-3: #e3e8e4;
-  --bf-text: #14201a;
-  --bf-text-2: #54655b;
-  --bf-text-3: #54655b;
-  --bf-border: #e3e8e4;
-  --bf-border-strong: #c9d4cc;
-  --bf-primary: #14532d;
-  --bf-primary-hover: #0f4223;
-  --bf-primary-active: #0b341b;
-  --bf-primary-soft: #f4f7f4;
-  --bf-accent: #b45309;
-  --bf-info: #14532d;
-  --bf-info-soft: #f4f7f4;
-  --bf-warning: #92400e;
-  --bf-warning-fill: #b45309;
-  --bf-warning-soft: #faf0e0;
-  --bf-danger: #b91c1c;
-  --bf-danger-hover: #991b1b;
-  --bf-danger-soft: #fbeaea;
-  --bf-success: #166534;
-  --bf-focus: #b45309;
-  --bf-radius-sm: 8px;
-  --bf-radius: 12px;
-  --bf-radius-lg: 12px;
+  /* Omar's original identity tokens, verbatim from d8cfd16
+     (only --text-muted darkened for contrast, see header note). */
+  --forest-ruin: #384536;
+  --forest-deep: #253024;
+  --forest-surface: #2e3a2d;
+  --cream-frosting: #efdfc8;
+  --cream-bg: #f8f5ee;
+  --cream-surface: #ffffff;
+  --cream-card: rgba(255, 255, 255, 0.88);
+  --border-soft: rgba(56, 69, 54, 0.12);
+  --text-primary: #243023;
+  --text-secondary: #576855;
+  --text-muted: #5f735d; /* original #7E907C, darkened for AA */
+  --earth-green: #2f6e3e;
+  --earth-amber: #b87314;
+  --earth-red: #a8382b;
+
+  /* Semantic --bf-* API (names unchanged from round 3, values = original) */
+  --bf-bg: var(--cream-bg);
+  --bf-surface: var(--cream-surface);
+  --bf-surface-2: #f6f2ea; /* cream-100 */
+  --bf-surface-3: var(--cream-frosting);
+  --bf-text: var(--text-primary);
+  --bf-text-2: var(--text-secondary);
+  --bf-text-3: var(--text-muted);
+  --bf-border: var(--border-soft);
+  --bf-border-strong: rgba(56, 69, 54, 0.24);
+  --bf-primary: var(--forest-ruin);
+  --bf-primary-hover: #2f3c2e; /* forest-800 */
+  --bf-primary-active: var(--forest-deep);
+  --bf-primary-soft: #f3f6f3; /* forest-50 */
+  --bf-accent: var(--earth-amber);
+  --bf-info: #435840; /* forest-600 */
+  --bf-info-soft: #f3f6f3; /* forest-50 */
+  --bf-warning: #8f560e; /* earth-amber darkened for text, see header */
+  --bf-warning-fill: var(--earth-amber);
+  --bf-warning-soft: #f3e9d9; /* cream frosting tinted into cream-bg */
+  --bf-danger: var(--earth-red);
+  --bf-danger-hover: #8f2e23; /* earth-red darkened */
+  --bf-danger-soft: #f0e2db; /* earth-red tinted into cream-bg */
+  --bf-success: var(--earth-green);
+  --bf-focus: var(--earth-green);
+  --bf-radius-sm: 10px;
+  --bf-radius: 16px;
+  --bf-radius-lg: 24px;
   --bf-touch: 44px;
   --bf-space-1: 4px;
   --bf-space-2: 8px;
@@ -50,6 +78,9 @@
   --bf-text-base: 15px;
   --bf-text-lg: 18px;
   --bf-text-xl: 24px;
+  /* original organic-card shadows */
+  --bf-shadow-card: 0 4px 20px -2px rgba(56, 69, 54, 0.05);
+  --bf-shadow-lift: 0 12px 32px -4px rgba(56, 69, 54, 0.09);
   /* legacy token names, same values */
   --bf-ink: var(--bf-text);
   --bf-ink-2: var(--bf-text);
@@ -65,7 +96,7 @@
   --bf-wheat-fill: var(--bf-warning-fill);
   --bf-clay: var(--bf-danger);
   --bf-ok: var(--bf-success);
-  --bf-ok-soft: #eaf3ec;
+  --bf-ok-soft: #e4e8dc; /* earth-green tinted into cream-bg */
   --bf-warn: var(--bf-warning);
   --bf-warn-soft: var(--bf-warning-soft);
   color-scheme: light;
@@ -77,9 +108,10 @@ html {
 
 html,
 body {
-  background-color: var(--bf-bg);
-  color: var(--bf-text);
-  font-family: var(--font-cairo), 'Cairo', sans-serif;
+  background-color: var(--cream-bg);
+  color: var(--text-primary);
+  font-family: var(--font-cairo), 'Cairo', -apple-system, BlinkMacSystemFont,
+    'Segoe UI', Roboto, sans-serif;
   font-size: 1rem;
   line-height: 1.625;
   -webkit-font-smoothing: antialiased;
@@ -99,62 +131,113 @@ textarea {
   font: inherit;
 }
 
-/*
- * Until tailwind.config.ts is updated to Cairo, its font-sans/font-mono
- * utilities would resurrect IBM Plex / a mono face. Pin both to Cairo;
- * digits stay aligned via tabular-nums below.
- */
+/* Cairo is the only face; digits stay aligned via tabular-nums below. */
 .font-sans,
 .font-mono {
   font-family: var(--font-cairo), 'Cairo', sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
-/* Numbers always tabular so columns of readings line up. */
-.bf-num,
-td,
-th {
+/*
+ * Numbers read left-to-right inside RTL text, isolated from the
+ * surrounding bidi context, and tabular so columns line up.
+ * Table cells get the same treatment; alignment stays right in RTL
+ * so Arabic cells keep their layout while digits render LTR.
+ */
+.bf-num {
+  direction: ltr;
+  unicode-bidi: isolate;
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
 }
+td,
+th {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+[dir='rtl'] td,
+[dir='rtl'] th {
+  text-align: right;
+}
 
 ::selection {
-  background: var(--bf-primary);
-  color: #fff;
+  background: var(--forest-ruin);
+  color: var(--cream-bg);
 }
 
-/* ---------- Surfaces: one card level, hairline border, no shadow ---------- */
-.bf-card {
-  background: var(--bf-surface);
-  border: 1px solid var(--bf-border);
-  border-radius: var(--bf-radius);
-}
-.bf-panel {
-  background: var(--bf-surface-2);
-  border: 1px solid var(--bf-border);
-  border-radius: var(--bf-radius);
-}
-/* Legacy surface names, same treatment. */
+/* ---------- Surfaces: the original organic card ---------- */
+.bf-card,
 .organic-card,
 .apple-card {
-  background: var(--bf-surface);
-  border: 1px solid var(--bf-border);
-  border-radius: var(--bf-radius);
+  background: var(--cream-card);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--bf-radius-lg);
+  box-shadow: var(--bf-shadow-card);
+}
+.bf-panel {
+  background: rgba(246, 242, 234, 0.72); /* cream-100, translucent */
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border-soft);
+  border-radius: 20px;
+  box-shadow: var(--bf-shadow-card);
 }
 .organic-card-hover,
 .apple-card-hover {
-  transition: border-color 0.15s ease;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .organic-card-hover:hover,
 .apple-card-hover:hover {
-  border-color: var(--bf-border-strong);
+  transform: translateY(-2px);
+  box-shadow: var(--bf-shadow-lift);
 }
-/* Legacy page background: plain white now. */
+/* Legacy page background: the original cream canvas. */
 .bf-ledger-bg {
-  background-color: var(--bf-bg);
+  background-color: var(--cream-bg);
 }
 
-/* ---------- Typography helpers (Cairo 400/600/800 only) ---------- */
+/*
+ * Dramatic dark surface from the original onboarding: forest-950 with a
+ * very faint radial glow of forest-surface, cream text. Pair with
+ * .bf-dark-card for panels sitting on it.
+ */
+.bf-dark-surface {
+  background:
+    radial-gradient(
+      120% 90% at 50% 0%,
+      rgba(46, 58, 45, 0.55) 0%,
+      rgba(46, 58, 45, 0) 60%
+    ),
+    #172016; /* forest-950 */
+  color: var(--cream-bg);
+}
+.bf-dark-surface .bf-label,
+.bf-dark-surface .bf-body-sm,
+.bf-dark-surface .bf-caption,
+.bf-dark-surface .bf-field-hint {
+  color: #a3b6a0; /* forest-300, 7.78:1 on forest-950 */
+}
+.bf-dark-surface .bf-h1,
+.bf-dark-surface .bf-h2,
+.bf-dark-surface .bf-h3 {
+  color: var(--cream-bg);
+}
+.bf-dark-card {
+  background: rgba(46, 58, 45, 0.72); /* forest-surface, translucent */
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(239, 223, 200, 0.14); /* cream frosting, faint */
+  border-radius: var(--bf-radius-lg);
+  box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.35);
+  color: var(--cream-bg);
+}
+
+/* ---------- Typography helpers (Cairo, original weights 400..900) ---------- */
 .bf-label {
   font-size: 0.8125rem;
   line-height: 1.375rem;
@@ -176,7 +259,7 @@ th {
 .bf-h3 {
   font-size: 1rem;
   line-height: 1.625rem;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--bf-text);
 }
 .bf-body-sm {
@@ -190,7 +273,7 @@ th {
   color: var(--bf-text-2);
 }
 
-/* ---------- Buttons: 44px touch, flat, explicit states ---------- */
+/* ---------- Buttons: forest primary, cream secondary, soft large radius ---------- */
 .bf-btn {
   display: inline-flex;
   align-items: center;
@@ -198,14 +281,14 @@ th {
   gap: 0.5rem;
   min-height: var(--bf-touch);
   padding: 0.5rem 1.25rem;
-  border-radius: var(--bf-radius-sm);
+  border-radius: 14px;
   border: 1px solid transparent;
   font-size: 0.9375rem;
   line-height: 1.375rem;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease,
-    color 0.15s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease,
+    color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
   text-decoration: none;
   user-select: none;
   text-align: center;
@@ -217,37 +300,43 @@ th {
   pointer-events: none;
 }
 .bf-btn-primary {
-  background: var(--bf-primary);
-  color: #fff;
+  background: var(--forest-ruin);
+  color: var(--cream-bg);
+  box-shadow: 0 6px 16px -6px rgba(56, 69, 54, 0.45);
 }
 .bf-btn-primary:hover:not(:disabled) {
   background: var(--bf-primary-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -6px rgba(56, 69, 54, 0.45);
 }
 .bf-btn-primary:active:not(:disabled) {
-  background: var(--bf-primary-active);
+  background: var(--forest-deep);
+  transform: translateY(0);
 }
 .bf-btn-secondary {
-  background: var(--bf-surface);
-  border-color: var(--bf-border-strong);
-  color: var(--bf-text);
+  background: var(--cream-card);
+  border-color: var(--border-soft);
+  color: var(--forest-ruin);
+  box-shadow: var(--bf-shadow-card);
 }
 .bf-btn-secondary:hover:not(:disabled) {
-  background: var(--bf-surface-2);
+  background: #f6f2ea; /* cream-100 */
 }
 .bf-btn-secondary:active:not(:disabled) {
-  background: var(--bf-surface-3);
+  background: var(--cream-frosting);
 }
 .bf-btn-ghost {
   background: transparent;
   color: var(--bf-text-2);
 }
 .bf-btn-ghost:hover:not(:disabled) {
-  background: var(--bf-surface-2);
-  color: var(--bf-text);
+  background: #f6f2ea; /* cream-100 */
+  color: var(--forest-ruin);
 }
 .bf-btn-danger {
-  background: var(--bf-danger);
+  background: var(--earth-red);
   color: #fff;
+  box-shadow: 0 6px 16px -6px rgba(168, 56, 43, 0.45);
 }
 .bf-btn-danger:hover:not(:disabled) {
   background: var(--bf-danger-hover);
@@ -266,16 +355,16 @@ th {
   justify-content: center;
   min-width: var(--bf-touch);
   min-height: var(--bf-touch);
-  border-radius: var(--bf-radius-sm);
+  border-radius: 14px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--bf-text-2);
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 .bf-icon-btn:hover {
-  background: var(--bf-surface-2);
-  color: var(--bf-text);
+  background: #f6f2ea; /* cream-100 */
+  color: var(--forest-ruin);
 }
 .bf-icon-btn:disabled {
   opacity: 0.5;
@@ -289,49 +378,51 @@ th {
   width: 100%;
   min-height: var(--bf-touch);
   padding: 0.625rem 0.875rem;
-  border-radius: var(--bf-radius-sm);
-  border: 1px solid var(--bf-border-strong);
-  background: var(--bf-surface);
+  border-radius: 14px;
+  border: 1px solid rgba(56, 69, 54, 0.22);
+  background: #faf8f4; /* cream-50 */
   color: var(--bf-text);
   font-size: 1rem; /* >=16px stops iOS focus zoom */
   line-height: 1.5;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease,
+    background-color 0.2s ease;
 }
 .bf-input::placeholder,
 .bf-textarea::placeholder {
-  color: var(--bf-text-2);
+  color: var(--bf-text-3);
 }
 .bf-input:hover,
 .bf-select:hover,
 .bf-textarea:hover {
-  border-color: var(--bf-text-2);
+  border-color: rgba(56, 69, 54, 0.38);
 }
 .bf-input:focus,
 .bf-select:focus,
 .bf-textarea:focus {
   outline: none;
-  border-color: var(--bf-focus);
-  box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.18);
+  border-color: var(--earth-green);
+  background: var(--cream-surface);
+  box-shadow: 0 0 0 3px rgba(47, 110, 62, 0.18);
 }
 .bf-input:disabled,
 .bf-select:disabled,
 .bf-textarea:disabled {
-  background: var(--bf-surface-2);
+  background: #f6f2ea; /* cream-100 */
   color: var(--bf-text-2);
   cursor: not-allowed;
 }
 .bf-input[aria-invalid='true'],
 .bf-select[aria-invalid='true'],
 .bf-textarea[aria-invalid='true'] {
-  border-color: var(--bf-danger);
+  border-color: var(--earth-red);
 }
 .bf-input[aria-invalid='true']:focus {
-  box-shadow: 0 0 0 3px var(--bf-danger-soft);
+  box-shadow: 0 0 0 3px rgba(168, 56, 43, 0.18);
 }
 .bf-field-error {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--bf-danger);
+  color: var(--earth-red);
 }
 .bf-field-hint {
   font-size: 0.8125rem;
@@ -339,37 +430,33 @@ th {
 }
 
 /*
- * ---------- Status text, not capsules ----------
- * Badges/chips exist only for real state (sample data, setup complete,
- * provenance). They render as plain colored text with a small square
- * marker — no pill, no fill, no border box.
+ * ---------- Badges / chips: the original quiet cream capsule ----------
+ * Small cream-100 pill, soft border, forest text. Variants only change
+ * the text color (all >= 4.5:1 on cream-100). Use sparingly, for real
+ * state only.
  */
 .bf-badge,
 .bf-chip {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  padding: 0.1875rem 0.625rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  background: #f6f2ea; /* cream-100 */
   font-size: 0.8125rem;
   line-height: 1.375rem;
   font-weight: 600;
-  color: var(--bf-text-2);
+  color: var(--forest-ruin);
   white-space: nowrap;
-}
-.bf-badge::before,
-.bf-chip::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  background: currentColor;
 }
 .bf-badge-success,
 .bf-chip-ok {
-  color: var(--bf-success);
+  color: var(--earth-green);
 }
 .bf-badge-info,
 .bf-chip-info {
-  color: var(--bf-primary);
+  color: #435840; /* forest-600 */
 }
 .bf-badge-warning,
 .bf-chip-warn {
@@ -377,39 +464,46 @@ th {
 }
 .bf-badge-danger,
 .bf-chip-danger {
-  color: var(--bf-danger);
+  color: var(--earth-red);
 }
 a.bf-chip {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
+  transition: background-color 0.2s ease;
+}
+a.bf-chip:hover {
+  background: var(--cream-frosting);
 }
 
-/* Alerts: white, hairline border, one colored edge — no tinted boxes. */
+/* Alerts: organic card with one earth-toned edge. */
 .bf-alert {
   display: flex;
   gap: 0.625rem;
   align-items: flex-start;
   padding: 0.875rem 1rem;
-  border: 1px solid var(--bf-border);
-  border-inline-start: 3px solid var(--bf-primary);
-  border-radius: var(--bf-radius-sm);
-  background: var(--bf-surface);
+  border: 1px solid var(--border-soft);
+  border-inline-start: 3px solid var(--forest-ruin);
+  border-radius: var(--bf-radius);
+  background: var(--cream-card);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: var(--bf-shadow-card);
   font-size: 0.9375rem;
   line-height: 1.625;
   color: var(--bf-text);
 }
 .bf-alert-info {
-  border-inline-start-color: var(--bf-primary);
+  border-inline-start-color: #435840; /* forest-600 */
 }
 .bf-alert-warning {
-  border-inline-start-color: var(--bf-accent);
+  border-inline-start-color: var(--earth-amber);
+  background: rgba(243, 233, 217, 0.85); /* warning-soft */
 }
 .bf-alert-danger {
-  border-inline-start-color: var(--bf-danger);
-  color: var(--bf-danger);
+  border-inline-start-color: var(--earth-red);
+  color: var(--earth-red);
 }
 .bf-alert-success {
-  border-inline-start-color: var(--bf-success);
+  border-inline-start-color: var(--earth-green);
 }
 
 /* ---------- Empty / loading ---------- */
@@ -425,14 +519,17 @@ a.bf-chip {
 }
 /* Honest page states: loading / empty / error share one shape. */
 .bf-state {
-  background: var(--bf-surface);
+  background: var(--cream-card);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border: 1px dashed var(--bf-border-strong);
-  border-radius: var(--bf-radius);
+  border-radius: var(--bf-radius-lg);
+  box-shadow: var(--bf-shadow-card);
   padding: var(--bf-space-8) var(--bf-space-4);
   text-align: center;
 }
 .bf-state-error {
-  border-color: var(--bf-danger);
+  border-color: var(--earth-red);
   border-style: solid;
 }
 @keyframes bfPulse {
@@ -445,8 +542,8 @@ a.bf-chip {
   }
 }
 .bf-skeleton {
-  background: var(--bf-surface-3);
-  border-radius: 4px;
+  background: var(--cream-frosting);
+  border-radius: var(--bf-radius-sm);
   animation: bfPulse 1.4s ease-in-out infinite;
 }
 .bf-spinner {
@@ -465,13 +562,14 @@ a.bf-chip {
 }
 .bf-progress {
   height: 6px;
-  border-radius: 3px;
-  background: var(--bf-surface-3);
+  border-radius: 999px;
+  background: var(--cream-frosting);
   overflow: hidden;
 }
 .bf-progress > div {
   height: 100%;
-  background: var(--bf-primary);
+  border-radius: 999px;
+  background: var(--earth-green);
   transition: width 0.25s ease;
 }
 
@@ -480,8 +578,10 @@ a.bf-chip {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: var(--bf-bg);
-  border-bottom: 1px solid var(--bf-border);
+  background: rgba(248, 245, 238, 0.82); /* cream-bg, translucent */
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--border-soft);
 }
 .bf-mobile-header-inner {
   display: flex;
@@ -522,8 +622,10 @@ a.bf-chip {
   z-index: 2000;
   display: flex;
   align-items: stretch;
-  background: var(--bf-bg);
-  border-top: 1px solid var(--bf-border);
+  background: rgba(248, 245, 238, 0.88); /* cream-bg, translucent */
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-top: 1px solid var(--border-soft);
   padding-bottom: env(safe-area-inset-bottom);
 }
 .bf-bottom-nav-item {
@@ -547,16 +649,18 @@ a.bf-chip {
   cursor: pointer;
 }
 .bf-bottom-nav-item[aria-current='page'] {
-  color: var(--bf-primary);
+  color: var(--forest-ruin);
   font-weight: 800;
 }
+/* Soft rounded earth-amber touch, not the sharp round-3 bar. */
 .bf-bottom-nav-item[aria-current='page']::before {
   content: '';
   position: absolute;
-  top: 0;
-  inset-inline: 28%;
-  height: 3px;
-  background: var(--bf-accent);
+  top: 6px;
+  inset-inline: 38%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--earth-amber);
 }
 .bf-nav-item {
   position: relative;
@@ -564,36 +668,29 @@ a.bf-chip {
   align-items: center;
   gap: 0.75rem;
   min-height: var(--bf-touch);
+  margin: 0.125rem 0.75rem;
   padding: 0.5rem 0.875rem;
+  border-radius: 14px;
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--bf-text-2);
   text-decoration: none;
   background: transparent;
   border: none;
-  border-bottom: 1px solid var(--bf-border);
   cursor: pointer;
-  width: 100%;
+  width: calc(100% - 1.5rem);
   text-align: start;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 .bf-nav-item:hover {
-  background: var(--bf-surface-2);
-  color: var(--bf-text);
+  background: #f6f2ea; /* cream-100 */
+  color: var(--forest-ruin);
 }
 .bf-nav-item[aria-current='page'] {
-  background: var(--bf-surface-2);
-  color: var(--bf-primary);
+  background: var(--forest-ruin);
+  color: var(--cream-bg);
   font-weight: 800;
-}
-.bf-nav-item[aria-current='page']::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--bf-accent);
+  box-shadow: 0 6px 16px -6px rgba(56, 69, 54, 0.45);
 }
 
 @media (min-width: 768px) {
@@ -612,8 +709,10 @@ a.bf-chip {
     bottom: 0;
     width: 232px;
     z-index: 40;
-    background: var(--bf-bg);
-    border-inline-end: 1px solid var(--bf-border);
+    background: rgba(248, 245, 238, 0.82); /* cream-bg, translucent */
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-inline-end: 1px solid var(--border-soft);
     padding: 1.25rem 0;
     overflow-y: auto;
   }
@@ -621,7 +720,8 @@ a.bf-chip {
     padding: 0 1.125rem 1.25rem;
   }
   .bf-sidebar-nav {
-    border-top: 1px solid var(--bf-border);
+    border-top: 1px solid var(--border-soft);
+    padding-top: 0.75rem;
   }
   .bf-sidebar-footer {
     margin-top: auto;
@@ -633,35 +733,41 @@ a.bf-chip {
   }
 }
 
-/* Segmented control (login tabs, strategy switchers) */
+/*
+ * Segmented control (login tabs, strategy switchers): cream track,
+ * active segment is dark forest with cream text — as in the original
+ * login screen.
+ */
 .bf-segmented {
   display: grid;
   gap: 0.25rem;
   padding: 0.25rem;
-  border-radius: 10px;
-  background: var(--bf-surface-2);
-  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius);
+  background: #f6f2ea; /* cream-100 */
+  border: 1px solid var(--border-soft);
 }
 .bf-segmented > button {
   min-height: var(--bf-touch);
-  border-radius: var(--bf-radius-sm);
+  border-radius: 12px;
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--bf-text-2);
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.2s ease, color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 .bf-segmented > button:hover {
-  color: var(--bf-text);
+  color: var(--forest-ruin);
 }
 .bf-segmented > button[aria-pressed='true'],
 .bf-segmented > button[aria-selected='true'] {
-  background: var(--bf-surface);
-  border-color: var(--bf-border);
-  color: var(--bf-text);
+  background: var(--forest-ruin);
+  border-color: var(--forest-ruin);
+  color: var(--cream-bg);
   font-weight: 800;
+  box-shadow: 0 6px 16px -6px rgba(56, 69, 54, 0.45);
 }
 
 /* ---------- Focus: visible everywhere, never removed ---------- */
@@ -671,7 +777,7 @@ select:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid var(--bf-focus);
+  outline: 3px solid var(--earth-green);
   outline-offset: 2px;
 }
 
@@ -686,9 +792,10 @@ textarea:focus-visible,
   }
 }
 
+/* Original tile pulse, recolored from the old blue to earth-amber. */
 @keyframes tileHighlightAnimation {
   0% {
-    box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.45);
+    box-shadow: 0 0 0 3px rgba(184, 115, 20, 0.45);
   }
   100% {
     box-shadow: none;
@@ -706,7 +813,7 @@ textarea:focus-visible,
   }
 }
 .animate-fadeIn {
-  animation: fadeIn 0.2s ease forwards;
+  animation: fadeIn 0.35s ease forwards;
 }
 @keyframes slideUp {
   from {
@@ -737,6 +844,6 @@ textarea:focus-visible,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--bf-border-strong);
+  background: #a3b6a0; /* forest-300 */
   border-radius: 9999px;
 }

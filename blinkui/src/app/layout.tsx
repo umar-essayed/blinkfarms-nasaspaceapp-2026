@@ -2,10 +2,11 @@ import type { Metadata, Viewport } from 'next';
 import { Cairo } from 'next/font/google';
 import './globals.css';
 
-/* One font for the whole product: Cairo 400/600/800 (Arabic + Latin). */
+/* One font for the whole product: Cairo 400..900, Omar's original
+   weights from d8cfd16 (Arabic + Latin). */
 const cairo = Cairo({
   subsets: ['arabic', 'latin'],
-  weight: ['400', '600', '800'],
+  weight: ['400', '500', '600', '700', '800', '900'],
   variable: '--font-cairo',
   display: 'swap',
 });
@@ -14,7 +15,7 @@ const cairo = Cairo({
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#14532D',
+  themeColor: '#384536',
 };
 
 export const metadata: Metadata = {

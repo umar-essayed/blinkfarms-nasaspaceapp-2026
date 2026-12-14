@@ -1,24 +1,23 @@
 import type { Config } from 'tailwindcss';
 
 /**
- * BlinkFarms design system — one token set for every surface.
+ * BlinkFarms design system — round 4: Omar's original identity (d8cfd16)
+ * restored. Forest ruin + cream frosting, organic translucent cards,
+ * soft large radii, Cairo 400..900 as the only font. Mirrors the
+ * --bf-* tokens in globals.css (the single source of truth).
  *
- * Identity: a field instrument, not a themed notebook. Neutral canvas,
- * white surfaces, one deep-green primary, semantic colors only for state.
- * No gradients, no glass, no decorative texture.
+ * The forest/cream scales below are copied verbatim from d8cfd16.
+ * Semantic names (bg/surface/text/primary/…) and legacy aliases
+ * (ink/paper/leaf/canal/wheat/clay) are remapped onto the original
+ * palette so existing components inherit the identity without edits.
  *
- * Rules encoded here:
- * - Spacing: Tailwind's 4pt scale (1=4px …); layout rhythm on 8pt steps.
- * - Type: Cairo (400/600/800), 12/14/16/20/24/32 scale,
- *   generous Arabic line-height. Hierarchy = size + weight, never 900.
- * - Radius: 6 / 10 / 14 / 18 / full. Shadow: three soft elevations only.
- * - Touch: `min-h-touch` / `min-w-touch` = 44px for every interactive target.
- * - Contrast: every text/background pair below is WCAG AA (>= 4.5:1 for
- *   small text; verified numerically, see docs/DESIGN_SYSTEM.md).
- *
- * Legacy names (ink/paper/leaf/canal/wheat/clay/forest/cream) are remapped
- * onto these tokens so older components inherit the system without edits.
- * New code should use the semantic names: bg/surface/text/primary/…
+ * Contrast (WCAG AA, small text >= 4.5:1, verified numerically):
+ * - text #243023 on bg #F8F5EE = 12.67; text-2 #576855 = 5.48.
+ * - text-3 is the original muted #7E907C darkened within the same
+ *   family to #5F735D (was 3.13 on cream, now 4.71).
+ * - earth-amber #B87314 (accent / warning fill) is 3.51 on cream:
+ *   graphic/fill only. Warning text uses it darkened: #8F560E (5.50).
+ * - Cream text on primary forest #384536 = 9.31.
  */
 const config: Config = {
   content: [
@@ -49,55 +48,77 @@ const config: Config = {
         '3xl': ['2rem', { lineHeight: '2.625rem' }],
       },
       colors: {
-        bg: '#FFFFFF',
-        surface: { DEFAULT: '#FFFFFF', 2: '#F4F7F4', 3: '#E3E8E4' },
+        bg: '#F8F5EE',
+        surface: { DEFAULT: '#FFFFFF', 2: '#F6F2EA', 3: '#EFDFC8' },
         text: {
-          DEFAULT: '#14201A',
-          2: '#54655B',
-          3: '#54655B',
-          inverse: '#FFFFFF',
+          DEFAULT: '#243023',
+          2: '#576855',
+          3: '#5F735D',
+          inverse: '#F8F5EE',
         },
-        border: { DEFAULT: '#E3E8E4', strong: '#C9D4CC' },
+        border: {
+          DEFAULT: 'rgba(56, 69, 54, 0.12)',
+          strong: 'rgba(56, 69, 54, 0.24)',
+        },
         primary: {
-          DEFAULT: '#14532D',
-          hover: '#0F4022',
-          active: '#0B331B',
-          soft: '#E7F0E9',
+          DEFAULT: '#384536',
+          hover: '#2F3C2E',
+          active: '#253024',
+          soft: '#F3F6F3',
         },
-        info: { DEFAULT: '#14532D', soft: '#E7F0E9' },
-        warning: { DEFAULT: '#92400E', fill: '#B45309', soft: '#FBF3E4' },
-        danger: { DEFAULT: '#B91C1C', hover: '#991B1B', soft: '#FDECEC' },
-        success: { DEFAULT: '#166534', soft: '#E7F0E9' },
-        // Legacy aliases -> same tokens (do not add new usages)
-        ink: { DEFAULT: '#14201A', 2: '#14201A', 3: '#54655B' },
-        paper: { DEFAULT: '#FFFFFF', 2: '#F4F7F4', card: '#FFFFFF' },
-        leaf: { DEFAULT: '#14532D', soft: '#E7F0E9' },
-        canal: { DEFAULT: '#14532D', soft: '#E7F0E9' },
-        wheat: { DEFAULT: '#92400E', fill: '#B45309', soft: '#FBF3E4' },
-        clay: { DEFAULT: '#B91C1C', soft: '#FDECEC' },
-        muted: '#54655B',
+        accent: '#B87314',
+        info: { DEFAULT: '#435840', soft: '#F3F6F3' },
+        warning: { DEFAULT: '#8F560E', fill: '#B87314', soft: '#F3E9D9' },
+        danger: { DEFAULT: '#A8382B', hover: '#8F2E23', soft: '#F0E2DB' },
+        success: { DEFAULT: '#2F6E3E', soft: '#E4E8DC' },
+        earth: { green: '#2F6E3E', amber: '#B87314', red: '#A8382B' },
+        // Legacy aliases -> original palette (do not add new usages)
+        ink: { DEFAULT: '#243023', 2: '#243023', 3: '#5F735D' },
+        paper: { DEFAULT: '#F8F5EE', 2: '#F6F2EA', card: '#FFFFFF' },
+        leaf: { DEFAULT: '#384536', soft: '#F3F6F3' },
+        canal: { DEFAULT: '#435840', soft: '#F3F6F3' },
+        wheat: { DEFAULT: '#8F560E', fill: '#B87314', soft: '#F3E9D9' },
+        clay: { DEFAULT: '#A8382B', soft: '#F0E2DB' },
+        muted: '#576855',
+        // Omar's original scales, verbatim from d8cfd16
         forest: {
-          50: '#F4F7F4', 100: '#E7F0E9', 200: '#CFE0D4', 300: '#9DBFA8',
-          400: '#5E8A68', 500: '#2F6B45', 600: '#14532D', 700: '#0F4022',
-          800: '#0B331B', 900: '#14201A', 950: '#14201A',
+          50: '#F3F6F3',
+          100: '#E3E9E2',
+          200: '#C7D3C5',
+          300: '#A3B6A0',
+          400: '#758F72',
+          500: '#546C51',
+          600: '#435840',
+          700: '#384536', // Forest Ruin
+          800: '#2F3C2E',
+          900: '#253024',
+          950: '#172016',
         },
         cream: {
-          50: '#FFFFFF', 100: '#FFFFFF', 200: '#F4F7F4', 300: '#E3E8E4',
-          400: '#C9D4CC', 500: '#54655B', 600: '#54655B', 700: '#54655B',
-          800: '#14201A', 900: '#14201A', 950: '#14201A',
+          50: '#FAF8F4',
+          100: '#F6F2EA',
+          200: '#EFDFC8', // Cream Frosting
+          300: '#E4CFB2',
+          400: '#D5B892',
+          500: '#BA976D',
+          600: '#9E784F',
+          700: '#7D5C39',
+          800: '#5F452A',
+          900: '#42301D',
+          950: '#271B0F',
         },
       },
       borderRadius: {
-        sm: '6px', DEFAULT: '10px', md: '10px', lg: '14px',
-        xl: '14px', '2xl': '18px', '3xl': '18px',
+        sm: '10px', DEFAULT: '16px', md: '16px', lg: '24px',
+        xl: '24px', '2xl': '24px', '3xl': '32px',
       },
       boxShadow: {
-        sm: '0 1px 2px rgba(26, 36, 28, 0.06)',
-        DEFAULT: '0 1px 3px rgba(26, 36, 28, 0.08)',
-        md: '0 4px 16px rgba(26, 36, 28, 0.10)',
-        lg: '0 12px 32px rgba(26, 36, 28, 0.16)',
-        stamp: '0 1px 3px rgba(26, 36, 28, 0.08)',
-        'stamp-sm': '0 1px 2px rgba(26, 36, 28, 0.06)',
+        sm: '0 4px 20px -2px rgba(56, 69, 54, 0.05)',
+        DEFAULT: '0 4px 20px -2px rgba(56, 69, 54, 0.05)',
+        md: '0 12px 32px -4px rgba(56, 69, 54, 0.09)',
+        lg: '0 16px 40px -6px rgba(56, 69, 54, 0.14)',
+        stamp: '0 4px 20px -2px rgba(56, 69, 54, 0.05)',
+        'stamp-sm': '0 4px 20px -2px rgba(56, 69, 54, 0.05)',
       },
       minHeight: { touch: '44px' },
       minWidth: { touch: '44px' },
