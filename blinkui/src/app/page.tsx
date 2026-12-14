@@ -33,6 +33,7 @@ import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
 import ProfileModal from '@/components/ProfileModal';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import { UserProfile } from '@/components/AuthGateway';
+import { accountApi } from '@/lib/accountClient';
 import FarmerMorningVitals from '@/components/FarmerMorningVitals';
 import NasaWeatherCard from '@/components/NasaWeatherCard';
 import DroughtThreatGauge from '@/components/DroughtThreatGauge';
@@ -69,6 +70,8 @@ export default function BlinkFarmsApp() {
   const [activeTab, setActiveTab] = useState<'radar' | 'rotation'>('radar');
   const [appStep, setAppStep] = useState<'farm_setup' | 'dashboard'>('dashboard');
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [serverFieldId, setServerFieldId] = useState<string | null>(null);
+  const [planSaveMsg, setPlanSaveMsg] = useState<string | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
@@ -153,30 +156,41 @@ export default function BlinkFarmsApp() {
     if (searchParams.get('tab') === 'rotation') setActiveTab('rotation');
 
     const seenStory = localStorage.getItem('blinkfarms_story_v3');
-    const savedUser = localStorage.getItem('blinkfarms_auth_user');
-    if (!seenStory) {
-      router.replace('/onboarding');
-      return;
-    }
-    if (!savedUser) {
-      router.replace('/login');
-      return;
-    }
-    try {
-      const parsedUser = JSON.parse(savedUser);
-      // A localStorage profile alone is not a session: only profiles recorded
-      // after real Supabase/Google verification may open the dashboard.
-      if (parsedUser?.authProvider !== 'supabase' && parsedUser?.authProvider !== 'google') {
+    accountApi.me().then(({ status, data }) => {
+      if (status !== 200 || !data.user) {
         localStorage.removeItem('blinkfarms_auth_user');
-        router.replace('/login');
+        router.replace(seenStory ? '/login' : '/onboarding');
         return;
       }
-      setCurrentUser(parsedUser);
-    } catch {
-      localStorage.removeItem('blinkfarms_auth_user');
-      router.replace('/login');
-      return;
-    }
+      if (!data.user.onboardingCompleted) {
+        router.replace('/onboarding');
+        return;
+      }
+      setCurrentUser(data.user as UserProfile);
+      localStorage.setItem('blinkfarms_auth_user', JSON.stringify(data.user));
+      const field = data.fields?.[0];
+      if (field) {
+        // The owner's saved field (DB) wins over any local preset cache.
+        setServerFieldId(field.id);
+        setCurrentLat(field.latitude);
+        setCurrentLon(field.longitude);
+        setCurrentFieldName(field.name);
+        if (field.areaFeddan) setCurrentAreaFeddan(field.areaFeddan);
+        if (field.presetId) setSelectedPresetId(field.presetId);
+        if (Array.isArray(field.polygon) && field.polygon.length >= 3) {
+          setCustomPolygon(field.polygon as [number, number][]);
+          setSelectedPresetId('custom');
+        }
+        if (field.wizard) {
+          setWizardAnswers(field.wizard as WizardAnswers);
+          setIsWizardCompleted(true);
+        }
+        if (field.priorities) setPriorities(field.priorities as UserPriorities);
+        setAppStep('dashboard');
+      } else {
+        setAppStep('farm_setup');
+      }
+    }).catch(() => router.replace('/login'));
 
     const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
     const savedCompleted = localStorage.getItem('blinkfarms_wizard_completed');
@@ -241,7 +255,7 @@ export default function BlinkFarmsApp() {
           setCurrentAreaFeddan(savedCustomArea);
         }
       }
-      setAppStep('dashboard');
+      // Step is decided by the server-field check above, not local cache.
     }
   }, [router]);
 
@@ -457,6 +471,16 @@ export default function BlinkFarmsApp() {
     lon >= -180 &&
     lon <= 180;
 
+  // Save the active field to the owner's account (create once, then patch).
+  const persistField = useCallback((patch: Record<string, unknown>) => {
+    const run = serverFieldId
+      ? accountApi.updateField(serverFieldId, patch)
+      : accountApi.createField(patch);
+    run.then(({ data }) => {
+      if (data.field) setServerFieldId(data.field.id);
+    }).catch(() => undefined);
+  }, [serverFieldId]);
+
   const handleSelectPreset = (preset: FieldPreset) => {
     clearFieldData();
     setSelectedPresetId(preset.id);
@@ -467,6 +491,11 @@ export default function BlinkFarmsApp() {
     setCurrentLon(preset.coordinates[1]);
     setCurrentFieldName(lang === 'ar' ? preset.nameAr : preset.nameEn);
     setCurrentAreaFeddan(Math.round(preset.areaHa * 2.38));
+    persistField({
+      name: lang === 'ar' ? preset.nameAr : preset.nameEn,
+      latitude: preset.coordinates[0], longitude: preset.coordinates[1],
+      areaFeddan: Math.round(preset.areaHa * 2.38), presetId: preset.id, polygon: null,
+    });
     setAppStep('dashboard');
   };
 
@@ -488,6 +517,8 @@ export default function BlinkFarmsApp() {
     // Boundaries exist only when the user draws them on the map.
     setCustomPolygon(null);
     localStorage.removeItem('blinkfarms_custom_polygon');
+    persistField({ name, latitude: lat, longitude: lon,
+      areaFeddan: areaFeddan > 0 ? areaFeddan : null, presetId: null, polygon: null });
     setAppStep('dashboard');
   };
 
@@ -530,6 +561,9 @@ export default function BlinkFarmsApp() {
       lang === 'ar' ? `قطعة محددة (${areaFeddan} فدان)` : `Custom parcel (${areaFeddan} fed)`;
     setCurrentFieldName(customName);
     localStorage.setItem('blinkfarms_custom_name', customName);
+    persistField({ name: customName, latitude: Number(avgLat.toFixed(4)),
+      longitude: Number(avgLon.toFixed(4)),
+      areaFeddan: areaFeddan > 0 ? areaFeddan : null, presetId: null, polygon: coords });
   };
 
   const handleLocateMe = () => {
@@ -574,6 +608,9 @@ export default function BlinkFarmsApp() {
     );
     localStorage.setItem('blinkfarms_priorities', JSON.stringify(updatedPriorities));
     localStorage.setItem('blinkfarms_area_feddan', String(answers.areaFeddan));
+    persistField({ name: currentFieldName, latitude: currentLat, longitude: currentLon,
+      areaFeddan: answers.areaFeddan > 0 ? answers.areaFeddan : null,
+      wizard: answers, priorities: updatedPriorities });
   };
 
   const openScience = (
@@ -634,6 +671,7 @@ export default function BlinkFarmsApp() {
         fieldName={displayFieldName}
         dataStatus={telemetryStatus}
         onLogout={() => {
+          accountApi.logout().catch(() => undefined);
           localStorage.removeItem('blinkfarms_auth_user');
           setCurrentUser(null);
           setIsProfileModalOpen(false);
@@ -852,6 +890,28 @@ export default function BlinkFarmsApp() {
                     {d.rotationLocalSim}
                   </p>
                 )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="min-h-11 rounded-2xl bg-ink px-4 text-sm font-bold text-paper transition active:scale-95"
+                    onClick={async () => {
+                      const strategy = strategies.find((x) => x.id === selectedStrategyId) || strategies[0];
+                      if (!strategy) return;
+                      const { status, data } = await accountApi.createPlan({
+                        fieldId: serverFieldId,
+                        title: `${displayFieldName} — ${selectedStrategyId}`,
+                        strategy: selectedStrategyId,
+                        plan: strategy,
+                      }).catch(() => ({ status: 0, data: { success: false } }));
+                      setPlanSaveMsg(status === 201 && data.success
+                        ? (lang === 'ar' ? 'تم حفظ خطة الدورة في حسابك.' : 'Rotation plan saved to your account.')
+                        : (lang === 'ar' ? 'تعذر حفظ الخطة — سجّل الدخول وحاول مرة أخرى.' : 'Could not save the plan — sign in and retry.'));
+                    }}
+                  >
+                    {lang === 'ar' ? 'حفظ خطة الدورة في حسابي' : 'Save rotation plan to my account'}
+                  </button>
+                  {planSaveMsg && <span role="status" className="text-xs font-bold text-muted">{planSaveMsg}</span>}
+                </div>
                 <CropRotationPlanner
                   strategies={strategies}
                   selectedStrategyId={selectedStrategyId}

@@ -10,6 +10,7 @@ import { SendIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import { DEMO_FIELDS } from '@/lib/fieldPresets';
+import { csrfHeaders } from '@/lib/accountClient';
 
 // Read a Supabase session token if one exists locally (sent as Bearer so the
 // server can verify it when Supabase auth is configured). Never logged.
@@ -27,7 +28,23 @@ function readSessionToken(): string | null {
 }
 function authHeaders(): Record<string, string> {
   const token = readSessionToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  // First-party session cookie + CSRF header: signed-in chat is persisted
+  // server-side per owner; the Supabase Bearer is only a legacy extra.
+  return { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...csrfHeaders() };
+}
+// Map local session id -> server conversation id (owner-scoped in the DB).
+function serverConversationId(localId: string): string | null {
+  try {
+    const map = JSON.parse(localStorage.getItem('blinkfarms_server_conversations') || '{}');
+    return typeof map[localId] === 'string' ? map[localId] : null;
+  } catch { return null; }
+}
+function rememberServerConversation(localId: string, serverId: string) {
+  try {
+    const map = JSON.parse(localStorage.getItem('blinkfarms_server_conversations') || '{}');
+    map[localId] = serverId;
+    localStorage.setItem('blinkfarms_server_conversations', JSON.stringify(map));
+  } catch {}
 }
 
 export interface ChatSession {
@@ -107,6 +124,7 @@ export default function DedicatedChatPage() {
             body: formData,
           });
           const data = await res.json().catch(() => ({}));
+      if (data.conversationId) rememberServerConversation(activeSession.id, data.conversationId);
           if (!res.ok) {
             setDictationError(
               data.error || (lang === 'ar' ? 'فشل تفريغ الصوت، حاول مرة أخرى.' : 'Transcription failed, try again.')
@@ -533,6 +551,7 @@ export default function DedicatedChatPage() {
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           message: q,
+          conversationId: serverConversationId(activeSession.id),
           lang,
           centralMemory,
           history: currentMessages.map((m) => ({
@@ -544,6 +563,7 @@ export default function DedicatedChatPage() {
       });
 
       const data = await res.json().catch(() => ({}));
+      if (data.conversationId) rememberServerConversation(activeSession.id, data.conversationId);
       // A non-OK response (e.g. 503 model unavailable, 429, 401) is shown as
       // an error — never rendered as a normal assistant reply, and no memory
       // or tool results are harvested from it.

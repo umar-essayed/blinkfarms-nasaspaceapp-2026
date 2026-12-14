@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Language } from '@/lib/types';
 import OnboardingStory from '@/components/OnboardingStory';
+import { accountApi } from '@/lib/accountClient';
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -36,12 +37,21 @@ export default function OnboardingPage() {
     }
   };
 
-  const handleFinish = () => {
+  const handleFinish = async () => {
     try {
       localStorage.setItem('blinkfarms_story_v3', 'true');
     } catch {
       /* navigation must not depend on storage being writable */
     }
+    // Signed-in users (fresh registration) complete onboarding in the DB and
+    // go straight to field setup/dashboard; guests go to login.
+    try {
+      const { status, data } = await accountApi.completeOnboarding();
+      if (status === 200 && data.success) {
+        router.push('/');
+        return;
+      }
+    } catch { /* fall through to login */ }
     router.push('/login');
   };
 

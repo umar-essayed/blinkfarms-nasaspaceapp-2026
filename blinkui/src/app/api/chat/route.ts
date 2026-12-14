@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { buildSystemPrompt } from '@/lib/ai/systemPromptBuilder';
 import { AGENT_TOOL_DEFINITIONS, executeAgentTool, ToolInvocationResult } from '@/lib/ai/agentTools';
+import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
+import { appendMessage, createConversation, getConversation } from '@/lib/server/store';
 
 // Server-only key. Never expose to the client.
 const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
@@ -171,15 +173,17 @@ export async function POST(request: Request) {
         { status: 429, headers: { 'Retry-After': '60' } }
       );
     }
-    const auth = await checkAuth(request);
-    if (!auth.ok) {
-      return NextResponse.json({ success: false, error: auth.error }, { status: auth.status || 401 });
+    // First-party session (email/password, Google, or Supabase exchange):
+    // chat is persisted per owner. Cookie-authenticated mutations need CSRF.
+    const session = await getSession(request);
+    if (session && (!originAllowed(request) || !csrfValid(request, session))) {
+      return NextResponse.json({ success: false, error: 'csrf_token_invalid' }, { status: 403 });
     }
-    if (!GROQ_API_KEY) {
-      return NextResponse.json(
-        { success: false, error: 'Chat model is not configured on the server.' },
-        { status: 503 }
-      );
+    if (!session) {
+      const auth = await checkAuth(request);
+      if (!auth.ok) {
+        return NextResponse.json({ success: false, error: auth.error }, { status: auth.status || 401 });
+      }
     }
 
     const rawBody = await request.text();
@@ -202,6 +206,37 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { success: false, error: `Message exceeds ${MAX_MESSAGE_CHARS} characters` },
         { status: 413 }
+      );
+    }
+
+    // Persist the user turn for signed-in users before calling the model, so
+    // the conversation survives even when the model is unavailable. A
+    // conversationId owned by someone else is a 404, never a leak or a fork.
+    let conversationId: string | null = null;
+    if (session) {
+      const requestedId = typeof body.conversationId === 'string' ? body.conversationId : null;
+      if (requestedId) {
+        const owned = await getConversation(session.user.id, requestedId);
+        if (!owned) {
+          return NextResponse.json(
+            { success: false, error: 'conversation_not_found' }, { status: 404 });
+        }
+        conversationId = owned.id;
+      } else {
+        const created = await createConversation(session.user.id, {
+          title: message.slice(0, 80),
+          fieldId: typeof body.fieldId === 'string' ? body.fieldId : null,
+        });
+        conversationId = created?.id || null;
+      }
+      if (conversationId) {
+        await appendMessage(session.user.id, conversationId, 'user', message);
+      }
+    }
+    if (!GROQ_API_KEY) {
+      return NextResponse.json(
+        { success: false, error: 'Chat model is not configured on the server.', conversationId },
+        { status: 503 }
       );
     }
 
@@ -284,7 +319,7 @@ export async function POST(request: Request) {
           ? 'تعذر الوصول لنموذج المحادثة حاليًا. لم يتم توليد رد بديل؛ حاول مرة أخرى بعد قليل.'
           : 'The chat model is currently unreachable. No substitute reply was generated; please try again shortly.';
       return NextResponse.json(
-        { success: false, error: 'Chat model unavailable', reply: connectionErrorMsg, invokedTools },
+        { success: false, error: 'Chat model unavailable', reply: connectionErrorMsg, invokedTools, conversationId },
         { status: 503 }
       );
     }
@@ -300,8 +335,12 @@ export async function POST(request: Request) {
     }
     const cleanedReply = finalReplyText.replace(/\[MEMORY:[^\]]+\]/g, '').trim();
 
+    if (session && conversationId) {
+      await appendMessage(session.user.id, conversationId, 'assistant', cleanedReply);
+    }
     return NextResponse.json({
       success: true,
+      conversationId,
       reply: cleanedReply,
       model: successfulModel,
       modelDowngraded: successfulModel !== CANDIDATE_GROQ_MODELS[0],

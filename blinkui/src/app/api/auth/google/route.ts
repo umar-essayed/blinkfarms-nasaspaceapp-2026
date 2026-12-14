@@ -9,13 +9,13 @@
 // If no Google client id is configured the endpoint is disabled (503);
 // it never fabricates a successful login.
 //
-// A signed httpOnly session cookie is issued only when AUTH_SESSION_SECRET
-// (>= 32 chars) is configured. Without it the verified profile is returned
-// for display purposes and `sessionIssued` is false; a localStorage copy of
-// the profile is NOT a trust gate and must not authorize sensitive data.
+// A DB-backed httpOnly session cookie is issued (same as email/password);
+// a localStorage copy of the profile is NOT a trust gate.
 // ==============================================================================
 
-import { createHmac, createPublicKey, verify as cryptoVerify } from 'crypto';
+import { createPublicKey, verify as cryptoVerify } from 'crypto';
+import { createSession, publicUser } from '@/lib/server/auth';
+import { upsertExternalUser } from '@/lib/server/store';
 import { NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
@@ -24,8 +24,6 @@ export const dynamic = 'force-dynamic';
 const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 const VALID_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com']);
 const MAX_CREDENTIAL_LENGTH = 8192;
-const SESSION_COOKIE = 'blinkfarms_session';
-const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 interface GoogleClaims {
   iss?: string;
@@ -137,23 +135,6 @@ async function verifyGoogleIdToken(credential: string, clientId: string): Promis
   return claims;
 }
 
-function issueSessionCookie(user: { id: string; email: string }): string | null {
-  const secret = process.env.AUTH_SESSION_SECRET;
-  if (!secret || secret.length < 32) return null;
-  const payload = Buffer.from(
-    JSON.stringify({
-      sub: user.id,
-      email: user.email,
-      provider: 'google',
-      exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
-    }),
-    'utf8'
-  ).toString('base64url');
-  const signature = createHmac('sha256', secret).update(payload).digest('base64url');
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  return `${SESSION_COOKIE}=${payload}.${signature}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}${secure}`;
-}
-
 export async function POST(request: Request) {
   const clientId = process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
   if (!clientId) {
@@ -206,22 +187,23 @@ export async function POST(request: Request) {
     );
   }
 
-  const user = {
-    id: `google_${claims.sub}`,
+  // Verified Google identity becomes a first-party DB user + session, so
+  // fields/plans/chat ownership is identical to email/password accounts.
+  const dbUser = await upsertExternalUser({
+    email: claims.email!.toLowerCase(),
     name: claims.name || claims.email!.split('@')[0],
-    email: claims.email!,
-    avatar: claims.picture || undefined,
-    role: 'farmer' as const,
-    authProvider: 'google' as const,
-  };
-
-  const cookie = issueSessionCookie(user);
+    provider: 'google',
+    sub: claims.sub!,
+  });
+  const user = { ...publicUser(dbUser), avatar: claims.picture || undefined };
   const response = NextResponse.json({
     success: true,
     user,
-    sessionIssued: Boolean(cookie),
+    sessionIssued: true,
     message: 'Authenticated successfully with Google OAuth',
   });
-  if (cookie) response.headers.set('Set-Cookie', cookie);
+  for (const cookie of await createSession(request, dbUser.id)) {
+    response.headers.append('Set-Cookie', cookie);
+  }
   return response;
 }
