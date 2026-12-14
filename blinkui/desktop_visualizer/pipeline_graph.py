@@ -1,8 +1,12 @@
-# ==============================================================================
-# BlinkFarms — Interactive Pipeline Directed Acyclic Graph (DAG) & Data Lineage
-# Complete Mathematical, Physical, and Agronomic Specification of All 23 Equations
-# NASA Space Apps Challenge 2026: Field Shift / Adapting Farms with NASA Data
-# ==============================================================================
+# BlinkFarms — pipeline reference graph (documentation, not live data).
+#
+# This registry describes formulas and the data sources they WOULD need.
+# It is not evidence that those sources are ingested. Every mission and
+# equation below is annotated with its real ingestion status
+# (see _annotate_ingestion_status and docs/PROOF_LIMITS.md):
+# NASA POWER is the only source the engine actually calls; SMAP,
+# ECOSTRESS, HLS, Sentinel-1 and SRTM are reference-only until a real
+# ingestion path with credentials and provenance exists.
 
 from typing import Dict, List, Any, Optional, Tuple
 import numpy as np
@@ -473,11 +477,11 @@ EQUATIONS_REGISTRY: Dict[int, Dict[str, Any]] = {
         "equation_id": 20,
         "symbol": "FieldShift_TOPSIS",
         "title": "Dynamic TOPSIS 6-Season Rotation Solver (FieldShift)",
-        "phase": "Multi-Objective Autonomous Optimization",
+        "phase": "Multi-Objective Decision (reference; not autonomous, not Pareto-proven)",
         "column": 6,
         "node_id": "node_eq20_topsis",
         "latex": r"r_{ij} = \frac{x_{ij}}{\sqrt{\sum x_{ij}^2}}, \quad v_{ij} = w_j r_{ij}, \quad D_i^+ = \sqrt{\sum (v_{ij} - a_j^+)^2}, \quad C_i = \frac{D_i^-}{D_i^+ + D_i^-}",
-        "provenance_tier": "Tier 3: Multi-Objective Decision Engine (Pareto-Optimal)",
+        "provenance_tier": "Tier 3: Multi-Objective Decision Reference (Pareto optimality not proven)",
         "units": "Closeness coefficient Ci [0.0, 1.0]",
         "bounds": [0.0, 1.0],
         "inputs": {
@@ -581,7 +585,7 @@ DAG_COLUMNS: List[Dict[str, Any]] = [
         "id": "col2",
         "name": "Column 2: Spaceborne Ingestion",
         "title": "Spaceborne Ingestion",
-        "description": "Live multi-satellite constellations: NASA POWER, SMAP L4, Landsat/Sentinel HLS, Sentinel-1 SAR"
+        "description": "Candidate sources (reference only except NASA POWER): NASA POWER, SMAP L4, Landsat/Sentinel HLS, Sentinel-1 SAR"
     },
     {
         "id": "col3",
@@ -633,7 +637,7 @@ DAG_NODES: List[Dict[str, Any]] = [
         "color": "#1E88E5",
         "equations": [21],
         "provenance": "Tier 1: NASA Langley Atmospheric Science Data Center (MERRA-2 / GEOS-FP)",
-        "summary": "Live daily meteorological parameters: solar radiation, air temperature, humidity, wind, and precipitation."
+        "summary": "NASA POWER daily meteorological parameters (delayed, not live): solar radiation, air temperature, humidity, wind, and precipitation."
     },
     {
         "id": "node_smap_l4",
@@ -643,8 +647,8 @@ DAG_NODES: List[Dict[str, Any]] = [
         "category": "radar",
         "color": "#0288D1",
         "equations": [5],
-        "provenance": "Tier 1: NASA SMAP L4 Surface & Root-Zone (9km assimilated)",
-        "summary": "Spaceborne L-band radiometer measuring regional subsurface water content down to 100cm."
+        "provenance": "Reference: NASA SMAP L4 (not ingested)",
+        "summary": "Reference description of SMAP; no SMAP data is ingested by this product today."
     },
     {
         "id": "node_hls_optical",
@@ -690,7 +694,7 @@ DAG_NODES: List[Dict[str, Any]] = [
         "color": "#00BCD4",
         "equations": [5],
         "provenance": "Tier 1 + 2: SMAP 9km fused with 30m HLS & SRTM Topography",
-        "summary": "Downscales coarse SMAP soil moisture to 30m resolution while strictly conserving algebraic mass."
+        "summary": "Reference formula for mass-conserved downscaling; no SMAP input is ingested today."
     },
     {
         "id": "node_eq1_2_indices",
@@ -878,7 +882,7 @@ DAG_NODES: List[Dict[str, Any]] = [
         "id": "node_eq20_topsis",
         "column": 6,
         "title": "Node Eq 20: Dynamic TOPSIS 6-Season Rotation",
-        "subtitle": "FieldShift Autonomous Optimization",
+        "subtitle": "FieldShift decision reference (not autonomous)",
         "category": "strategy",
         "color": "#FFB300",
         "equations": [20],
@@ -966,7 +970,7 @@ NASA_DATA_MISSIONS: List[Dict[str, Any]] = [
         "parameters": "T2M, T_max, T_min, RH2M, WS2M, ALLSKY_SFC_SW_DWN, PRECTOTCORR",
         "resolution": "Daily, 0.5° × 0.625° Grid",
         "color": "#1E88E5",
-        "role": "Continuous atmospheric forcing: solar irradiance, thermal heat units, vapor pressure deficit, and boundary layer wind speed."
+        "role": "NASA POWER atmospheric forcing (daily, delayed): solar irradiance, thermal heat units, vapor pressure deficit, and boundary layer wind speed."
     },
     {
         "id": "nasa_smap_l4",
@@ -976,7 +980,7 @@ NASA_DATA_MISSIONS: List[Dict[str, Any]] = [
         "parameters": "Root-Zone Soil Moisture θ (0-100cm depth)",
         "resolution": "9km Global Cylindrical Equal-Area",
         "color": "#0288D1",
-        "role": "Spaceborne L-band radiometry measuring subsurface plant-available water reservoir."
+        "role": "Reference mission description; not ingested today."
     },
     {
         "id": "nasa_hls_30m",
@@ -996,7 +1000,7 @@ NASA_DATA_MISSIONS: List[Dict[str, Any]] = [
         "parameters": "Land Surface Temperature (LST), Thermal Radiometry",
         "resolution": "70m Pixel Resolution (Precession Orbit)",
         "color": "#FF7043",
-        "role": "High-resolution thermal skin temperature measuring transpirational cooling and regional oasis thermal gradient."
+        "role": "Reference mission description; not ingested today."
     },
     {
         "id": "nasa_srtm_dem",
@@ -1118,7 +1122,7 @@ NASA_LINEAGE_NODES: List[Dict[str, Any]] = [
         "badge": "Equation 5",
         "color": "#00BCD4",
         "equations": [5],
-        "role": "Fuses 9km NASA SMAP root moisture with 30m NASA HLS optical vigor and NASA SRTM topography while strictly conserving water mass: (1/N) * sum(theta_30m) = theta_9km.",
+        "role": "Reference formula only (no SMAP/HLS/SRTM ingestion today): (1/N) * sum(theta_30m) = theta_9km.",
         "inputs": "NASA SMAP theta_9km + NASA HLS + NASA SRTM",
         "outputs": "Mass-conserved theta_30m precision root moisture"
     },
@@ -1284,7 +1288,7 @@ NASA_LINEAGE_NODES: List[Dict[str, Any]] = [
         "id": "decision_topsis_rotation",
         "tier": "decision",
         "layer": 3,
-        "title": "FieldShift: 6-Season Autonomous Rotation (Eq 20)",
+        "title": "FieldShift: 6-Season Rotation Reference (Eq 20)",
         "subtitle": "Dynamic Multi-Criteria TOPSIS Solver",
         "badge": "Strategic AI Planning",
         "color": "#B388FF",
@@ -1338,6 +1342,44 @@ NASA_LINEAGE_EDGES: List[Dict[str, Any]] = [
 # ------------------------------------------------------------------------------
 # 5. VERIFICATION HELPERS
 # ------------------------------------------------------------------------------
+
+# ------------------------------------------------------------------------------
+# Honest ingestion status. Reference material must not read as live feeds.
+# ------------------------------------------------------------------------------
+REFERENCE_ONLY_NOTICE = (
+    "Reference graph only: formulas and candidate data sources. "
+    "Only NASA POWER is actually called by the engine today; every other "
+    "mission below is reference_only_not_ingested until a credentialed "
+    "ingestion path with provenance is implemented and verified."
+)
+
+_INGESTION_STATUS = {
+    "nasa_power_atmo": "implemented_in_engine_verify_provenance_and_observation_date",
+}
+
+def _annotate_ingestion_status() -> None:
+    for mission in NASA_DATA_MISSIONS:
+        mission["ingestion_status"] = _INGESTION_STATUS.get(
+            mission["id"], "reference_only_not_ingested"
+        )
+    for equation in EQUATIONS_REGISTRY.values():
+        equation["data_status"] = (
+            "reference_formula_inputs_not_verified_by_this_visualizer"
+        )
+    for node in DAG_NODES:
+        node["data_status"] = "reference_node_not_live_telemetry"
+    for column in DAG_COLUMNS:
+        column["data_status"] = "reference_only"
+    for node in NASA_LINEAGE_NODES:
+        if node.get("tier") == "sensor":
+            node["ingestion_status"] = (
+                "implemented_in_engine_verify_provenance_and_observation_date"
+                if "power" in node["id"]
+                else "reference_only_not_ingested"
+            )
+
+_annotate_ingestion_status()
+
 def get_node_by_id(node_id: str) -> Optional[Dict[str, Any]]:
     for n in DAG_NODES:
         if n["id"] == node_id:
@@ -1435,7 +1477,8 @@ def validate_nasa_lineage_integrity() -> Dict[str, Any]:
         "status": "VALID",
         "total_nasa_nodes": len(NASA_LINEAGE_NODES),
         "total_nasa_edges": len(NASA_LINEAGE_EDGES),
-        "total_nasa_missions": len(NASA_DATA_MISSIONS)
+        "total_nasa_missions": len(NASA_DATA_MISSIONS),
+        "notice": REFERENCE_ONLY_NOTICE
     }
 
 if __name__ == "__main__":

@@ -1,48 +1,36 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# Secrets — real env files at any depth under blinkui/.
+# The old file only ignored .env*.local, so a plain blinkui/.env
+# would have been committed. Templates (.env.example) stay tracked.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
 
-# dependencies
-/node_modules
-/.pnp
+# dependencies (package-lock.json stays tracked on purpose)
+node_modules/
+.pnp
 .pnp.js
 .yarn/install-state.gz
 
-# testing
-/coverage
-
-# next.js
-/.next/
-/out/
-
-# production
-/build
-
-# misc
-.DS_Store
-*.pem
-
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# local env files
-.env*.local
-
-# vercel
-.vercel
-
-# typescript
+# Next.js / build output
+.next/
+out/
+build/
+coverage/
+.vercel/
 *.tsbuildinfo
 next-env.d.ts
 
-# python
+# desktop_visualizer (Python)
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-.venv/
 .pytest_cache/
+.venv/
 
+# misc
+.DS_Store
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

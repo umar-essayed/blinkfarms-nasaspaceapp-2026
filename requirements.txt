@@ -1,12 +1,23 @@
-# BlinkFarms NASA Biophysical Engine & Desktop DAG Visualizer Dependencies
-# NASA Space Apps Challenge 2026: Field Shift / Adapting Farms with NASA Data
+# BlinkFarms root requirements: engine + optional desktop visualizer GUI.
+# For the engine alone prefer blinkengine/requirements.txt.
+# Bounded ranges only (floor AND ceiling). Exact pins belong in a
+# generated lockfile — see docs/DEPENDENCIES.md.
+# Python: 3.11–3.12 (verified locally on 3.12).
 
-PyQt6>=6.12.0
-PyQt6-WebEngine>=6.140.0
-pywebview>=6.2.1
-numpy>=1.26.0
-scipy>=1.11.0
-fastapi>=0.110.0
-uvicorn>=0.28.0
-requests>=2.31.0
-pydantic>=2.6.0
+# Engine (same bounds as blinkengine/requirements.txt)
+numpy>=1.26,<2.3
+scipy>=1.11,<1.15
+pydantic>=2.6,<3
+fastapi>=0.110,<0.116
+uvicorn[standard]>=0.28,<0.35
+requests>=2.31,<3
+urllib3>=2.0,<3
+
+# Desktop visualizer: the bridge/server/headless checks use only the
+# standard library. The packages below are OPTIONAL and only needed to
+# open the status page in a native window instead of a browser.
+# (Previous floors PyQt6>=6.12 / WebEngine>=6.140 / pywebview>=6.2.1 were
+# not installable versions and made a fresh install fail.)
+PyQt6>=6.6,<7
+PyQt6-WebEngine>=6.6,<7
+pywebview>=5.0,<7

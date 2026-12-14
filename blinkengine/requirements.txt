@@ -1,24 +1,28 @@
-# BlinkEngine: NASA AI-Powered Biophysical & Economic Decision Support Engine
-# Official Submission: NASA Space Apps Challenge 2026 (Field Shift)
-# Core Biophysics, 24 Scientific Equations, 48 FAO-56 Crops, 16D Vector Memory Store
+# BlinkEngine (FastAPI service) dependencies.
+# Bounded ranges only: every entry has a floor AND a ceiling so a fresh
+# install cannot silently jump a major version. Exact reproducible pins
+# belong in a generated lockfile — see docs/DEPENDENCIES.md.
+# Python: 3.11–3.12 (verified locally on 3.12).
 
-# High-Performance Biophysical & Vector Mathematics
-numpy>=1.26.0
-scipy>=1.11.0
-pydantic>=2.6.0
+# Numeric core
+numpy>=1.26,<2.3
+scipy>=1.11,<1.15
+pydantic>=2.6,<3
 
-# Asynchronous Microservice API Architecture
-fastapi>=0.110.0
-uvicorn[standard]>=0.28.0
+# API service
+fastapi>=0.110,<0.116
+uvicorn[standard]>=0.28,<0.35
 
-# Remote Sensing & Spaceborne Data Ingestion
-requests>=2.31.0
-urllib3>=2.0.0
+# Outbound HTTP (NASA POWER etc.)
+requests>=2.31,<3
+urllib3>=2.0,<3
 
-# Optional Database & Storage Backends
-supabase>=2.0.0
+# Optional: Supabase persistence. The engine must report "not configured"
+# honestly when SUPABASE_URL/SUPABASE_KEY are absent; it must not fake
+# persistence. See docs/ENVIRONMENT.md.
+supabase>=2.0,<3
 
-# Verification & Test Suite
-pytest>=8.0.0
-pytest-asyncio>=0.23.0
-httpx>=0.27.0
+# Tests
+pytest>=8.0,<9
+pytest-asyncio>=0.23,<0.26
+httpx>=0.27,<0.29
