@@ -1,24 +1,27 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * BlinkFarms identity — "دفتر الحقل" (field ledger)
+ * Ink-green soil, papyrus paper, wheat, canal teal, silt clay.
+ * Flat surfaces, ruled lines, tabular numbers. No glass, no gradients.
+ */
 :root {
-  --forest-ruin: #384536;
-  --forest-deep: #253024;
-  --forest-surface: #2E3A2D;
-  --cream-frosting: #EFDFC8;
-  --cream-bg: #F8F5EE;
-  --cream-surface: #FFFFFF;
-  --cream-card: rgba(255, 255, 255, 0.88);
-  --border-soft: rgba(56, 69, 54, 0.12);
-  --text-primary: #243023;
-  --text-secondary: #576855;
-  --text-muted: #7E907C;
-  --earth-green: #2F6E3E;
-  --earth-amber: #B87314;
-  --earth-red: #A8382B;
+  --bf-ink: #17281d;
+  --bf-ink-2: #24382a;
+  --bf-paper: #f4efe3;
+  --bf-paper-2: #ece3d0;
+  --bf-card: #fdfaf2;
+  --bf-line: rgba(23, 40, 29, 0.16);
+  --bf-line-strong: rgba(23, 40, 29, 0.34);
+  --bf-muted: #46543f;
+  --bf-leaf: #2e6b34;
+  --bf-canal: #14666b;
+  --bf-wheat: #7e560b;
+  --bf-wheat-fill: #d9a441;
+  --bf-clay: #a83e22;
+  --bf-focus: #14666b;
   color-scheme: light;
 }
 
@@ -26,74 +29,112 @@ html {
   font-size: 16px;
 }
 
-html, body {
-  background-color: var(--cream-bg);
-  color: var(--text-primary);
-  font-family: 'Cairo', -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+html,
+body {
+  background-color: var(--bf-paper);
+  color: var(--bf-ink);
+  font-family: 'Cairo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   width: 100%;
   max-width: 100%;
   min-height: 100vh;
   overflow-x: hidden;
-  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Fluid Organic Card */
-.organic-card {
-  background: var(--cream-card);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--border-soft);
-  box-shadow: 0 4px 20px -2px rgba(56, 69, 54, 0.05);
+/* Ruled ledger background: faint horizontal rules like a field notebook. */
+.bf-ledger-bg {
+  background-color: var(--bf-paper);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 31px,
+    rgba(23, 40, 29, 0.045) 31px,
+    rgba(23, 40, 29, 0.045) 32px
+  );
 }
 
-.organic-card-hover {
-  transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.organic-card-hover:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 12px 32px -4px rgba(56, 69, 54, 0.09);
+/* Core card: flat paper, ink rule, hard offset shadow (stamp, not float). */
+.bf-card {
+  background: var(--bf-card);
+  border: 1.5px solid var(--bf-line-strong);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 rgba(23, 40, 29, 0.12);
 }
 
-/* Glassmorphism Legacy Fallback */
+.bf-panel {
+  background: var(--bf-paper-2);
+  border: 1px solid var(--bf-line);
+  border-radius: 12px;
+}
+
+.bf-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--bf-muted);
+}
+
+.bf-num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+a:focus-visible,
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--bf-focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Legacy class names kept for components outside the UI slice,
+   restyled onto the ledger identity. */
+.organic-card,
 .apple-card {
-  background: var(--cream-card);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--border-soft);
-  box-shadow: 0 4px 20px -2px rgba(56, 69, 54, 0.05);
+  background: var(--bf-card);
+  border: 1.5px solid var(--bf-line-strong);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 rgba(23, 40, 29, 0.12);
 }
 
+.organic-card-hover,
 .apple-card-hover {
-  transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
+.organic-card-hover:hover,
 .apple-card-hover:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 36px -4px rgba(0, 0, 0, 0.08);
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 rgba(23, 40, 29, 0.16);
 }
 
-/* Updated Tile Pulse Highlight */
 @keyframes tileHighlightAnimation {
   0% {
-    box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.55), 0 8px 30px rgba(0, 113, 227, 0.2);
-    transform: scale(1.01);
-  }
-  50% {
-    box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.3), 0 6px 20px rgba(0, 113, 227, 0.1);
+    box-shadow: 0 0 0 3px rgba(20, 102, 107, 0.55);
   }
   100% {
     box-shadow: none;
-    transform: scale(1);
   }
 }
-
 .tile-updated-highlight {
-  animation: tileHighlightAnimation 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: tileHighlightAnimation 1.4s ease forwards;
 }
 
-/* Smooth Fade In Keyframes */
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -104,32 +145,39 @@ html, body {
     transform: translateY(0);
   }
 }
-
 .animate-fadeIn {
-  animation: fadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fadeIn 0.3s ease forwards;
 }
 
 @keyframes slideUp {
   from {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(14px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
   }
 }
-
 .animate-slideUp {
-  animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: slideUp 0.35s ease forwards;
 }
 
-/* NASA ECOSTRESS Thermal Infrared False-Color Palette */
-.thermal-satellite-layer {
-  filter: contrast(1.65) saturate(3.3) hue-rotate(150deg) brightness(0.92);
+@keyframes bfPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.bf-skeleton {
+  background: var(--bf-paper-2);
+  border-radius: 8px;
+  animation: bfPulse 1.4s ease-in-out infinite;
 }
 
-/* Hide scrollbar for clean chip lists */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -138,7 +186,6 @@ html, body {
   scrollbar-width: none;
 }
 
-/* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -147,9 +194,6 @@ html, body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.15);
+  background: rgba(23, 40, 29, 0.28);
   border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.25);
 }

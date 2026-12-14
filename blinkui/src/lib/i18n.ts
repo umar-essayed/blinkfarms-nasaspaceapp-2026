@@ -1,162 +1,212 @@
 // ==============================================================================
-// BlinkFarms — Bilingual Dictionary (Arabic & English)
-// Apple Human Interface Guidelines Typography & Precision Copy
+// BlinkFarms — bilingual UI dictionary (Arabic first, English mirror).
+// Every string here must be literally true of the current product:
+// no lead-time, savings, memory-span, or live-satellite claims.
+// Numbers are never baked into copy; components interpolate real values
+// together with their source/state, or render `unavailable`.
 // ==============================================================================
 
-export const I18N = {
-  ar: {
-    appName: 'BlinkFarms',
-    tagline: 'منظومة التكيف الزراعي ببيانات ناسا',
-    challengeBadge: 'تحدي NASA Space Apps الرسمي',
-    liveTelemetry: 'اتصال حي بأقمار ناسا',
-    
-    // Navigation Tabs
-    tabShock: 'كشف الجفاف الومضي',
-    tabRotations: 'محاكي الدورات لـ 3 سنوات',
-    tabMemory: 'ذاكرة الحقل والتربة',
-    tabChat: 'المساعد الزراعي الذكي',
-    
-    // Field Selector
-    selectField: 'اختر الحقل التجريبي:',
-    changeField: 'تغيير الحقل',
-    
-    // Shock Tab
-    canopyTemp: 'حرارة سطح الظلة',
-    feverAnomaly: 'حمى النبات الزائدة',
-    esiIndex: 'مؤشر الإجهاد التبخري',
-    ndviGreenness: 'مؤشر الخضرة الظاهري',
-    prescribedIrrigation: 'حجم الري الموصى به اليوم',
-    perHectare: 'متر مكعب / هكتار',
-    depthMm: 'ملم عمق مائي',
-    alertActive: 'إنذار مبكر: جفاف ومضي نشط',
-    alertStable: 'الحالة مستقرة: لا يوجد إجهاد حاد',
-    leadTimeAdvantage: 'ميزة الـ 14 يوماً قبل اصفرار الكلوروفيل',
-    leadTimeDesc: 'رصد انهيار البخر فسيولوجياً وإغلاق الثغور بينما يظل مؤشر NDVI أخضر مخادعاً.',
-    chartTitle: 'مقارنة مسار مؤشر الإجهاد ESI مع خضرة NDVI (الـ 45 يوماً الماضية)',
-    doyAxis: 'اليوم السنوي (DOY)',
-    
-    // Rotations Tab
-    rotationHeadline: 'مقارنة 3 استراتيجيات للدورات الزراعية المتعاقبة',
-    rotationSubheadline: 'مبنية على موازنة المياه اليومية FAO-56 وخوارزمية Dynamic TOPSIS متعددة الأهداف',
-    prioritiesTitle: 'حدد أولوياتك الحقلية:',
-    weightProfit: 'الربح المالي',
-    weightWater: 'توفير وترشيد المياه',
-    weightSoil: 'بناء وتجديد التربة',
-    weightClimate: 'مقاومة صدمات الجفاف',
-    
-    // Strategy Cards
-    waterSaved: 'وفر مائي تراكمي',
-    nitrogenAdded: 'نيتروجين عضوي مكتسب',
-    failureRisk: 'احتمال خسارة المحصول',
-    netProfit: 'صافي العائد المتوقع',
-    topsisRank: 'درجة الملاءمة TOPSIS',
-    year: 'السنة',
-    evidence: 'الأدلة العلمية المدعومة ببيانات ناسا:',
-    risksAndGaps: 'المخاطر وفجوات البيانات المحلية:',
-    recommendedBadge: 'الخيار رقم 1 الموصى به',
-    baselineBadge: 'الدورة الحالية (المقارنة)',
-    
-    // Memory Tab
-    memoryTitle: 'تشخيص ذاكرة الحقل تحت الأرض',
-    carryoverWater: 'رصيد المياه المرحل بالأعماق',
-    stressFrequency: 'تكرار صدمات الجفاف (36 شهراً)',
-    soilCompaction: 'حالة الطبقة الصماء تحت الجذور',
-    hardpanDetected: 'تم كشف طبقة صماء مضغوطة (~45 سم)',
-    hardpanNone: 'النفاذية طبيعية ولا توجد طبقة صماء',
-    salinityLevel: 'مستوى خطر الملوحة الموضعية',
-    normal: 'طبيعي',
-    moderate: 'متوسط',
-    severe: 'مرتفع',
-    soilProbeExplanation: 'معادلة المسبار العكسي (Closed-Loop Probing): يقارن النظام استجابة التعافي بالأقمار بعد 48 ساعة من الري لاكتشاف عوائق التربة دون الحاجة لمجسات أرضية مكلفة.',
-    
-    // Chatbot Tab
-    chatPlaceholder: 'اكتب سؤالك هنا بلهجتك العادية... (مثال: أروي النهاردة كام ملم؟)',
-    sendBtn: 'إرسال',
-    quickQuestions: 'أسئلة حقلية سريعة:',
-    quick1: 'أرضي خضرا، ليه قمر ناسا بيقول لي أروي النهاردة؟',
-    quick2: 'اقترح لي أحسن دورة زراعية لـ 3 سنين توفر مية',
-    quick3: 'هل في أرضي ملوحة أو طبقة صماء تحت التربة؟',
-    
-    // Footer & Disclaimer
-    disclaimer: 'تطبيق تجريبي لدعم القرار الزراعي استجابة لتحدي NASA Space Apps Challenge 2026. الأداة استرشادية ولا تغني عن حكمة المزارع واستشارة المرشدين الزراعيين المحليين.',
-    nasaDataNotice: 'البيانات مسحوبة ومحاكاة وفق منتجات ECOSTRESS, SMAP L4, HLS, و NASA POWER المفتوحة.'
-  },
-  
-  en: {
-    appName: 'BlinkFarms',
-    tagline: 'Adaptive Agriculture with NASA Earth Observations',
-    challengeBadge: 'Official NASA Space Apps Challenge',
-    liveTelemetry: 'Live NASA Satellite Feed',
-    
-    // Navigation Tabs
-    tabShock: 'Flash Drought Monitor',
-    tabRotations: '3-Year Rotation Simulator',
-    tabMemory: 'Subsoil & Field Memory',
-    tabChat: 'Farmer AI Assistant',
-    
-    // Field Selector
-    selectField: 'Select Benchmark Field:',
-    changeField: 'Change Field',
-    
-    // Shock Tab
-    canopyTemp: 'Canopy Surface Temperature',
-    feverAnomaly: 'Canopy Thermal Fever',
-    esiIndex: 'Evaporative Stress Index (ESI)',
-    ndviGreenness: 'Apparent Greenness (NDVI)',
-    prescribedIrrigation: 'Prescribed Irrigation Today',
-    perHectare: 'm³ / hectare',
-    depthMm: 'mm water depth',
-    alertActive: 'Early Warning: Flash Drought Active',
-    alertStable: 'Status Stable: Optimal Transpiration',
-    leadTimeAdvantage: '14-Day Lead-Time Advantage Over Chlorophyll Loss',
-    leadTimeDesc: 'Stomatal closure and vascular drought detected weeks before visible NDVI yellowing occurs.',
-    chartTitle: 'Evaporative Stress (ESI) vs. Vegetation Greenness (NDVI) — Last 45 Days',
-    doyAxis: 'Day of Year (DOY)',
-    
-    // Rotations Tab
-    rotationHeadline: 'Compare 3 Multi-Year Crop Rotation Strategies',
-    rotationSubheadline: 'Powered by FAO-56 Daily Water Balance & Multi-Objective Dynamic TOPSIS',
-    prioritiesTitle: 'Tune Your Farm Priorities:',
-    weightProfit: 'Financial Profit',
-    weightWater: 'Water Conservation',
-    weightSoil: 'Soil Structural Health',
-    weightClimate: 'Climate Risk Resilience',
-    
-    // Strategy Cards
-    waterSaved: 'Cumulative Water Saved',
-    nitrogenAdded: 'Organic N Added',
-    failureRisk: 'Drought Collapse Risk',
-    netProfit: 'Expected Net Return',
-    topsisRank: 'TOPSIS Closeness Score',
-    year: 'Year',
-    evidence: 'NASA Satellite & Modeling Evidence:',
-    risksAndGaps: 'Local Risks & Data Gaps:',
-    recommendedBadge: 'Rank #1 Recommended',
-    baselineBadge: 'Current Baseline Rotation',
-    
-    // Memory Tab
-    memoryTitle: 'Subsoil Diagnostics & Historical Memory',
-    carryoverWater: 'Subsoil Carryover Water Fraction',
-    stressFrequency: 'Flash Drought Frequency (36 Mo)',
-    soilCompaction: 'Subsoil Hardpan Compaction Status',
-    hardpanDetected: 'Dense Compaction Layer Detected (~45 cm)',
-    hardpanNone: 'Percolation Optimal — No Hardpan Detected',
-    salinityLevel: 'Localized Salinity Risk',
-    normal: 'Normal',
-    moderate: 'Moderate',
-    severe: 'Severe',
-    soilProbeExplanation: 'Closed-Loop Probing: The system monitors canopy recovery 48 hours post-irrigation to diagnose subsoil flow restrictions without costly buried sensors.',
-    
-    // Chatbot Tab
-    chatPlaceholder: 'Ask in plain language... (e.g. How much should I irrigate today?)',
-    sendBtn: 'Send',
-    quickQuestions: 'Quick Farm Inquiries:',
-    quick1: 'My field is green, why does NASA say irrigate today?',
-    quick2: 'Recommend the best 3-year rotation to save water and profit',
-    quick3: 'Is there a hardpan compaction layer beneath my soil?',
-    
-    // Footer & Disclaimer
-    disclaimer: 'Decision-support prototype built for the NASA Space Apps Challenge 2026. This tool is designed to support—not replace—farmer judgment and local agricultural extension expertise.',
-    nasaDataNotice: 'Observations powered by ECOSTRESS, SMAP L4, HLS, and NASA POWER open science repositories.'
-  }
+import type { Language } from './types';
+
+const ar = {
+  appName: 'BlinkFarms',
+  tagline: 'دفتر الحقل: بيانات بمصدرها، أو «غير متاح»',
+  tabRadar: 'الحقل',
+  tabRotation: 'الدورة',
+  tabChat: 'المساعد',
+  profile: 'حسابي',
+  changeField: 'تحديد حقل آخر…',
+  fieldLabel: 'الحقل الحالي',
+  gpsLocate: 'موقعي بالـGPS',
+  skipToContent: 'تخطَّ إلى المحتوى',
+  mainNav: 'التنقل الرئيسي',
+  languageToggle: 'English',
+
+  // Data availability states
+  statusLoading: 'جاري جلب بيانات الحقل…',
+  statusReady: 'بيانات مرجعة من المحرك',
+  statusDegraded: 'بيانات متدهورة — الأرقام محجوبة',
+  statusError: 'تعذر جلب البيانات',
+  statusNotConfigured: 'المصدر غير مهيأ',
+  statusUnavailable: 'غير متاح',
+  retry: 'حاول تاني',
+  unavailable: 'غير متاح',
+  notComputed: 'غير محسوب',
+  source: 'المصدر',
+  observationDate: 'تاريخ الرصد',
+  retrievedAt: 'وقت الجلب',
+  estimate: 'تقدير',
+  simulation: 'محاكاة',
+  userInput: 'مدخلاتك',
+  historical: 'أرشيف',
+  live: 'رصد حديث',
+  degradedNote:
+    'المحرك رجّع بيانات تركيبية احتياطية، فحجبنا الأرقام بدل عرضها كأنها قياس. جرّب تاني أو راجع تهيئة المحرك.',
+  errorNote:
+    'مفيش رد صالح من محرك الحساب. الخريطة والحقل لسه ظاهرين، لكن قرارات الري والرش مش هتتعرض من غير بيانات.',
+  notConfiguredNote:
+    'مصدر البيانات ده مش مهيأ بمفتاح/حساب لسه، فمفيش أرقام تتعرض منه.',
+  emptyNote: 'لسه مفيش بيانات للحقل ده.',
+  modelEstimateNote:
+    'مؤشرات النبات دي مخرجات نموذج حسابي، مش قياس ميداني معاير. اعتبرها إشارة للمراجعة، مش حكم نهائي.',
+  weatherDelayedNote:
+    'بيانات الطقس اليومية بتوصل متأخرة عن يومها؛ التاريخ المعروض هو تاريخ الرصد الفعلي، مش النهاردة بالضرورة.',
+
+  // Dashboard decisions
+  decisionsTitle: 'قرارات الحقل',
+  irrigationToday: 'ري اليوم (من المحرك)',
+  irrigationDepth: 'عمق المياه',
+  perFeddan: 'م³/فدان',
+  totalForField: 'إجمالي الحقل',
+  sprayWindow: 'نافذة الرش',
+  spraySafe: 'الظروف المقاسة تسمح',
+  sprayUnsafe: 'الظروف المقاسة لا تسمح',
+  sprayUnknown: 'مش محسوبة — بيانات طقس غير كافية',
+  wind: 'الرياح',
+  humidity: 'الرطوبة النسبية',
+  rain: 'المطر',
+  canopyTemp: 'حرارة المجموع الخضري (نموذج)',
+  airTemp: 'حرارة الهواء',
+  tempDiff: 'الفرق عن الهواء',
+  esi: 'مؤشر الإجهاد التبخري ESI (نموذج)',
+  deltaEsi: 'تغير ESI في ٧ أيام',
+  ndvi: 'NDVI (مرجع من المحرك)',
+  rootMoisture: 'رطوبة منطقة الجذور (نموذج)',
+  alertActive: 'المحرك رافع تنبيه إجهاد',
+  alertNone: 'المحرك مش رافع تنبيه إجهاد حاليًا',
+  indicatorsTitle: 'مؤشرات المحرك',
+  details: 'التفاصيل والمصادر',
+  equations: 'المعادلات',
+
+  // Weather card
+  weatherTitle: 'طقس الحقل اليومي',
+  weatherLoading: 'جاري جلب طقس الحقل…',
+  weatherError: 'تعذر جلب الطقس',
+  weatherEstimated: 'تقدير مناخي — المصدر المباشر لم يرد',
+  tempMean: 'متوسط الحرارة',
+  tempHighLow: 'العظمى / الصغرى',
+  solar: 'الإشعاع الشمسي',
+  showProvenance: 'المصدر والحالة',
+  hideProvenance: 'إخفاء المصدر',
+
+  // Rotation banner
+  rotationLocalSim:
+    'محرك الحساب لم يرد، فالمعروض محاكاة محلية تقديرية داخل المتصفح — مش نتيجة خادم ولا أرقام معتمدة.',
+  rotationLoading: 'جاري حساب استراتيجيات الدورة…',
+
+  disclaimer:
+    'أداة دعم قرار استرشادية. أي رقم بلا مصدر وحالة وتاريخ لا يُعرض، والقرار النهائي للمزارع والمرشد المحلي.',
 };
+
+export type Dictionary = typeof ar;
+
+const en: Dictionary = {
+  appName: 'BlinkFarms',
+  tagline: 'Field ledger: data with its source, or “unavailable”',
+  tabRadar: 'Field',
+  tabRotation: 'Rotation',
+  tabChat: 'Assistant',
+  profile: 'Profile',
+  changeField: 'Choose another field…',
+  fieldLabel: 'Current field',
+  gpsLocate: 'My GPS location',
+  skipToContent: 'Skip to content',
+  mainNav: 'Main navigation',
+  languageToggle: 'عربي',
+
+  statusLoading: 'Loading field data…',
+  statusReady: 'Data returned by the engine',
+  statusDegraded: 'Degraded data — numbers withheld',
+  statusError: 'Could not load data',
+  statusNotConfigured: 'Source not configured',
+  statusUnavailable: 'Unavailable',
+  retry: 'Retry',
+  unavailable: 'Unavailable',
+  notComputed: 'Not computed',
+  source: 'Source',
+  observationDate: 'Observation date',
+  retrievedAt: 'Retrieved at',
+  estimate: 'Estimate',
+  simulation: 'Simulation',
+  userInput: 'Your input',
+  historical: 'Historical',
+  live: 'Recent observation',
+  degradedNote:
+    'The engine returned synthetic fallback data, so numbers are withheld instead of shown as measurements. Retry or check the engine configuration.',
+  errorNote:
+    'No valid response from the calculation engine. The map and field still show, but irrigation/spray decisions need real data.',
+  notConfiguredNote:
+    'This data source is not configured with a key/account yet, so it has no numbers to show.',
+  emptyNote: 'No data for this field yet.',
+  modelEstimateNote:
+    'Plant indicators are model outputs, not calibrated field measurements. Treat them as a prompt to check, not a final verdict.',
+  weatherDelayedNote:
+    'Daily weather arrives with a delay; the date shown is the actual observation date, not necessarily today.',
+
+  decisionsTitle: 'Field decisions',
+  irrigationToday: 'Irrigation today (from engine)',
+  irrigationDepth: 'Water depth',
+  perFeddan: 'm³/feddan',
+  totalForField: 'Field total',
+  sprayWindow: 'Spray window',
+  spraySafe: 'Measured conditions allow it',
+  sprayUnsafe: 'Measured conditions do not allow it',
+  sprayUnknown: 'Not computed — insufficient weather data',
+  wind: 'Wind',
+  humidity: 'Relative humidity',
+  rain: 'Rain',
+  canopyTemp: 'Canopy temperature (model)',
+  airTemp: 'Air temperature',
+  tempDiff: 'Difference vs air',
+  esi: 'Evaporative stress index ESI (model)',
+  deltaEsi: '7-day ESI change',
+  ndvi: 'NDVI (returned by engine)',
+  rootMoisture: 'Root-zone moisture (model)',
+  alertActive: 'Engine is raising a stress alert',
+  alertNone: 'Engine is not raising a stress alert right now',
+  indicatorsTitle: 'Engine indicators',
+  details: 'Details & sources',
+  equations: 'Equations',
+
+  weatherTitle: 'Daily field weather',
+  weatherLoading: 'Loading field weather…',
+  weatherError: 'Could not load weather',
+  weatherEstimated: 'Climatology estimate — live source did not respond',
+  tempMean: 'Mean temperature',
+  tempHighLow: 'High / low',
+  solar: 'Solar radiation',
+  showProvenance: 'Source & state',
+  hideProvenance: 'Hide source',
+
+  rotationLocalSim:
+    'The calculation engine did not respond, so this is a local in-browser simulation estimate — not a server result or certified figures.',
+  rotationLoading: 'Computing rotation strategies…',
+
+  disclaimer:
+    'Decision-support guidance only. Any number without a source, state, and date is not shown; the final call is the farmer’s and local advisor’s.',
+};
+
+export const I18N: Record<Language, Dictionary> = { ar, en };
+
+export function t(lang: Language): Dictionary {
+  return I18N[lang] ?? I18N.ar;
+}
+
+export function dirFor(lang: Language): 'rtl' | 'ltr' {
+  return lang === 'ar' ? 'rtl' : 'ltr';
+}
+
+/** Format a real number, or the honest unavailable label. Never invents. */
+export function fmtNum(
+  value: number | null | undefined,
+  lang: Language,
+  digits = 1
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return t(lang).unavailable;
+  }
+  return value.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}

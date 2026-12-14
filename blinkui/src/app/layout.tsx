@@ -1,26 +1,30 @@
-import type { Metadata, Viewport } from "next";
-import "./globals.css";
+import type { Metadata, Viewport } from 'next';
+import './globals.css';
 
+/* Zoom stays allowed: no maximumScale / userScalable restrictions. */
 export const viewport: Viewport = {
-  width: "device-width",
+  width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-  themeColor: "#384536",
+  themeColor: '#17281D',
 };
 
 export const metadata: Metadata = {
-  title: "BlinkFarms & BlinkAI — NASA FieldShift & VeloceRoot",
-  description: "Next-generation biophysical decision support tool fusing NASA Earth observations, Flash Drought early detection, Field Memory, and adaptive crop rotation intelligence.",
-  manifest: "/manifest.json",
+  title: 'BlinkFarms — دفتر الحقل',
+  description:
+    'أداة دعم قرار زراعي تعرض بيانات الحقل مع مصدرها وحالتها وتاريخ رصدها، وتقول «غير متاح» بدل اختراع أرقام.',
+  manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
-    title: "BlinkAI",
+    statusBarStyle: 'default',
+    title: 'BlinkFarms',
   },
   icons: {
-    icon: "/blink-ai-logo.png",
-    apple: "/blink-ai-logo.png",
+    icon: [
+      { url: '/logo.svg', type: 'image/svg+xml' },
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: '/apple-touch-icon.png',
   },
 };
 
@@ -30,15 +34,20 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" dir="ltr" className="scroll-smooth w-full overflow-x-hidden bg-[#F8F5EE]">
+    <html lang="ar" dir="rtl" className="w-full overflow-x-hidden">
       <head>
-        <meta name="theme-color" content="#384536" />
-        <link rel="apple-touch-icon" href="/blink-ai-logo.png" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+        <link
+          rel="preconnect"
+          href="https://fonts.gstatic.com"
+          crossOrigin="anonymous"
+        />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap"
+          rel="stylesheet"
+        />
       </head>
-      <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden font-sans bg-[#F8F5EE] text-[#243023]">
+      <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden font-sans bg-paper text-ink">
         {children}
         <script
           dangerouslySetInnerHTML={{

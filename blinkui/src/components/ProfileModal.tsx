@@ -1,7 +1,9 @@
 'use client';
 
-import React from 'react';
-import { Language } from '@/lib/types';
+import React, { useEffect, useRef } from 'react';
+import { DataAvailabilityStatus, Language } from '@/lib/types';
+import { fmtNum, t } from '@/lib/i18n';
+import { UserIcon, XIcon } from './Icons';
 import { UserProfile } from './AuthGateway';
 
 interface ProfileModalProps {
@@ -9,12 +11,18 @@ interface ProfileModalProps {
   onClose: () => void;
   user: UserProfile | null;
   lang: Language;
-  farmAcreage: number;
+  farmAcreage: number | null;
   fieldName: string;
+  /** Real data status for the current field; never assumed "active". */
+  dataStatus?: DataAvailabilityStatus;
   onLogout: () => void;
   onOpenFarmSetup: () => void;
 }
 
+/**
+ * Profile sheet. Shows only account data that actually exists — no
+ * invented name/email, no "verified farmer", no satellite-sync claim.
+ */
 export default function ProfileModal({
   isOpen,
   onClose,
@@ -22,110 +30,140 @@ export default function ProfileModal({
   lang,
   farmAcreage,
   fieldName,
+  dataStatus,
   onLogout,
   onOpenFarmSetup,
 }: ProfileModalProps) {
+  const d = t(lang);
+  const ar = lang === 'ar';
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
-  const defaultName = lang === 'ar' ? 'م. محمود الشربيني' : 'M. Sherbini';
-  const defaultEmail = user?.email || 'farmer@blinkfarms.eg';
-  const displayName = user?.name || defaultName;
+  const statusLabel =
+    dataStatus === 'ready'
+      ? d.statusReady
+      : dataStatus === 'loading'
+        ? d.statusLoading
+        : dataStatus === 'degraded'
+          ? d.statusDegraded
+          : dataStatus === 'not_configured'
+            ? d.statusNotConfigured
+            : dataStatus === 'error'
+              ? d.statusError
+              : d.statusUnavailable;
+
+  const row = (label: string, value: React.ReactNode) => (
+    <div className="flex items-center justify-between gap-3 py-1.5">
+      <span className="text-xs font-bold text-muted">{label}</span>
+      <span className="text-xs font-black text-ink text-end min-w-0 truncate">
+        {value}
+      </span>
+    </div>
+  );
 
   return (
-    <div className="fixed inset-0 z-[4000] bg-black/40 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+    <div
+      className="fixed inset-0 z-[4000] bg-ink/50 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-sm bg-white/95 rounded-3xl p-6 sm:p-7 shadow-[0_16px_50px_rgba(56,69,54,0.12)] border border-[#384536]/15 space-y-5 animate-slideUp relative text-[#243023]"
+        role="dialog"
+        aria-modal="true"
+        aria-label={d.profile}
+        className="bf-card w-full max-w-sm p-5 sm:p-6 space-y-4 animate-slideUp relative rounded-b-none sm:rounded-b-[14px] max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Close Button */}
         <button
+          ref={closeRef}
+          type="button"
           onClick={onClose}
-          className="absolute top-4 left-4 rtl:left-auto rtl:right-4 w-8 h-8 rounded-full bg-[#EDE6D9] hover:bg-[#E2D8C6] text-[#576855] flex items-center justify-center text-sm font-bold transition-all shadow-xs"
+          aria-label={ar ? 'إغلاق' : 'Close'}
+          className="absolute top-3 end-3 w-9 h-9 rounded-[10px] bg-paper-2 border border-ink/15 flex items-center justify-center text-ink"
         >
-          ✕
+          <XIcon className="w-5 h-5" />
         </button>
 
-        {/* User Avatar & Name */}
-        <div className="text-center pt-2 space-y-2">
+        <div className="text-center pt-1 space-y-2">
           <div className="relative w-16 h-16 mx-auto">
-            <div className="w-16 h-16 rounded-3xl bg-[#EDE6D9] text-[#384536] font-extrabold text-2xl flex items-center justify-center shadow-xs border border-[#384536]/10">
-              👨‍🌾
+            <div className="w-16 h-16 rounded-[14px] bg-paper-2 border-[1.5px] border-ink/25 text-ink flex items-center justify-center">
+              <UserIcon className="w-8 h-8" size={32} />
             </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/logo.png"
-              alt="BlinkFarms"
-              className="w-7 h-7 object-contain absolute -bottom-1 -right-1 drop-shadow-md"
+              src="/logo.svg"
+              alt=""
+              className="w-7 h-7 absolute -bottom-1 -end-1 rounded-md"
             />
           </div>
-
-          <div>
-            <h3 className="text-lg font-bold text-[#243023]">
-              {displayName}
-            </h3>
-            <p className="text-xs text-[#7E907C] font-mono mt-0.5">
-              {defaultEmail}
-            </p>
-          </div>
-
-          <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-[#EDE6D9] text-[#384536]">
-            {lang === 'ar' ? 'مزارع معتمد (BlinkFarms)' : 'Verified Farmer'}
-          </span>
+          {user ? (
+            <div>
+              <h3 className="text-lg font-black text-ink">{user.name}</h3>
+              {user.email && (
+                <p className="text-xs text-muted bf-num mt-0.5" dir="ltr">
+                  {user.email}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div>
+              <h3 className="text-base font-black text-ink">
+                {ar ? 'بيانات الحساب غير متاحة' : 'Account data unavailable'}
+              </h3>
+              <p className="text-xs text-muted mt-1 leading-relaxed">
+                {ar
+                  ? 'مش ظاهر عندنا اسم أو بريد مسجل في الجلسة دي.'
+                  : 'No registered name or email is present in this session.'}
+              </p>
+            </div>
+          )}
         </div>
 
-        {/* Farm & Account Overview */}
-        <div className="space-y-2.5 pt-2 border-t border-[#384536]/10">
-          <div className="flex items-center justify-between text-xs py-1">
-            <span className="text-[#576855] font-medium">
-              {lang === 'ar' ? 'المساحة المسجلة:' : 'Registered Acreage:'}
-            </span>
-            <span className="font-bold text-[#243023]">
-              {farmAcreage} {lang === 'ar' ? 'فدان' : 'feddans'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between text-xs py-1">
-            <span className="text-[#576855] font-medium">
-              {lang === 'ar' ? 'الحقل الحالي:' : 'Current Field:'}
-            </span>
-            <span className="font-bold text-[#243023] truncate max-w-[170px]">
-              {fieldName}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between text-xs py-1">
-            <span className="text-[#576855] font-medium">
-              {lang === 'ar' ? 'حالة الربط:' : 'Sync Status:'}
-            </span>
-            <span className="font-bold text-[#2F6E3E] flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#2F6E3E] animate-pulse"></span>
-              {lang === 'ar' ? 'نشط مع الأقمار الصناعية' : 'Satellite Active'}
-            </span>
-          </div>
+        <div className="pt-2 border-t-2 border-ink/10 divide-y divide-ink/5">
+          {row(
+            ar ? 'المساحة الحالية' : 'Current area',
+            farmAcreage === null
+              ? d.unavailable
+              : `${fmtNum(farmAcreage, lang, 1)} ${ar ? 'فدان' : 'feddans'}`
+          )}
+          {row(ar ? 'الحقل الحالي' : 'Current field', fieldName)}
+          {row(ar ? 'حالة بيانات الحقل' : 'Field data status', statusLabel)}
         </div>
 
-        {/* Actions */}
-        <div className="pt-2 space-y-2">
+        <div className="space-y-2">
           <button
+            type="button"
             onClick={() => {
               onClose();
               onOpenFarmSetup();
             }}
-            className="w-full py-2.5 rounded-2xl bg-[#EDE6D9] hover:bg-[#E2D8C6] text-xs font-bold text-[#243023] transition-all active:scale-95 shadow-xs"
+            className="w-full py-2.5 rounded-[10px] bg-paper-2 border border-ink/20 text-sm font-black text-ink shadow-stamp-sm"
           >
-            {lang === 'ar' ? '🌾 تغيير أو تحديد حقل آخر' : '🌾 Change Field Location'}
+            {d.changeField}
           </button>
-
           <button
+            type="button"
             onClick={onLogout}
-            className="w-full py-2.5 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/20 text-xs font-bold text-[#A8382B] transition-all active:scale-95"
+            className="w-full py-2.5 rounded-[10px] bg-clay-soft border border-clay/30 text-sm font-black text-clay"
           >
-            {lang === 'ar' ? 'تسجيل الخروج' : 'Log Out'}
+            {ar ? 'تسجيل الخروج' : 'Log out'}
           </button>
         </div>
-        {/* Footer Brand Info */}
-        <div className="flex items-center justify-center gap-2 pt-2 text-[11px] text-[#7E907C] font-medium">
-          <img src="/logo.png" alt="BlinkFarms" className="w-4 h-4 object-contain" />
-          <span>BlinkFarms — NASA FieldShift & VeloceRoot</span>
+
+        <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-muted font-bold">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.svg" alt="" className="w-4 h-4 rounded" />
+          <span>BlinkFarms — {d.tagline}</span>
         </div>
       </div>
     </div>

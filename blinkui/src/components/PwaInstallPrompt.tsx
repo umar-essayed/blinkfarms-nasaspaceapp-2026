@@ -1,180 +1,165 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Language } from '@/lib/types';
+import { DownloadIcon, XIcon } from './Icons';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 interface PwaInstallPromptProps {
   lang: Language;
 }
 
+const DISMISS_KEY = 'blinkfarms_pwa_dismissed_at';
+const DISMISS_DAYS = 14;
+
+/**
+ * Install affordance shown only when installation is actually possible:
+ * a captured beforeinstallprompt (Chromium) or iOS Safari guidance.
+ * Hidden when already installed or recently dismissed.
+ */
 export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const ar = lang === 'ar';
+  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
   const [isIos, setIsIos] = useState(false);
-  const [isStandalone, setIsStandalone] = useState(false);
-  const [showGuideModal, setShowGuideModal] = useState(false);
-  const [isInsecureOrigin, setIsInsecureOrigin] = useState(false);
+  const [hidden, setHidden] = useState(true);
+  const [showGuide, setShowGuide] = useState(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    // 1. Check if already running in standalone mode (already installed as PWA)
-    const isApp =
+    const standalone =
       window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as any).standalone === true;
-    setIsStandalone(isApp);
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+    if (standalone) return;
 
-    // 2. Check if iOS device
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIosDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIos(isIosDevice);
+    const dismissedAt = Number(localStorage.getItem(DISMISS_KEY) || 0);
+    if (dismissedAt && Date.now() - dismissedAt < DISMISS_DAYS * 86400000) return;
 
-    // 3. Check if insecure non-localhost origin
-    const isLocalhost =
-      window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1';
-    if (!isLocalhost && window.location.protocol !== 'https:') {
-      setIsInsecureOrigin(true);
-    }
+    const ua = window.navigator.userAgent.toLowerCase();
+    const ios = /iphone|ipad|ipod/.test(ua);
+    setIsIos(ios);
+    if (ios) setHidden(false);
 
-    // 4. Capture beforeinstallprompt event for Chromium browsers
-    const handleBeforeInstall = (e: Event) => {
+    const onPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e);
+      setDeferred(e as BeforeInstallPromptEvent);
+      setHidden(false);
     };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-
+    const onInstalled = () => setHidden(true);
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
 
-  const handleInstallClick = async () => {
-    if (deferredPrompt) {
-      try {
-        deferredPrompt.prompt();
-        const choiceResult = await deferredPrompt.userChoice;
-        if (choiceResult.outcome === 'accepted') {
-          setDeferredPrompt(null);
-        }
-      } catch (err) {
-        console.warn('Error invoking install prompt:', err);
-        setShowGuideModal(true);
-      }
-    } else {
-      // If deferredPrompt is null (e.g. iOS, Safari, or Chrome on non-HTTPS local IP), show friendly guide
-      setShowGuideModal(true);
-    }
-  };
+  useEffect(() => {
+    if (!showGuide) return;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowGuide(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [showGuide]);
 
-  // If already running inside installed standalone PWA, hide install button
-  if (isStandalone) return null;
+  const dismiss = useCallback(() => {
+    localStorage.setItem(DISMISS_KEY, String(Date.now()));
+    setHidden(true);
+    setShowGuide(false);
+  }, []);
+
+  const install = useCallback(async () => {
+    if (!deferred) {
+      setShowGuide(true);
+      return;
+    }
+    try {
+      await deferred.prompt();
+      const choice = await deferred.userChoice;
+      if (choice.outcome === 'accepted') {
+        setDeferred(null);
+        setHidden(true);
+      } else {
+        dismiss();
+      }
+    } catch {
+      setShowGuide(true);
+    }
+  }, [deferred, dismiss]);
+
+  if (hidden) return null;
 
   return (
     <>
-      {/* Prominent PWA Install Pill Button */}
-      <button
-        onClick={handleInstallClick}
-        className="flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold shadow-md shadow-emerald-600/30 active:scale-95 transition-all shrink-0 border border-emerald-400/40"
-        title={lang === 'ar' ? 'تثبيت تطبيق BlinkAI على هاتفك' : 'Install BlinkAI App'}
-      >
-        <img
-          src="/blink-ai-logo.png"
-          alt="BlinkAI"
-          className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full object-cover border border-white/40"
-        />
-        <span>{lang === 'ar' ? '📲 تثبيت التطبيق' : '📲 Install App'}</span>
-      </button>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={install}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-ink text-paper text-xs font-black shadow-stamp-sm shrink-0"
+        >
+          <DownloadIcon className="w-4 h-4" size={16} />
+          <span>{ar ? 'تثبيت التطبيق' : 'Install app'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={dismiss}
+          aria-label={ar ? 'إخفاء اقتراح التثبيت' : 'Dismiss install suggestion'}
+          className="w-7 h-7 rounded-full bg-paper-2 border border-ink/15 flex items-center justify-center text-muted shrink-0"
+        >
+          <XIcon className="w-3.5 h-3.5" size={14} />
+        </button>
+      </div>
 
-      {/* Universal Step-by-Step PWA Installation Guide Modal */}
-      {showGuideModal && (
+      {showGuide && (
         <div
-          onClick={() => setShowGuideModal(false)}
-          className="fixed inset-0 z-[5000] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3.5 sm:p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[5000] bg-ink/50 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
+          onClick={() => setShowGuide(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={ar ? 'تثبيت BlinkFarms' : 'Install BlinkFarms'}
+            dir={ar ? 'rtl' : 'ltr'}
+            className="bf-card w-full max-w-sm p-5 space-y-4 text-center rounded-b-none sm:rounded-b-[14px]"
             onClick={(e) => e.stopPropagation()}
-            dir={lang === 'ar' ? 'rtl' : 'ltr'}
-            className="w-full max-w-sm bg-[#121216] border border-white/10 rounded-3xl p-5 text-white space-y-4 shadow-2xl text-center"
           >
-            <img
-              src="/blink-ai-logo.png"
-              alt="BlinkAI"
-              className="w-14 h-14 mx-auto rounded-full object-cover border-2 border-emerald-500/60 shadow-lg"
-            />
-
-            <div className="space-y-1">
-              <h3 className="text-base font-black text-white">
-                {lang === 'ar' ? 'تثبيت تطبيق BlinkAI' : 'Install BlinkAI App'}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.svg" alt="" className="w-14 h-14 mx-auto rounded-[14px]" />
+            <div>
+              <h3 className="text-base font-black text-ink">
+                {ar ? 'تثبيت BlinkFarms على الشاشة الرئيسية' : 'Install BlinkFarms on your home screen'}
               </h3>
-              <p className="text-xs text-neutral-400">
-                {lang === 'ar'
-                  ? 'يعمل كتطبيق مستقل بدون الحاجة لمتجر تطبيقات:'
-                  : 'Runs as a standalone web application without app store:'}
+              <p className="text-xs text-muted mt-1 leading-relaxed">
+                {ar
+                  ? 'التثبيت بيحتاج اتصال HTTPS (أو localhost أثناء التطوير).'
+                  : 'Installation requires an HTTPS connection (or localhost while developing).'}
               </p>
             </div>
-
-            {/* Platform-specific instructions */}
-            <div className="space-y-2.5 text-xs text-neutral-200 text-right bg-white/5 p-3.5 rounded-2xl border border-white/5">
+            <ol className="bf-panel p-3.5 space-y-2.5 text-start text-[13px] font-medium text-ink-2 list-none">
               {isIos ? (
                 <>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 font-bold text-[11px]">
-                      1
-                    </span>
-                    <span>
-                      {lang === 'ar'
-                        ? 'اضغط على زر المشاركة (Share) ⎋ في متصفح سفاري أسفل الشاشة.'
-                        : 'Tap the Share icon ⎋ at the bottom of Safari.'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 font-bold text-[11px]">
-                      2
-                    </span>
-                    <span>
-                      {lang === 'ar'
-                        ? 'مرر للأسفل واختر "إضافة إلى الشاشة الرئيسية" (Add to Home Screen ＋).'
-                        : 'Scroll and select "Add to Home Screen ＋".'}
-                    </span>
-                  </div>
+                  <li>{ar ? '١. اضغط زر المشاركة في سفاري.' : '1. Tap the Share button in Safari.'}</li>
+                  <li>{ar ? '٢. اختر «إضافة إلى الشاشة الرئيسية».' : '2. Choose “Add to Home Screen”.'}</li>
                 </>
               ) : (
                 <>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 font-bold text-[11px]">
-                      1
-                    </span>
-                    <span>
-                      {lang === 'ar'
-                        ? 'اضغط على قائمة الثلاث نقاط (⋮) في أعلى متصفح Chrome أو Edge.'
-                        : 'Tap the three-dots menu (⋮) in Chrome or Edge.'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 font-bold text-[11px]">
-                      2
-                    </span>
-                    <span>
-                      {lang === 'ar'
-                        ? 'اختر "تثبيت التطبيق" (Install app) أو "إضافة إلى الشاشة الرئيسية".'
-                        : 'Select "Install app" or "Add to Home screen".'}
-                    </span>
-                  </div>
-                  {isInsecureOrigin && (
-                    <div className="mt-2 pt-2 border-t border-white/10 text-[10px] text-amber-300 leading-normal">
-                      {lang === 'ar'
-                        ? '⚠️ ملاحظة: عند الفتح عبر IP محلي (غير HTTPS)، يتطلب أمان Chrome تفعيل خيار الأمان في: chrome://flags/#unsafely-treat-insecure-origin-as-secure وإضافة الرابط.'
-                        : '⚠️ Note: Over local IP (non-HTTPS), Chrome requires enabling chrome://flags/#unsafely-treat-insecure-origin-as-secure with your IP URL.'}
-                    </div>
-                  )}
+                  <li>{ar ? '١. افتح قائمة المتصفح (⋮).' : '1. Open the browser menu (⋮).'}</li>
+                  <li>{ar ? '٢. اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».' : '2. Choose “Install app” or “Add to Home screen”.'}</li>
                 </>
               )}
-            </div>
-
+            </ol>
             <button
-              onClick={() => setShowGuideModal(false)}
-              className="w-full py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-all shadow-md active:scale-95"
+              ref={closeRef}
+              type="button"
+              onClick={() => setShowGuide(false)}
+              className="w-full py-2.5 rounded-[10px] bg-ink text-paper text-sm font-black shadow-stamp-sm"
             >
-              {lang === 'ar' ? 'فهمت، شكراً' : 'Got it, Thanks'}
+              {ar ? 'فهمت' : 'Got it'}
             </button>
           </div>
         </div>

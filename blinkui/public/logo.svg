@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="BlinkFarms">
+  <rect width="512" height="512" rx="96" fill="#17281D"/>
+  <g stroke="#263D2C" stroke-width="13">
+    <path d="M256 350 L-60 512"/><path d="M256 350 L60 512"/><path d="M256 350 L160 512"/>
+    <path d="M256 350 L256 512"/><path d="M256 350 L352 512"/><path d="M256 350 L452 512"/>
+    <path d="M256 350 L572 512"/><path d="M0 350 H512" stroke-width="5"/>
+  </g>
+  <path d="M86 256 A170 138 0 0 1 426 256" fill="none" stroke="#D9A441" stroke-width="32" stroke-linecap="round"/>
+  <path d="M116 282 A140 112 0 0 0 396 282" fill="none" stroke="#2E8B8F" stroke-width="20" stroke-linecap="round"/>
+  <path d="M256 128 C300 168 312 216 296 262 C284 296 256 312 256 312 C256 312 228 296 216 262 C200 216 212 168 256 128 Z" fill="#5EA45C"/>
+  <path d="M256 300 V150 M256 190 l30 -22 M256 190 l-30 -22 M256 232 l30 -22 M256 232 l-30 -22" stroke="#17281D" stroke-width="10" stroke-linecap="round" fill="none"/>
+</svg>
