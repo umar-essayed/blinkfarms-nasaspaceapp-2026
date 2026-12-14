@@ -19,15 +19,13 @@ export default function RotationRedirectPage() {
   }, [router]);
 
   return (
-    <main className="bf-ledger-bg flex min-h-dvh items-center justify-center p-4 font-sans text-ink">
-      <div className="bf-card w-full max-w-sm p-5 text-center">
-        
-        <p className="text-sm font-black">جاري فتح خطة الدورة الزراعية…</p>
-        <p className="mt-1 text-xs font-bold text-muted">Opening the crop rotation planner…</p>
-        <Link
-          href="/dashboard?tab=rotation"
-          className="bf-btn bf-btn-primary bf-btn-block mt-4"
-        >
+    <main className="flex min-h-dvh items-center justify-center bg-paper p-4 text-ink">
+      <div className="w-full max-w-sm text-center">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.png" alt="" className="w-10 h-10 rounded-[8px] mx-auto" />
+        <h1 className="mt-3 text-lg font-bold">جاري فتح خطة الدورة الزراعية…</h1>
+        <p className="bf-caption mt-1">Opening the crop rotation planner…</p>
+        <Link href="/dashboard?tab=rotation" className="bf-btn bf-btn-primary bf-btn-block mt-5">
           فتح الدورة / Open rotation
         </Link>
       </div>

@@ -211,7 +211,7 @@ function LoginForm() {
   return (
     <main
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="bf-ledger-bg min-h-dvh w-full text-ink flex flex-col gap-4 p-3 sm:p-5 font-sans"
+      className="min-h-dvh w-full bg-paper text-ink flex flex-col gap-4 p-4"
     >
       {/* Official Google Identity Services Script */}
       {isGoogleConfigured && (
@@ -225,37 +225,35 @@ function LoginForm() {
       {/* Top Header */}
       <header className="w-full max-w-sm sm:max-w-md lg:max-w-lg mx-auto flex justify-between items-center shrink-0">
         <div className="flex items-center gap-2">
-          <img src="/logo.svg" alt="" className="w-9 h-9 rounded-[10px]" />
-          <span className="font-black text-sm lg:text-base tracking-tight text-ink">
+          <img src="/logo.png" alt="" className="w-8 h-8 rounded-[8px] shrink-0" />
+          <span className="font-bold text-sm">
             BlinkFarms
           </span>
         </div>
         <button
           onClick={toggleLang}
-          className="text-[11px] lg:text-xs font-bold px-3.5 py-1 rounded-full bg-paper-2 hover:bg-paper-2 border border-ink/15 text-ink active:scale-95 transition-all"
+          className="bf-btn bf-btn-ghost !px-3 text-xs"
         >
           {lang === 'ar' ? 'English' : 'عربي'}
         </button>
       </header>
 
       {/* Main Single-Screen Form Card (No Scroll) */}
-      <div className="w-full max-w-sm sm:max-w-md lg:max-w-lg mx-auto bg-paper-card rounded-[14px] p-5 sm:p-7 lg:p-8 shadow-stamp border-[1.5px] border-ink/25 space-y-4 my-auto">
+      <div className="bf-card w-full max-w-sm sm:max-w-md mx-auto p-5 sm:p-6 space-y-4 my-auto">
         {/* Title */}
-        <div className="text-center space-y-1">
-          <h1 className="text-lg sm:text-xl lg:text-2xl font-black text-ink tracking-tight">
+        <div>
+          <h1 className="text-xl font-bold">
             {isRegisterMode
-              ? (lang === 'ar' ? 'إنشاء حساب مزارع جديد' : 'Create Farmer Account')
+              ? (lang === 'ar' ? 'حساب جديد' : 'Create account')
               : (lang === 'ar' ? 'تسجيل الدخول' : 'Sign In')}
           </h1>
-          <p className="text-[11px] lg:text-xs text-muted">
-            {lang === 'ar'
-              ? 'حسابك بداية الإعداد: تعريف قصير، رسم حدود حقلّك، وبعدها قرارات بمصدرها. بيانات الحقل على جهازك حاليًا.'
-              : 'Your account starts setup: short onboarding, draw your boundary, then sourced decisions. Field data stays on this device for now.'}
+          <p className="mt-1 text-sm text-muted">
+            {lang === 'ar' ? 'بيانات حقلّك على جهازك حاليًا.' : 'Your field data stays on this device for now.'}
           </p>
         </div>
 
         {/* Tab Switcher */}
-        <div className="grid grid-cols-2 p-1 bg-paper-2 rounded-[12px] text-[11px] font-bold border border-ink/15">
+        <div className="flex gap-5 border-b border-ink/10 text-sm font-bold">
           <button
             type="button"
             onClick={() => {
@@ -263,10 +261,9 @@ function LoginForm() {
               setAuthError(null);
               setAuthSuccess(null);
             }}
-            className={`py-1.5 rounded-[10px] transition-all ${
-              !isRegisterMode
-                ? 'bg-ink text-paper shadow-sm'
-                : 'text-muted hover:text-ink'
+            aria-pressed={!isRegisterMode}
+            className={`min-h-[44px] border-b-2 -mb-px ${
+              !isRegisterMode ? 'border-ink text-ink' : 'border-transparent text-muted'
             }`}
           >
             {lang === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
@@ -278,10 +275,9 @@ function LoginForm() {
               setAuthError(null);
               setAuthSuccess(null);
             }}
-            className={`py-1.5 rounded-[10px] transition-all ${
-              isRegisterMode
-                ? 'bg-ink text-paper shadow-sm'
-                : 'text-muted hover:text-ink'
+            aria-pressed={isRegisterMode}
+            className={`min-h-[44px] border-b-2 -mb-px ${
+              isRegisterMode ? 'border-ink text-ink' : 'border-transparent text-muted'
             }`}
           >
             {lang === 'ar' ? 'حساب جديد' : 'Sign Up'}
@@ -290,14 +286,14 @@ function LoginForm() {
 
         {/* Alerts */}
         {authError && (
-          <div role="alert" className="py-2.5 px-3 rounded-[10px] bg-clay-soft border border-clay/40 text-clay text-xs font-bold text-center">
+          <div role="alert" className="text-sm font-bold text-clay">
             
             <span>{authError}</span>
           </div>
         )}
 
         {authSuccess && (
-          <div role="status" className="py-2.5 px-3 rounded-[10px] bg-leaf-soft border border-leaf/40 text-leaf text-xs font-bold text-center">
+          <div role="status" className="text-sm font-bold text-leaf">
             
             <span>{authSuccess}</span>
           </div>
@@ -314,24 +310,20 @@ function LoginForm() {
               className="flex justify-center items-center w-full max-w-[260px] overflow-hidden"
             />
           </div>
-          <p className="text-[10px] text-center text-muted">
-            {isGoogleConfigured
-              ? lang === 'ar'
-                ? 'تسجيل بحساب Google مع تحقق خادمي'
-                : 'Sign in with Google, verified server-side'
-              : lang === 'ar'
-                ? 'تسجيل Google غير مهيأ (NEXT_PUBLIC_GOOGLE_CLIENT_ID غير مضبوط)'
-                : 'Google sign-in is not configured (NEXT_PUBLIC_GOOGLE_CLIENT_ID is unset)'}
-          </p>
+          {!isGoogleConfigured && (
+            <p className="bf-caption text-center">
+              {lang === 'ar' ? 'تسجيل Google غير مهيأ حاليًا.' : 'Google sign-in is not configured.'}
+            </p>
+          )}
         </div>
 
         {/* Divider */}
         <div className="flex items-center gap-2.5">
           <div className="h-px flex-1 bg-ink/10" />
-          <span className="text-[10px] text-muted font-bold uppercase tracking-wider">
+          <span className="bf-caption">
             {isSupabaseConfigured
-              ? lang === 'ar' ? 'أو بالبريد الإلكتروني' : 'or with email'
-              : lang === 'ar' ? 'أو بالبريد الإلكتروني' : 'or with email'}
+              ? lang === 'ar' ? 'أو بالبريد' : 'or with email'
+              : lang === 'ar' ? 'أو بالبريد' : 'or with email'}
           </span>
           <div className="h-px flex-1 bg-ink/10" />
         </div>
@@ -341,7 +333,7 @@ function LoginForm() {
           {isRegisterMode && (
             <div>
               <label htmlFor="login-name" className="bf-label block mb-1.5">
-                {lang === 'ar' ? 'اسم المزارع أو الحقل (اختياري)' : 'Farmer or field name (optional)'}
+                {lang === 'ar' ? 'الاسم (اختياري)' : 'Name (optional)'}
               </label>
               <input
                 id="login-name"
@@ -383,7 +375,7 @@ function LoginForm() {
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="text-[10px] text-muted hover:text-ink"
+                className="text-xs font-bold text-muted min-h-[44px] px-2 -me-2"
               >
                 {showPassword
                   ? (lang === 'ar' ? 'إخفاء' : 'Hide')
@@ -406,7 +398,7 @@ function LoginForm() {
             {fieldErrors.password ? (
               <p id="login-password-error" role="alert" className="mt-1 text-xs font-bold text-clay">{fieldErrors.password}</p>
             ) : (
-              <p id="login-password-hint" className="mt-1 text-[11px] font-bold text-muted">{lang === 'ar' ? '٦ أحرف على الأقل' : 'At least 6 characters'}</p>
+              <p id="login-password-hint" className="bf-caption mt-1">{lang === 'ar' ? '٨ أحرف على الأقل' : 'At least 8 characters'}</p>
             )}
           </div>
 
@@ -417,7 +409,7 @@ function LoginForm() {
           >
             {isLoading ? (
               <>
-                <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <span className="bf-spinner" aria-hidden="true" />
                 <span>{lang === 'ar' ? 'جارٍ الاتصال...' : 'Connecting...'}</span>
               </>
             ) : isRegisterMode ? (
@@ -432,19 +424,18 @@ function LoginForm() {
             type="button"
             onClick={handleSupabaseAuth}
             disabled={isLoading}
-            className="w-full py-2 px-4 rounded-xl border border-[#384536]/25 text-[#384536] text-[11px] font-bold transition-all active:scale-[0.98] disabled:opacity-50"
+            className="bf-btn bf-btn-ghost bf-btn-block text-xs"
           >
-            {lang === 'ar' ? 'الدخول عبر Supabase (اختياري)' : 'Continue with Supabase (optional)'}
+            {lang === 'ar' ? 'الدخول عبر Supabase' : 'Continue with Supabase'}
           </button>
         )}
       </div>
 
       {/* Footer Info */}
-      <footer className="w-full max-w-sm sm:max-w-md mx-auto text-center text-[11px] text-muted font-bold shrink-0 space-y-1">
-        <Link href="/" className="underline text-canal">
-          {lang === 'ar' ? 'رجوع للصفحة الرئيسية وحدود المنتج' : 'Back to home and product limits'}
+      <footer className="w-full max-w-sm sm:max-w-md mx-auto text-center shrink-0">
+        <Link href="/" className="text-xs font-bold underline underline-offset-4">
+          {lang === 'ar' ? 'الصفحة الرئيسية وحدود المنتج' : 'Home and product limits'}
         </Link>
-        <p>BlinkFarms — {lang === 'ar' ? 'نموذج أولي' : 'prototype'}</p>
       </footer>
     </main>
   );
@@ -454,7 +445,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <main className="bf-ledger-bg min-h-dvh flex items-center justify-center p-4" role="status" aria-busy="true">
+        <main className="min-h-dvh bg-paper flex items-center justify-center p-4" role="status" aria-busy="true">
           <div className="bf-card w-full max-w-sm p-5 space-y-3">
             <div className="bf-skeleton h-6 w-2/3" />
             <div className="bf-skeleton h-11 w-full" />
