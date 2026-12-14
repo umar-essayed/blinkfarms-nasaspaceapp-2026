@@ -381,7 +381,7 @@ export default function LiveVoiceOverlay({
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#1B241A]/95 backdrop-blur-2xl text-[#FAF7F2] select-none p-4 sm:p-8 animate-in fade-in duration-300"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#1A241C]/95 text-[#F7F8F5] select-none p-4 sm:p-8 animate-in fade-in duration-300"
     >
       {/* Top Header: Status & Close */}
       <div className="w-full max-w-xl flex items-center justify-between shrink-0">
@@ -389,13 +389,13 @@ export default function LiveVoiceOverlay({
           <img
             src="/blink-ai-logo.png"
             alt="BlinkAI"
-            className="w-9 h-9 rounded-full object-cover border border-[#EFDFC8]/40 shadow-md shrink-0"
+            className="w-9 h-9 rounded-full object-cover border border-[#FBF0D3]/40 shadow-md shrink-0"
           />
           <div className="flex flex-col">
-            <span className="text-sm font-bold text-[#FAF7F2] flex items-center gap-1.5">
+            <span className="text-sm font-bold text-[#F7F8F5] flex items-center gap-1.5">
               <span>{lang === 'ar' ? 'محادثة صوتية بالضغط والتحدث' : 'Push-to-Talk Voice Chat'}</span>
             </span>
-            <span className="text-[11px] text-[#C7D3C5]">
+            <span className="text-[11px] text-[#D8DED3]">
               {voiceState === 'listening' && (lang === 'ar' ? 'أنا سامعك.. اتفضل اتكلم' : 'Listening to you...')}
               {voiceState === 'processing' && (lang === 'ar' ? 'جاري تفريغ التسجيل وتجهيز الرد...' : 'Transcribing recording & preparing reply...')}
               {voiceState === 'speaking' && (lang === 'ar' ? 'BlinkAI يتحدث الآن' : 'BlinkAI is speaking...')}
@@ -406,7 +406,7 @@ export default function LiveVoiceOverlay({
 
         <button
           onClick={() => { stopVoiceSession(); onClose(); }}
-          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[#FAF7F2] flex items-center justify-center transition-all"
+          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[#F7F8F5] flex items-center justify-center transition-all"
           title={lang === 'ar' ? 'إغلاق الصوت والرجوع للشات' : 'Close voice and return to chat'}
         >
           ✕
@@ -420,12 +420,12 @@ export default function LiveVoiceOverlay({
           <div
             className={`absolute inset-0 rounded-full transition-all duration-700 blur-2xl opacity-40 ${
               voiceState === 'listening'
-                ? 'bg-[#546C51] scale-110'
+                ? 'bg-[#356B45] scale-110'
                 : voiceState === 'processing'
-                ? 'bg-[#EFDFC8] animate-spin'
+                ? 'bg-[#FBF0D3] animate-spin'
                 : voiceState === 'speaking'
-                ? 'bg-[#384536] scale-125 animate-pulse'
-                : 'bg-[#384536]/30'
+                ? 'bg-[#1F5C36] scale-125 animate-pulse'
+                : 'bg-[#1F5C36]/30'
             }`}
             style={{
               transform: voiceState === 'listening' ? `scale(${1 + volumeLevel / 150})` : undefined,
@@ -436,9 +436,9 @@ export default function LiveVoiceOverlay({
           <div
             className={`absolute inset-4 rounded-full border transition-all duration-300 ${
               voiceState === 'listening'
-                ? 'border-[#EFDFC8]/40 animate-ping'
+                ? 'border-[#FBF0D3]/40 animate-ping'
                 : voiceState === 'speaking'
-                ? 'border-[#EFDFC8]/50 animate-pulse'
+                ? 'border-[#FBF0D3]/50 animate-pulse'
                 : 'border-white/10'
             }`}
           />
@@ -457,12 +457,12 @@ export default function LiveVoiceOverlay({
             }}
             className={`relative z-10 w-44 h-44 sm:w-52 sm:h-52 rounded-full flex flex-col items-center justify-center cursor-pointer shadow-2xl transition-all duration-300 active:scale-95 p-3 ${
               voiceState === 'listening'
-                ? 'bg-gradient-to-tr from-[#384536] to-[#546C51] shadow-[#384536]/50'
+                ? 'bg-primary shadow-md'
                 : voiceState === 'processing'
-                ? 'bg-gradient-to-tr from-[#384536] to-[#758F72] shadow-[#384536]/50 animate-pulse'
+                ? 'bg-primary shadow-md animate-pulse'
                 : voiceState === 'speaking'
-                ? 'bg-gradient-to-tr from-[#253024] to-[#384536] shadow-[#384536]/50'
-                : 'bg-gradient-to-tr from-[#253024] to-[#1B241A] shadow-black/50'
+                ? 'bg-primary-hover shadow-md'
+                : 'bg-text shadow-md'
             }`}
           >
             <img
@@ -473,7 +473,7 @@ export default function LiveVoiceOverlay({
                 transform: voiceState === 'listening' ? `scale(${1 + volumeLevel / 180})` : undefined,
               }}
             />
-            <span className="text-[11px] font-black tracking-wide text-white drop-shadow">
+            <span className="text-[11px] font-bold tracking-wide text-white drop-shadow">
               BlinkAI
             </span>
             <span className="text-[9px] font-semibold text-white/80">
@@ -488,8 +488,8 @@ export default function LiveVoiceOverlay({
         {/* Transcript of the last batch exchange */}
         <div className="w-full mt-6 px-4 text-center space-y-2">
           {userTranscript && (
-            <div className="p-2.5 rounded-2xl bg-[#253024]/80 border border-[#EFDFC8]/15 text-xs sm:text-sm text-[#FAF7F2] font-medium">
-              <span className="text-[#EFDFC8] font-bold block text-[10px] mb-0.5">
+            <div className="p-2.5 rounded-2xl bg-[#184A2B]/80 border border-[#FBF0D3]/15 text-xs sm:text-sm text-[#F7F8F5] font-medium">
+              <span className="text-[#FBF0D3] font-bold block text-[10px] mb-0.5">
                 {lang === 'ar' ? 'كلامك:' : 'You said:'}
               </span>
               &quot;{userTranscript}&quot;
@@ -497,8 +497,8 @@ export default function LiveVoiceOverlay({
           )}
 
           {assistantReply && (
-            <div className="p-3 rounded-2xl bg-white/95 border border-[#384536]/15 text-xs sm:text-sm text-[#243023] leading-relaxed font-normal max-h-32 overflow-y-auto scrollbar-thin shadow-md">
-              <span className="text-[#384536] font-bold block text-[10px] mb-0.5">
+            <div className="p-3 rounded-2xl bg-white/95 border border-[#1F5C36]/15 text-xs sm:text-sm text-[#1A241C] leading-relaxed font-normal max-h-32 overflow-y-auto scrollbar-thin shadow-md">
+              <span className="text-[#1F5C36] font-bold block text-[10px] mb-0.5">
                 {lang === 'ar' ? 'رد المرشد الزراعي:' : 'Agent Response:'}
               </span>
               {assistantReply}
@@ -506,7 +506,7 @@ export default function LiveVoiceOverlay({
           )}
 
           {errorMessage && (
-            <div className="p-2 rounded-xl bg-[#A8382B]/20 border border-[#A8382B]/30 text-xs text-[#A8382B]">
+            <div className="p-2 rounded-xl bg-[#B3261E]/20 border border-[#B3261E]/30 text-xs text-[#B3261E]">
               {errorMessage}
             </div>
           )}
@@ -520,12 +520,12 @@ export default function LiveVoiceOverlay({
           onClick={toggleMute}
           className={`w-13 h-13 rounded-full flex items-center justify-center text-lg transition-all active:scale-95 ${
             isMuted
-              ? 'bg-[#B87314] text-white'
+              ? 'bg-[#7A4E00] text-white'
               : 'bg-white/10 hover:bg-white/20 text-white'
           }`}
           title={isMuted ? 'إلغاء الكتم' : 'كتم الميكروفون'}
         >
-          {isMuted ? '🔇' : '🎙️'}
+          {isMuted ? '' : ''}
         </button>
 
         {/* Big Push-To-Talk Button */}
@@ -537,18 +537,18 @@ export default function LiveVoiceOverlay({
               startListening();
             }
           }}
-          className="px-6 py-3 rounded-full font-bold text-xs shadow-lg transition-all active:scale-95 flex items-center gap-2 bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] border border-[#EFDFC8]/20"
+          className="px-6 py-3 rounded-full font-bold text-xs shadow-lg transition-all active:scale-95 flex items-center gap-2 bg-[#1F5C36] hover:bg-[#184A2B] text-[#F7F8F5] border border-[#FBF0D3]/20"
         >
-          <span>{voiceState === 'listening' ? '⏹️ تم الكلام' : '▶️ ابدأ الكلام'}</span>
+          <span>{voiceState === 'listening' ? '⏹ تم الكلام' : '▶ ابدأ الكلام'}</span>
         </button>
 
         {/* End Call Button */}
         <button
           onClick={() => { stopVoiceSession(); onClose(); }}
-          className="w-13 h-13 rounded-full bg-[#A8382B] hover:bg-[#912F24] text-white flex items-center justify-center text-lg shadow-lg shadow-[#A8382B]/30 transition-all active:scale-95"
+          className="w-13 h-13 rounded-full bg-[#B3261E] hover:bg-[#8F1D17] text-white flex items-center justify-center text-lg shadow-lg shadow-[#B3261E]/30 transition-all active:scale-95"
           title={lang === 'ar' ? 'إغلاق الصوت والرجوع للشات' : 'Close voice and return to chat'}
         >
-          📞
+          
         </button>
       </div>
     </div>

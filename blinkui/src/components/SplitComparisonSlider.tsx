@@ -41,7 +41,7 @@ export default function SplitComparisonSlider({
   return (
     <div className="space-y-3">
       <div>
-        <h4 className="text-sm font-black text-ink">
+        <h4 className="text-sm font-bold text-ink">
           {ar
             ? 'مقارنة توضيحية: مؤشر الإجهاد مقابل الخضرة'
             : 'Illustrative comparison: stress index vs greenness'}
@@ -75,7 +75,7 @@ export default function SplitComparisonSlider({
         <div className="absolute inset-0 bg-leaf-soft" aria-hidden="true">
           <div className="absolute inset-0 opacity-40 bg-[repeating-linear-gradient(90deg,transparent_0,transparent_22px,rgba(23,40,29,0.25)_22px,rgba(23,40,29,0.25)_24px)]" />
         </div>
-        <div className="absolute top-3 end-3 z-10 bg-paper-card border border-ink/25 rounded-[10px] px-2.5 py-1.5 text-xs font-black text-ink">
+        <div className="absolute top-3 end-3 z-10 bg-paper-card border border-ink/25 rounded-[10px] px-2.5 py-1.5 text-xs font-bold text-ink">
           NDVI{' '}
           <span className="bf-num">
             {ndvi === null ? d.unavailable : fmtNum(ndvi, lang, 2)}
@@ -101,7 +101,7 @@ export default function SplitComparisonSlider({
             <div className="absolute inset-0 opacity-40 bg-[repeating-linear-gradient(0deg,transparent_0,transparent_22px,rgba(23,40,29,0.22)_22px,rgba(23,40,29,0.22)_24px)]" />
           </div>
         </div>
-        <div className="absolute top-3 start-3 z-30 bg-paper-card border border-ink/25 rounded-[10px] px-2.5 py-1.5 text-xs font-black text-ink">
+        <div className="absolute top-3 start-3 z-30 bg-paper-card border border-ink/25 rounded-[10px] px-2.5 py-1.5 text-xs font-bold text-ink">
           ESI{' '}
           <span className="bf-num">
             {esi === null ? d.unavailable : fmtNum(esi, lang, 2)}
@@ -119,7 +119,7 @@ export default function SplitComparisonSlider({
           className="absolute inset-y-0 z-30 -ms-4 w-8 flex items-center justify-center pointer-events-none"
           style={{ insetInlineStart: `${pos}%` }}
         >
-          <div className="w-9 h-9 rounded-full bg-paper-card text-ink border-2 border-ink shadow-stamp-sm flex items-center justify-center font-black text-sm">
+          <div className="w-9 h-9 rounded-full bg-paper-card text-ink border-2 border-ink shadow-stamp-sm flex items-center justify-center font-bold text-sm">
             ↔
           </div>
         </div>

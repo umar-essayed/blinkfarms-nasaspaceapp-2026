@@ -95,10 +95,10 @@ export default function FieldMap({
     // box and no inward "core" buffer: both would invent land geometry.
     if (ring.length < 3) return;
     L.polygon(ring, {
-      color: '#16A34A',
+      color: '#1F6B3A',
       weight: 3,
       fillOpacity: 0.16,
-      fillColor: '#16A34A',
+      fillColor: '#1F6B3A',
     }).addTo(boundaryLayerRef.current);
   };
 
@@ -107,21 +107,21 @@ export default function FieldMap({
     draftLayerRef.current.clearLayers();
     if (corners.length >= 3) {
       L.polygon(corners, {
-        color: '#2F6E3E',
+        color: '#1F6B3A',
         weight: 3,
         dashArray: '5, 5',
         fillOpacity: 0.2,
-        fillColor: '#2F6E3E',
+        fillColor: '#1F6B3A',
       }).addTo(draftLayerRef.current);
     } else if (corners.length === 2) {
-      L.polyline(corners, { color: '#2F6E3E', weight: 3, dashArray: '5, 5' }).addTo(draftLayerRef.current);
+      L.polyline(corners, { color: '#1F6B3A', weight: 3, dashArray: '5, 5' }).addTo(draftLayerRef.current);
     }
     corners.forEach((corner, idx) => {
       const icon = L.divIcon({
         className: 'corner-drag-handle',
         html:
-          `<div style="width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #2F6E3E;` +
-          `display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#2F6E3E">${idx + 1}</div>`,
+          `<div style="width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #1F6B3A;` +
+          `display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#1F6B3A">${idx + 1}</div>`,
         iconSize: [28, 28],
         iconAnchor: [14, 14],
       });
@@ -163,7 +163,7 @@ export default function FieldMap({
       const icon = L.divIcon({
         className: 'field-point-marker',
         html:
-          `<div style="width:22px;height:22px;background:#0071E3;border:3px solid #fff;border-radius:50%;` +
+          `<div style="width:22px;height:22px;background:#0F5E63;border:3px solid #fff;border-radius:50%;` +
           `box-shadow:0 2px 8px rgba(0,0,0,.4)"></div>`,
         iconSize: [22, 22],
         iconAnchor: [11, 11],
@@ -417,7 +417,7 @@ export default function FieldMap({
               onClick={startDrawing}
               className="min-h-11 rounded-xl bg-white/95 px-3 text-xs font-bold text-neutral-800 shadow-md transition active:scale-95"
             >
-              ✏️ {boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
+               {boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
             </button>
           ) : (
             <>
@@ -425,7 +425,7 @@ export default function FieldMap({
                 type="button"
                 onClick={saveDrawing}
                 disabled={!draftValidation.valid}
-                className="min-h-11 rounded-xl bg-[#2F6E3E] px-3 text-xs font-bold text-white shadow-md transition active:scale-95 disabled:opacity-40"
+                className="min-h-11 rounded-xl bg-[#1F6B3A] px-3 text-xs font-bold text-white shadow-md transition active:scale-95 disabled:opacity-40"
               >
                 ✓ {ar ? `حفظ (${draft.length})` : `Save (${draft.length})`}
               </button>

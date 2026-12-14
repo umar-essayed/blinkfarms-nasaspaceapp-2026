@@ -100,7 +100,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
         <button
           type="button"
           onClick={install}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-ink text-paper text-xs font-black shadow-stamp-sm shrink-0"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-ink text-paper text-xs font-bold shadow-stamp-sm shrink-0"
         >
           <DownloadIcon className="w-4 h-4" size={16} />
           <span>{ar ? 'تثبيت التطبيق' : 'Install app'}</span>
@@ -131,7 +131,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/logo.svg" alt="" className="w-14 h-14 mx-auto rounded-[14px]" />
             <div>
-              <h3 className="text-base font-black text-ink">
+              <h3 className="text-base font-bold text-ink">
                 {ar ? 'تثبيت BlinkFarms على الشاشة الرئيسية' : 'Install BlinkFarms on your home screen'}
               </h3>
               <p className="text-xs text-muted mt-1 leading-relaxed">
@@ -157,7 +157,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
               ref={closeRef}
               type="button"
               onClick={() => setShowGuide(false)}
-              className="w-full py-2.5 rounded-[10px] bg-ink text-paper text-sm font-black shadow-stamp-sm"
+              className="w-full py-2.5 rounded-[10px] bg-ink text-paper text-sm font-bold shadow-stamp-sm"
             >
               {ar ? 'فهمت' : 'Got it'}
             </button>

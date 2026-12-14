@@ -94,7 +94,7 @@ export default function StartScreenModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[2000] flex items-end justify-center bg-black/60 p-0 backdrop-blur-md sm:items-center sm:p-6">
+    <div className="fixed inset-0 z-[2000] flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-6">
       <div className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-black/10 bg-white shadow-2xl sm:rounded-3xl">
         <div className="border-b border-black/5 px-5 pb-4 pt-5 sm:px-8">
           <div className="mb-3 flex items-center justify-between gap-3">
@@ -127,7 +127,7 @@ export default function StartScreenModal({
             }}
             className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-md transition hover:bg-blue-700 active:scale-[0.98]"
           >
-            <span aria-hidden>📍</span>
+            <span aria-hidden></span>
             {ar ? 'استخدم موقعي الحالي (نقطة فقط، من غير حدود)' : 'Use my current location (point only, no boundary)'}
           </button>
         </div>

@@ -3,25 +3,48 @@
 @tailwind utilities;
 
 /*
- * BlinkFarms identity — "دفتر الحقل" (field ledger)
- * Ink-green soil, papyrus paper, wheat, canal teal, silt clay.
- * Flat surfaces, ruled lines, tabular numbers. No glass, no gradients.
+ * BlinkFarms design system (see docs/DESIGN_SYSTEM.md).
+ * Tokens are the single source of truth; tailwind.config.ts mirrors them.
+ * Flat surfaces, 1px borders, soft elevation, semantic color only.
  */
 :root {
-  --bf-ink: #17281d;
-  --bf-ink-2: #24382a;
-  --bf-paper: #f4efe3;
-  --bf-paper-2: #ece3d0;
-  --bf-card: #fdfaf2;
-  --bf-line: rgba(23, 40, 29, 0.16);
-  --bf-line-strong: rgba(23, 40, 29, 0.34);
-  --bf-muted: #46543f;
-  --bf-leaf: #2e6b34;
-  --bf-canal: #14666b;
-  --bf-wheat: #7e560b;
-  --bf-wheat-fill: #d9a441;
-  --bf-clay: #a83e22;
-  --bf-focus: #14666b;
+  --bf-bg: #f5f6f3;
+  --bf-surface: #ffffff;
+  --bf-surface-2: #eef1ea;
+  --bf-surface-3: #e3e8de;
+  --bf-text: #1a241c;
+  --bf-text-2: #435144;
+  --bf-text-3: #5a6b5c;
+  --bf-border: #d8ded3;
+  --bf-border-strong: #b9c4b4;
+  --bf-primary: #1f5c36;
+  --bf-primary-hover: #184a2b;
+  --bf-primary-active: #123a21;
+  --bf-primary-soft: #e2efe3;
+  --bf-info: #0f5e63;
+  --bf-info-soft: #e0efef;
+  --bf-warning: #7a4e00;
+  --bf-warning-fill: #d9a441;
+  --bf-warning-soft: #fbf0d3;
+  --bf-danger: #b3261e;
+  --bf-danger-hover: #8f1d17;
+  --bf-danger-soft: #fbe9e7;
+  --bf-success: #1f6b3a;
+  --bf-focus: #0f5e63;
+  /* legacy token names, same values */
+  --bf-ink: var(--bf-text);
+  --bf-ink-2: #243428;
+  --bf-paper: var(--bf-bg);
+  --bf-paper-2: var(--bf-surface-2);
+  --bf-card: var(--bf-surface);
+  --bf-line: var(--bf-border);
+  --bf-line-strong: var(--bf-border-strong);
+  --bf-muted: var(--bf-text-2);
+  --bf-leaf: var(--bf-primary);
+  --bf-canal: var(--bf-info);
+  --bf-wheat: var(--bf-warning);
+  --bf-wheat-fill: var(--bf-warning-fill);
+  --bf-clay: var(--bf-danger);
   color-scheme: light;
 }
 
@@ -31,10 +54,12 @@ html {
 
 html,
 body {
-  background-color: var(--bf-paper);
-  color: var(--bf-ink);
-  font-family: 'Cairo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    Helvetica, Arial, sans-serif;
+  background-color: var(--bf-bg);
+  color: var(--bf-text);
+  font-family: 'IBM Plex Sans Arabic', Tajawal, Cairo, -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.625;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   width: 100%;
@@ -44,48 +69,415 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Ruled ledger background: faint horizontal rules like a field notebook. */
-.bf-ledger-bg {
-  background-color: var(--bf-paper);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0,
-    transparent 31px,
-    rgba(23, 40, 29, 0.045) 31px,
-    rgba(23, 40, 29, 0.045) 32px
-  );
-}
-
-/* Core card: flat paper, ink rule, hard offset shadow (stamp, not float). */
-.bf-card {
-  background: var(--bf-card);
-  border: 1.5px solid var(--bf-line-strong);
-  border-radius: 14px;
-  box-shadow: 4px 4px 0 rgba(23, 40, 29, 0.12);
-}
-
-.bf-panel {
-  background: var(--bf-paper-2);
-  border: 1px solid var(--bf-line);
-  border-radius: 12px;
-}
-
-.bf-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--bf-muted);
-}
-
-.bf-num {
+/* Numbers always tabular so columns of readings line up. */
+.bf-num,
+td,
+th {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
 }
 
+/* ---------- Surfaces ---------- */
+.bf-card {
+  background: var(--bf-surface);
+  border: 1px solid var(--bf-border);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(26, 36, 28, 0.06);
+}
+.bf-panel {
+  background: var(--bf-surface-2);
+  border: 1px solid var(--bf-border);
+  border-radius: 14px;
+}
+/* Legacy surface names, same treatment. */
+.organic-card,
+.apple-card {
+  background: var(--bf-surface);
+  border: 1px solid var(--bf-border);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(26, 36, 28, 0.06);
+}
+.organic-card-hover,
+.apple-card-hover {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.organic-card-hover:hover,
+.apple-card-hover:hover {
+  border-color: var(--bf-border-strong);
+  box-shadow: 0 4px 16px rgba(26, 36, 28, 0.1);
+}
+/* Legacy page background: plain canvas now, no ruled texture. */
+.bf-ledger-bg {
+  background-color: var(--bf-bg);
+}
+
+/* ---------- Typography helpers ---------- */
+.bf-label {
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+  color: var(--bf-text-2);
+}
+.bf-h1 {
+  font-size: 1.5rem;
+  line-height: 2.125rem;
+  font-weight: 700;
+  color: var(--bf-text);
+}
+.bf-h2 {
+  font-size: 1.25rem;
+  line-height: 1.875rem;
+  font-weight: 700;
+  color: var(--bf-text);
+}
+.bf-h3 {
+  font-size: 1rem;
+  line-height: 1.625rem;
+  font-weight: 600;
+  color: var(--bf-text);
+}
+.bf-caption {
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--bf-text-3);
+}
+
+/* ---------- Buttons: 44px touch, explicit states ---------- */
+.bf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease;
+  text-decoration: none;
+  user-select: none;
+}
+.bf-btn:disabled,
+.bf-btn[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.bf-btn-primary {
+  background: var(--bf-primary);
+  color: #fff;
+}
+.bf-btn-primary:hover {
+  background: var(--bf-primary-hover);
+}
+.bf-btn-primary:active {
+  background: var(--bf-primary-active);
+}
+.bf-btn-secondary {
+  background: var(--bf-surface);
+  border-color: var(--bf-border-strong);
+  color: var(--bf-text);
+}
+.bf-btn-secondary:hover {
+  background: var(--bf-surface-2);
+}
+.bf-btn-secondary:active {
+  background: var(--bf-surface-3);
+}
+.bf-btn-ghost {
+  background: transparent;
+  color: var(--bf-text-2);
+}
+.bf-btn-ghost:hover {
+  background: var(--bf-surface-2);
+  color: var(--bf-text);
+}
+.bf-btn-danger {
+  background: var(--bf-danger);
+  color: #fff;
+}
+.bf-btn-danger:hover {
+  background: var(--bf-danger-hover);
+}
+.bf-btn-sm {
+  min-height: 44px; /* touch floor holds even for "small" buttons */
+  padding: 0.375rem 0.75rem;
+  font-size: 0.8125rem;
+}
+.bf-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--bf-text-2);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.bf-icon-btn:hover {
+  background: var(--bf-surface-2);
+  color: var(--bf-text);
+}
+.bf-icon-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ---------- Forms ---------- */
+.bf-input,
+.bf-select,
+.bf-textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--bf-border-strong);
+  background: var(--bf-surface);
+  color: var(--bf-text);
+  font-size: 1rem; /* >=16px stops iOS focus zoom */
+  line-height: 1.5;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.bf-input::placeholder,
+.bf-textarea::placeholder {
+  color: var(--bf-text-3);
+}
+.bf-input:hover,
+.bf-select:hover,
+.bf-textarea:hover {
+  border-color: var(--bf-text-3);
+}
+.bf-input:focus,
+.bf-select:focus,
+.bf-textarea:focus {
+  outline: none;
+  border-color: var(--bf-focus);
+  box-shadow: 0 0 0 3px var(--bf-info-soft);
+}
+.bf-input:disabled,
+.bf-select:disabled,
+.bf-textarea:disabled {
+  background: var(--bf-surface-2);
+  color: var(--bf-text-3);
+  cursor: not-allowed;
+}
+.bf-input[aria-invalid='true'],
+.bf-select[aria-invalid='true'],
+.bf-textarea[aria-invalid='true'] {
+  border-color: var(--bf-danger);
+}
+.bf-input[aria-invalid='true']:focus {
+  box-shadow: 0 0 0 3px var(--bf-danger-soft);
+}
+.bf-field-error {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--bf-danger);
+}
+.bf-field-hint {
+  font-size: 0.8125rem;
+  color: var(--bf-text-3);
+}
+
+/* ---------- Badges & alerts (state, not decoration) ---------- */
+.bf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-surface-2);
+  color: var(--bf-text-2);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bf-badge-success {
+  background: var(--bf-primary-soft);
+  border-color: transparent;
+  color: var(--bf-success);
+}
+.bf-badge-info {
+  background: var(--bf-info-soft);
+  border-color: transparent;
+  color: var(--bf-info);
+}
+.bf-badge-warning {
+  background: var(--bf-warning-soft);
+  border-color: transparent;
+  color: var(--bf-warning);
+}
+.bf-badge-danger {
+  background: var(--bf-danger-soft);
+  border-color: transparent;
+  color: var(--bf-danger);
+}
+.bf-alert {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  padding: 0.75rem 1rem;
+  border-radius: 14px;
+  border: 1px solid var(--bf-border);
+  background: var(--bf-surface);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--bf-text);
+}
+.bf-alert-info {
+  background: var(--bf-info-soft);
+  border-color: transparent;
+  color: var(--bf-text);
+}
+.bf-alert-warning {
+  background: var(--bf-warning-soft);
+  border-color: transparent;
+}
+.bf-alert-danger {
+  background: var(--bf-danger-soft);
+  border-color: transparent;
+  color: var(--bf-danger);
+}
+.bf-alert-success {
+  background: var(--bf-primary-soft);
+  border-color: transparent;
+  color: var(--bf-success);
+}
+
+/* ---------- Empty / loading ---------- */
+.bf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--bf-text-2);
+  font-size: 0.875rem;
+}
+@keyframes bfPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.bf-skeleton {
+  background: var(--bf-surface-3);
+  border-radius: 6px;
+  animation: bfPulse 1.4s ease-in-out infinite;
+}
+.bf-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: bfSpin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes bfSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- Navigation ---------- */
+.bf-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--bf-text-2);
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  width: 100%;
+  text-align: start;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.bf-nav-item:hover {
+  background: var(--bf-surface-2);
+  color: var(--bf-text);
+}
+.bf-nav-item[aria-current='page'] {
+  background: var(--bf-primary-soft);
+  color: var(--bf-primary);
+}
+.bf-bottom-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  min-height: 52px;
+  min-width: 64px;
+  padding: 0.375rem 0.75rem;
+  border-radius: 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--bf-text-3);
+  text-decoration: none;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.bf-bottom-nav-item[aria-current='page'] {
+  color: var(--bf-primary);
+}
+
+/* Segmented control (login tabs, strategy switchers) */
+.bf-segmented {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 12px;
+  background: var(--bf-surface-2);
+  border: 1px solid var(--bf-border);
+}
+.bf-segmented > button {
+  min-height: 44px;
+  border-radius: 9px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--bf-text-2);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.bf-segmented > button:hover {
+  color: var(--bf-text);
+}
+.bf-segmented > button[aria-pressed='true'],
+.bf-segmented > button[aria-selected='true'] {
+  background: var(--bf-surface);
+  color: var(--bf-text);
+  box-shadow: 0 1px 2px rgba(26, 36, 28, 0.1);
+}
+
+/* ---------- Focus: visible everywhere, never removed ---------- */
 a:focus-visible,
 button:focus-visible,
 select:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 [tabindex]:focus-visible {
   outline: 3px solid var(--bf-focus);
   outline-offset: 2px;
@@ -103,29 +495,9 @@ input:focus-visible,
   }
 }
 
-/* Legacy class names kept for components outside the UI slice,
-   restyled onto the ledger identity. */
-.organic-card,
-.apple-card {
-  background: var(--bf-card);
-  border: 1.5px solid var(--bf-line-strong);
-  border-radius: 14px;
-  box-shadow: 4px 4px 0 rgba(23, 40, 29, 0.12);
-}
-
-.organic-card-hover,
-.apple-card-hover {
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
-}
-.organic-card-hover:hover,
-.apple-card-hover:hover {
-  transform: translate(-1px, -1px);
-  box-shadow: 5px 5px 0 rgba(23, 40, 29, 0.16);
-}
-
 @keyframes tileHighlightAnimation {
   0% {
-    box-shadow: 0 0 0 3px rgba(20, 102, 107, 0.55);
+    box-shadow: 0 0 0 3px rgba(15, 94, 99, 0.5);
   }
   100% {
     box-shadow: none;
@@ -134,25 +506,21 @@ input:focus-visible,
 .tile-updated-highlight {
   animation: tileHighlightAnimation 1.4s ease forwards;
 }
-
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 .animate-fadeIn {
-  animation: fadeIn 0.3s ease forwards;
+  animation: fadeIn 0.2s ease forwards;
 }
-
 @keyframes slideUp {
   from {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -160,22 +528,7 @@ input:focus-visible,
   }
 }
 .animate-slideUp {
-  animation: slideUp 0.35s ease forwards;
-}
-
-@keyframes bfPulse {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-.bf-skeleton {
-  background: var(--bf-paper-2);
-  border-radius: 8px;
-  animation: bfPulse 1.4s ease-in-out infinite;
+  animation: slideUp 0.25s ease forwards;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -185,7 +538,6 @@ input:focus-visible,
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
-
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -194,6 +546,6 @@ input:focus-visible,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(23, 40, 29, 0.28);
+  background: var(--bf-border-strong);
   border-radius: 9999px;
 }

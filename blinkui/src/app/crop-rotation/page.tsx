@@ -19,14 +19,14 @@ export default function CropRotationRedirectPage() {
   }, [router]);
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#F8F5EE] p-4 font-sans text-[#243023]">
-      <div className="w-full max-w-sm rounded-3xl border border-[#384536]/10 bg-white p-5 text-center shadow-sm">
-        <span className="text-2xl" aria-hidden>🔄</span>
-        <p className="mt-2 text-sm font-bold">جاري فتح خطة الدورة الزراعية…</p>
-        <p className="mt-1 text-xs text-[#576855]">Opening the crop rotation planner…</p>
+    <main className="flex min-h-dvh items-center justify-center bg-bg p-4 font-sans text-text">
+      <div className="bf-card w-full max-w-sm p-6 text-center" role="status" aria-busy="true">
+        <span className="bf-spinner mx-auto block text-primary" aria-hidden="true" />
+        <p className="mt-4 text-base font-semibold">جاري فتح خطة الدورة الزراعية…</p>
+        <p className="mt-1 text-sm text-text-2">Opening the crop rotation planner…</p>
         <Link
           href="/?tab=rotation"
-          className="mt-4 flex min-h-11 items-center justify-center rounded-2xl bg-[#384536] px-4 text-sm font-bold text-[#FAF7F2] transition active:scale-95"
+          className="bf-btn bf-btn-primary mt-5 w-full"
         >
           فتح الدورة / Open rotation
         </Link>

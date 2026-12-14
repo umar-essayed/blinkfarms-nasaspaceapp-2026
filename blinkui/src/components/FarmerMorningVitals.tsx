@@ -58,7 +58,7 @@ export default function FarmerMorningVitals({
   const statePanel = (title: string, note: string, showRetry: boolean) => (
     <div className="bf-card p-5 h-full flex flex-col justify-center gap-3" role="status">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h2 className="text-base font-black text-ink">{d.decisionsTitle}</h2>
+        <h2 className="text-base font-bold text-ink">{d.decisionsTitle}</h2>
         <ProvenanceBadge state={badgeFor(status)} lang={lang} />
       </div>
       {status === 'loading' ? (
@@ -70,7 +70,7 @@ export default function FarmerMorningVitals({
         </div>
       ) : (
         <>
-          <p className="text-sm font-black text-ink">{title}</p>
+          <p className="text-sm font-bold text-ink">{title}</p>
           <p className="text-sm leading-relaxed text-muted">{note}</p>
           {showRetry && onRetry && (
             <button
@@ -133,7 +133,7 @@ export default function FarmerMorningVitals({
           {icon}
         </span>
         <div className="min-w-0">
-          <div className="text-[13px] font-black text-ink leading-tight">{label}</div>
+          <div className="text-[13px] font-bold text-ink leading-tight">{label}</div>
           <div className="text-[11px] text-muted leading-tight mt-0.5">{sub}</div>
         </div>
       </div>
@@ -158,7 +158,7 @@ export default function FarmerMorningVitals({
         <div className="min-w-0">
           <p className="bf-label">{d.decisionsTitle}</p>
           <h2
-            className={`text-base sm:text-lg font-black leading-snug mt-1 ${
+            className={`text-base sm:text-lg font-bold leading-snug mt-1 ${
               isAlert ? 'text-clay' : 'text-ink'
             }`}
           >
@@ -170,7 +170,7 @@ export default function FarmerMorningVitals({
         </div>
         <div className="shrink-0 text-center bf-panel px-3 py-2">
           <div className="bf-label">ESI</div>
-          <div className="bf-num text-xl font-black text-ink">
+          <div className="bf-num text-xl font-bold text-ink">
             {fmtNum(hydro.evaporativeStressIndex, lang, 2)}
           </div>
           <div className="text-[10px] text-muted bf-num">
@@ -194,7 +194,7 @@ export default function FarmerMorningVitals({
             (areaFeddan > 0
               ? ` · ${d.totalForField}: ${fmtNum(irr.volumeTotalFieldM3, lang, 0)} ${lang === 'ar' ? 'م³' : 'm³'}`
               : ''),
-          <div className="bf-num text-lg sm:text-xl font-black text-ink">
+          <div className="bf-num text-lg sm:text-xl font-bold text-ink">
             {fmtNum(irr.volumePerFeddanM3, lang, 0)}{' '}
             <span className="text-[11px] font-bold text-muted">{d.perFeddan}</span>
           </div>,
@@ -214,7 +214,7 @@ export default function FarmerMorningVitals({
                 ? ` · ${d.rain}: ${fmtNum(spray.rainMm, lang, 1)} ${lang === 'ar' ? 'مم' : 'mm'}`
                 : ''),
           <div
-            className={`text-sm sm:text-base font-black ${
+            className={`text-sm sm:text-base font-bold ${
               spray.isSafeToSpray === null
                 ? 'text-muted'
                 : spray.isSafeToSpray
@@ -235,7 +235,7 @@ export default function FarmerMorningVitals({
           <LeafIcon className="w-5 h-5" />,
           d.canopyTemp,
           `${d.airTemp}: ${fmtNum(temp.ambientAirC, lang, 1)}° · ${d.tempDiff}: ${fmtNum(temp.deltaTC, lang, 1)}°`,
-          <div className="bf-num text-lg sm:text-xl font-black text-ink">
+          <div className="bf-num text-lg sm:text-xl font-bold text-ink">
             {fmtNum(temp.canopyTempC, lang, 1)}°
           </div>,
           'temp'
@@ -253,8 +253,8 @@ export default function FarmerMorningVitals({
   ) => (
     <div className="bf-panel p-3.5 space-y-2 min-w-0">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-black text-ink">{label}</span>
-        <span className="bf-num text-base font-black text-ink">{value}</span>
+        <span className="text-xs font-bold text-ink">{label}</span>
+        <span className="bf-num text-base font-bold text-ink">{value}</span>
       </div>
       {fraction !== null && (
         <div
@@ -286,7 +286,7 @@ export default function FarmerMorningVitals({
   const bottomGauges = (
     <div className="bf-card p-4 sm:p-5 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap pb-2 border-b-2 border-ink/10">
-        <h3 className="text-sm font-black text-ink">{d.indicatorsTitle}</h3>
+        <h3 className="text-sm font-bold text-ink">{d.indicatorsTitle}</h3>
         <ProvenanceBadge
           state="ESTIMATED"
           source={sourceLabel}

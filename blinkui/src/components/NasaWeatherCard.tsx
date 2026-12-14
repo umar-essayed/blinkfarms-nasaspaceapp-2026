@@ -63,7 +63,7 @@ export default function NasaWeatherCard({
     return (
       <div className="bf-card p-4 sm:p-5" role="status" aria-busy="true">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-sm font-black text-ink">{d.weatherTitle}</h3>
+          <h3 className="text-sm font-bold text-ink">{d.weatherTitle}</h3>
           <ProvenanceBadge state="LOADING" lang={lang} />
         </div>
         <p className="text-sm text-muted mt-2">{d.weatherLoading}</p>
@@ -80,7 +80,7 @@ export default function NasaWeatherCard({
     return (
       <div className="bf-card p-4 sm:p-5" role="alert">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-sm font-black text-ink">{d.weatherTitle}</h3>
+          <h3 className="text-sm font-bold text-ink">{d.weatherTitle}</h3>
           <ProvenanceBadge state="UNAVAILABLE" lang={lang} />
         </div>
         <p className="text-sm font-bold text-clay mt-2">{d.weatherError}</p>
@@ -103,7 +103,7 @@ export default function NasaWeatherCard({
   const cell = (label: string, value: string, sub?: string) => (
     <div className="bf-panel p-3 min-w-0">
       <div className="bf-label">{label}</div>
-      <div className="bf-num text-xl font-black text-ink mt-1">{value}</div>
+      <div className="bf-num text-xl font-bold text-ink mt-1">{value}</div>
       {sub && <div className="text-[11px] text-muted mt-0.5">{sub}</div>}
     </div>
   );
@@ -112,7 +112,7 @@ export default function NasaWeatherCard({
     <div className="bf-card p-4 sm:p-5 space-y-3">
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <div className="min-w-0">
-          <h3 className="text-sm font-black text-ink">{d.weatherTitle}</h3>
+          <h3 className="text-sm font-bold text-ink">{d.weatherTitle}</h3>
           <p className="text-[11px] text-muted bf-num mt-0.5">
             {lat.toFixed(3)}°, {lon.toFixed(3)}° · {d.observationDate}: {obs.date}
           </p>

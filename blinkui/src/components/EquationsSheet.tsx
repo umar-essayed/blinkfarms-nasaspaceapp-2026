@@ -129,7 +129,7 @@ export default function EquationsSheet({
       >
         <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b-2 border-ink/10">
           <div>
-            <h3 className="text-base font-black text-ink">{d.equations}</h3>
+            <h3 className="text-base font-bold text-ink">{d.equations}</h3>
             <p className="text-[11px] text-muted">
               {ar
                 ? 'تعريفات مرجعية؛ القيمة تظهر فقط لو رجعت لحقلك فعلًا'
@@ -154,13 +154,13 @@ export default function EquationsSheet({
               className="bf-panel px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
             >
               <div className="min-w-0">
-                <div className="text-[13px] font-black text-ink">{eq.name}</div>
+                <div className="text-[13px] font-bold text-ink">{eq.name}</div>
                 <div className="bf-num text-[12px] text-canal font-bold" dir="ltr">
                   {eq.formula}
                 </div>
                 <div className="text-[11px] text-muted mt-0.5">{eq.note}</div>
               </div>
-              <span className="bf-num shrink-0 text-[13px] font-black text-ink bg-paper-card border border-ink/15 rounded-lg px-2.5 py-1">
+              <span className="bf-num shrink-0 text-[13px] font-bold text-ink bg-paper-card border border-ink/15 rounded-lg px-2.5 py-1">
                 {eq.value}
               </span>
             </div>

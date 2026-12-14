@@ -10,7 +10,7 @@ import type { Language } from './types';
 
 const ar = {
   appName: 'BlinkFarms',
-  tagline: 'دفتر الحقل: بيانات بمصدرها، أو «غير متاح»',
+  tagline: 'بيانات الحقل بمصدرها ووقتها، أو «غير متاح»',
   tabRadar: 'الحقل',
   tabRotation: 'الدورة',
   tabChat: 'المساعد',
@@ -102,7 +102,7 @@ export type Dictionary = typeof ar;
 
 const en: Dictionary = {
   appName: 'BlinkFarms',
-  tagline: 'Field ledger: data with its source, or “unavailable”',
+  tagline: 'Field data with its source and time, or “unavailable”',
   tabRadar: 'Field',
   tabRotation: 'Rotation',
   tabChat: 'Assistant',

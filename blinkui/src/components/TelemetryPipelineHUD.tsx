@@ -43,7 +43,7 @@ export default function TelemetryPipelineHUD({
         className="bf-card p-4 space-y-3"
       >
         <div className="flex items-center justify-between gap-2">
-          <h4 className="text-[13px] font-black text-ink">
+          <h4 className="text-[13px] font-bold text-ink">
             {error ? d.statusError : d.statusLoading}
           </h4>
           <span className="flex items-center gap-2">
@@ -77,11 +77,11 @@ export default function TelemetryPipelineHUD({
                   aria-current={state === 'current' ? 'step' : undefined}
                   className={`flex items-center gap-2 text-[12px] ${
                     state === 'pending' ? 'text-muted/70' : 'text-ink-2'
-                  } ${state === 'current' ? 'font-black' : 'font-medium'}`}
+                  } ${state === 'current' ? 'font-bold' : 'font-medium'}`}
                 >
                   <span
                     aria-hidden="true"
-                    className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center text-[10px] font-black ${
+                    className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center text-[10px] font-bold ${
                       state === 'done'
                         ? 'bg-leaf text-white border-leaf'
                         : state === 'current'

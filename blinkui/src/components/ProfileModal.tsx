@@ -66,7 +66,7 @@ export default function ProfileModal({
   const row = (label: string, value: React.ReactNode) => (
     <div className="flex items-center justify-between gap-3 py-1.5">
       <span className="text-xs font-bold text-muted">{label}</span>
-      <span className="text-xs font-black text-ink text-end min-w-0 truncate">
+      <span className="text-xs font-bold text-ink text-end min-w-0 truncate">
         {value}
       </span>
     </div>
@@ -108,7 +108,7 @@ export default function ProfileModal({
           </div>
           {user ? (
             <div>
-              <h3 className="text-lg font-black text-ink">{user.name}</h3>
+              <h3 className="text-lg font-bold text-ink">{user.name}</h3>
               {user.email && (
                 <p className="text-xs text-muted bf-num mt-0.5" dir="ltr">
                   {user.email}
@@ -117,7 +117,7 @@ export default function ProfileModal({
             </div>
           ) : (
             <div>
-              <h3 className="text-base font-black text-ink">
+              <h3 className="text-base font-bold text-ink">
                 {ar ? 'بيانات الحساب غير متاحة' : 'Account data unavailable'}
               </h3>
               <p className="text-xs text-muted mt-1 leading-relaxed">
@@ -147,14 +147,14 @@ export default function ProfileModal({
               onClose();
               onOpenFarmSetup();
             }}
-            className="w-full py-2.5 rounded-[10px] bg-paper-2 border border-ink/20 text-sm font-black text-ink shadow-stamp-sm"
+            className="w-full py-2.5 rounded-[10px] bg-paper-2 border border-ink/20 text-sm font-bold text-ink shadow-stamp-sm"
           >
             {d.changeField}
           </button>
           <button
             type="button"
             onClick={onLogout}
-            className="w-full py-2.5 rounded-[10px] bg-clay-soft border border-clay/30 text-sm font-black text-clay"
+            className="w-full py-2.5 rounded-[10px] bg-clay-soft border border-clay/30 text-sm font-bold text-clay"
           >
             {ar ? 'تسجيل الخروج' : 'Log out'}
           </button>

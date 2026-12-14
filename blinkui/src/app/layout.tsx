@@ -5,11 +5,11 @@ import './globals.css';
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#17281D',
+  themeColor: '#1F5C36',
 };
 
 export const metadata: Metadata = {
-  title: 'BlinkFarms — دفتر الحقل',
+  title: 'BlinkFarms — بيانات الحقل بمصدرها',
   description:
     'أداة دعم قرار زراعي تعرض بيانات الحقل مع مصدرها وحالتها وتاريخ رصدها، وتقول «غير متاح» بدل اختراع أرقام.',
   manifest: '/manifest.json',
@@ -43,11 +43,11 @@ export default function RootLayout({
           crossOrigin="anonymous"
         />
         <link
-          href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap"
+          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
       </head>
-      <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden font-sans bg-paper text-ink">
+      <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden font-sans bg-bg text-text">
         {children}
         <script
           dangerouslySetInnerHTML={{

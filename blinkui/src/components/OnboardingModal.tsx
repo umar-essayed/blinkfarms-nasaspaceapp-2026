@@ -20,7 +20,6 @@ interface OnboardingModalProps {
 
 interface Step {
   badge: string;
-  icon: string;
   title: string;
   desc: string;
   highlight: string;
@@ -44,35 +43,30 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
     ? [
         {
           badge: 'مرحبًا بك',
-          icon: '🌱',
           title: 'BlinkFarms — نموذج أولي لتخطيط الحقل',
           desc: 'هتحدد نقطة حقلك ومساحته المعلنة ومحصوله، وترسم حدوده بنفسك، وبعدها تستكشف ترشيحات دورة مبنية على أولوياتك ومدخلاتك. النتائج تقديرات أولية غير معايرة ميدانيًا.',
           highlight: 'تحقق من أي رقم قبل ما تعتمد عليه في قرار زراعي.',
         },
         {
           badge: 'النقطة والحدود',
-          icon: '📍',
           title: 'الـ GPS نقطة… والحدود ترسمها إنت',
           desc: 'النقر أو الـ GPS بيحدد نقطة موقع بس، ومفيش مربع افتراضي بيتحول لحدود أرضك. الحدود مضلع ترسمه بنفسك من 3 نقاط على الأقل، ومساحته تُحسب منه مباشرة.',
           highlight: 'من غير رسم، مفيش حدود — وده مقصود.',
         },
         {
           badge: 'الخريطة والعينات',
-          icon: '🗺️',
           title: 'صور Esri بتاريخ غير معروف، وعينات للتجربة',
           desc: 'الخريطة الأساسية Esri World Imagery وتاريخ التقاطها غير معروف، وليست صورة NASA أو Sentinel. والعينات الجاهزة مضلعات توضيحية بذاكرة ومحصول وتربة افتراضية موسومة، مش حدود رسمية ولا قياسات.',
           highlight: 'استخدم الصورة للرسم والتوجيه، وتحقق على الطبيعة.',
         },
         {
           badge: 'التخطيط والمساعد',
-          icon: '🌾',
           title: 'ترشيحات دورة ومساعد محادثة بحدود واضحة',
           desc: 'المخطط بيرتب بدائل حسب أولوياتك، والمساعد بيجاوب حسب البيانات المتاحة وإعدادات الخدمة. لا توفير مضمون ولا تشخيص مؤكد من غير بيانات حقل حقيقية ومراجعة مختص.',
           highlight: 'راجع أي توصية مع مهندس زراعي قبل التنفيذ.',
         },
         {
           badge: 'ابدأ الآن',
-          icon: '🧪',
           title: 'جرّب عينة أو حدّد نقطة حقلك',
           desc: 'اختر عينة توضيحية لتجربة الواجهة، أو استخدم موقعك الحالي كنقطة بداية وبعدها ارسم حدود أرضك بنفسك.',
           highlight: 'العينة للتجربة فقط — ليست حدودًا رسمية.',
@@ -81,35 +75,30 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
     : [
         {
           badge: 'Welcome',
-          icon: '🌱',
           title: 'BlinkFarms — a field-planning prototype',
           desc: 'You set your field point, declared area, and crop, draw its boundary yourself, then explore rotation suggestions driven by your priorities and inputs. Results are early, field-uncalibrated estimates.',
           highlight: 'Verify every number before using it for a farming decision.',
         },
         {
           badge: 'Point vs boundary',
-          icon: '📍',
           title: 'GPS is a point… you draw the boundary',
           desc: 'Clicking or GPS sets a location point only; no default box becomes your land. The boundary is a polygon you draw with at least 3 points, and its area is computed directly from it.',
           highlight: 'No drawing, no boundary — by design.',
         },
         {
           badge: 'Map and samples',
-          icon: '🗺️',
           title: 'Esri imagery of unknown date, samples for trying',
           desc: 'The basemap is Esri World Imagery with an unknown capture date — not NASA or Sentinel imagery. Ready-made samples are illustrative polygons with labelled assumed memory, crop, and soil, not official boundaries or measurements.',
           highlight: 'Use imagery for drawing and orientation; verify on the ground.',
         },
         {
           badge: 'Planning and assistant',
-          icon: '🌾',
           title: 'Rotation suggestions and a chat assistant, with limits',
           desc: 'The planner ranks options by your priorities, and the assistant answers from available data and service configuration. There is no guaranteed saving and no confirmed diagnosis without real field data and expert review.',
           highlight: 'Review any recommendation with an agronomist first.',
         },
         {
           badge: 'Get started',
-          icon: '🧪',
           title: 'Try a sample or set your field point',
           desc: 'Pick an illustrative sample to try the interface, or use your current location as a starting point and then draw your own boundary.',
           highlight: 'Samples are for trying only — not official boundaries.',
@@ -120,7 +109,7 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
   const isLast = currentStep === steps.length - 1;
 
   return (
-    <div className="fixed inset-0 z-[3000] flex items-end justify-center bg-black/80 p-0 backdrop-blur-md sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-[3000] flex items-end justify-center bg-black/80 p-0 sm:items-center sm:p-4">
       <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border-t border-black/10 bg-white shadow-2xl sm:rounded-3xl sm:border">
         <div className="flex shrink-0 items-center justify-between border-b border-black/5 px-4 py-3 sm:px-5">
           <div className="flex items-center gap-1.5" aria-label={ar ? `خطوة ${currentStep + 1} من ${steps.length}` : `Step ${currentStep + 1} of ${steps.length}`}>
@@ -148,12 +137,11 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2">
-            <span className="text-2xl sm:text-3xl" aria-hidden>{current.icon}</span>
             <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-blue-700">
               {current.badge}
             </span>
           </div>
-          <h2 className="text-lg font-extrabold leading-snug tracking-tight text-neutral-900 sm:text-xl">{current.title}</h2>
+          <h2 className="text-lg font-bold leading-snug tracking-tight text-neutral-900 sm:text-xl">{current.title}</h2>
           <p className="text-sm leading-relaxed text-neutral-600">{current.desc}</p>
           <div className="flex items-center gap-2 rounded-2xl border border-blue-200/60 bg-blue-50/70 px-3.5 py-3 text-xs font-bold text-blue-900">
             <span className="h-2 w-2 shrink-0 rounded-full bg-blue-600" />
@@ -185,7 +173,7 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
                         {ar ? 'فدان (مضلع العينة)' : 'feddan (sample polygon)'}
                       </span>
                     </span>
-                    <span aria-hidden className="shrink-0 text-xs font-bold text-blue-600">➔</span>
+                    <span aria-hidden className="shrink-0 text-xs font-bold text-blue-600"></span>
                   </button>
                 ))}
               </div>
@@ -197,14 +185,14 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
                 }}
                 className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs font-bold text-blue-800 transition active:scale-[0.98]"
               >
-                <span aria-hidden>📍</span>
+                <span aria-hidden></span>
                 {ar ? 'أو استخدم موقعي الحالي (نقطة فقط)' : 'Or use my current location (point only)'}
               </button>
             </div>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-black/5 bg-neutral-50/90 px-4 py-3 backdrop-blur-md">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-black/5 bg-neutral-50/90 px-4 py-3">
           {currentStep > 0 ? (
             <button
               type="button"
@@ -221,7 +209,7 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
             onClick={() => (isLast ? onClose() : setCurrentStep(currentStep + 1))}
             className="min-h-11 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white shadow-md transition hover:bg-blue-700 active:scale-95"
           >
-            {isLast ? (ar ? 'ابدأ ➔' : 'Start ➔') : ar ? 'التالي ➔' : 'Next ➔'}
+            {isLast ? (ar ? 'ابدأ ' : 'Start ') : ar ? 'التالي ' : 'Next '}
           </button>
         </div>
       </div>

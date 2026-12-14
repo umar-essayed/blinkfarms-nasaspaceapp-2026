@@ -1,10 +1,24 @@
 import type { Config } from 'tailwindcss';
 
 /**
- * BlinkFarms "field ledger" palette.
- * ink = soil, paper = papyrus, wheat, canal, clay, leaf.
- * Legacy `forest`/`cream` scales are remapped onto the same identity so
- * components outside the UI slice inherit it without edits.
+ * BlinkFarms design system — one token set for every surface.
+ *
+ * Identity: a field instrument, not a themed notebook. Neutral canvas,
+ * white surfaces, one deep-green primary, semantic colors only for state.
+ * No gradients, no glass, no decorative texture.
+ *
+ * Rules encoded here:
+ * - Spacing: Tailwind's 4pt scale (1=4px …); layout rhythm on 8pt steps.
+ * - Type: IBM Plex Sans Arabic (400/500/600/700), 12/14/16/20/24/32 scale,
+ *   generous Arabic line-height. Hierarchy = size + weight, never 900.
+ * - Radius: 6 / 10 / 14 / 18 / full. Shadow: three soft elevations only.
+ * - Touch: `min-h-touch` / `min-w-touch` = 44px for every interactive target.
+ * - Contrast: every text/background pair below is WCAG AA (>= 4.5:1 for
+ *   small text; verified numerically, see docs/DESIGN_SYSTEM.md).
+ *
+ * Legacy names (ink/paper/leaf/canal/wheat/clay/forest/cream) are remapped
+ * onto these tokens so older components inherit the system without edits.
+ * New code should use the semantic names: bg/surface/text/primary/…
  */
 const config: Config = {
   content: [
@@ -17,75 +31,79 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: [
+          "'IBM Plex Sans Arabic'",
+          'Tajawal',
           'Cairo',
           '-apple-system',
           'BlinkMacSystemFont',
-          'Segoe UI',
+          "'Segoe UI'",
           'Roboto',
           'sans-serif',
         ],
       },
+      fontSize: {
+        caption: ['0.75rem', { lineHeight: '1.125rem' }],
+        sm: ['0.875rem', { lineHeight: '1.375rem' }],
+        base: ['1rem', { lineHeight: '1.625rem' }],
+        lg: ['1.125rem', { lineHeight: '1.75rem' }],
+        xl: ['1.25rem', { lineHeight: '1.875rem' }],
+        '2xl': ['1.5rem', { lineHeight: '2.125rem' }],
+        '3xl': ['2rem', { lineHeight: '2.625rem' }],
+      },
       colors: {
-        ink: {
-          DEFAULT: '#17281D',
-          2: '#24382A',
-          3: '#33493A',
+        bg: '#F5F6F3',
+        surface: { DEFAULT: '#FFFFFF', 2: '#EEF1EA', 3: '#E3E8DE' },
+        text: {
+          DEFAULT: '#1A241C',
+          2: '#435144',
+          3: '#5A6B5C',
+          inverse: '#FFFFFF',
         },
-        paper: {
-          DEFAULT: '#F4EFE3',
-          2: '#ECE3D0',
-          card: '#FDFAF2',
+        border: { DEFAULT: '#D8DED3', strong: '#B9C4B4' },
+        primary: {
+          DEFAULT: '#1F5C36',
+          hover: '#184A2B',
+          active: '#123A21',
+          soft: '#E2EFE3',
         },
-        leaf: {
-          DEFAULT: '#2E6B34',
-          soft: '#DCE8D4',
-        },
-        canal: {
-          DEFAULT: '#14666B',
-          soft: '#D3E6E4',
-        },
-        wheat: {
-          DEFAULT: '#7E560B',
-          fill: '#D9A441',
-          soft: '#F3E3BC',
-        },
-        clay: {
-          DEFAULT: '#A83E22',
-          soft: '#F4DCD2',
-        },
-        muted: '#46543F',
-        // Legacy aliases (remapped, not the old PPG swatches)
+        info: { DEFAULT: '#0F5E63', soft: '#E0EFEF' },
+        warning: { DEFAULT: '#7A4E00', fill: '#D9A441', soft: '#FBF0D3' },
+        danger: { DEFAULT: '#B3261E', hover: '#8F1D17', soft: '#FBE9E7' },
+        success: { DEFAULT: '#1F6B3A', soft: '#E2EFE3' },
+        // Legacy aliases -> same tokens (do not add new usages)
+        ink: { DEFAULT: '#1A241C', 2: '#243428', 3: '#435144' },
+        paper: { DEFAULT: '#F5F6F3', 2: '#EEF1EA', card: '#FFFFFF' },
+        leaf: { DEFAULT: '#1F5C36', soft: '#E2EFE3' },
+        canal: { DEFAULT: '#0F5E63', soft: '#E0EFEF' },
+        wheat: { DEFAULT: '#7A4E00', fill: '#D9A441', soft: '#FBF0D3' },
+        clay: { DEFAULT: '#B3261E', soft: '#FBE9E7' },
+        muted: '#435144',
         forest: {
-          50: '#EEF2E6',
-          100: '#DCE8D4',
-          200: '#B9CFAC',
-          300: '#8FB183',
-          400: '#5E8A5C',
-          500: '#3E6E40',
-          600: '#2E5A35',
-          700: '#24382A',
-          800: '#1C2E22',
-          900: '#17281D',
-          950: '#101D15',
+          50: '#EEF1EA', 100: '#E2EFE3', 200: '#C9DCC9', 300: '#9DBFA3',
+          400: '#5E8A68', 500: '#356B45', 600: '#1F5C36', 700: '#184A2B',
+          800: '#123A21', 900: '#1A241C', 950: '#101812',
         },
         cream: {
-          50: '#FDFAF2',
-          100: '#F4EFE3',
-          200: '#ECE3D0',
-          300: '#DECFB2',
-          400: '#C9AF83',
-          500: '#AE8F5C',
-          600: '#8A6F42',
-          700: '#6B5634',
-          800: '#4E3F27',
-          900: '#362B1B',
-          950: '#211A10',
+          50: '#FFFFFF', 100: '#F5F6F3', 200: '#EEF1EA', 300: '#E3E8DE',
+          400: '#B9C4B4', 500: '#5A6B5C', 600: '#435144', 700: '#33402F',
+          800: '#243428', 900: '#1A241C', 950: '#101812',
         },
       },
-      boxShadow: {
-        stamp: '4px 4px 0 rgba(23,40,29,0.12)',
-        'stamp-sm': '2px 2px 0 rgba(23,40,29,0.14)',
+      borderRadius: {
+        sm: '6px', DEFAULT: '10px', md: '10px', lg: '14px',
+        xl: '14px', '2xl': '18px', '3xl': '18px',
       },
+      boxShadow: {
+        sm: '0 1px 2px rgba(26, 36, 28, 0.06)',
+        DEFAULT: '0 1px 3px rgba(26, 36, 28, 0.08)',
+        md: '0 4px 16px rgba(26, 36, 28, 0.10)',
+        lg: '0 12px 32px rgba(26, 36, 28, 0.16)',
+        stamp: '0 1px 3px rgba(26, 36, 28, 0.08)',
+        'stamp-sm': '0 1px 2px rgba(26, 36, 28, 0.06)',
+      },
+      minHeight: { touch: '44px' },
+      minWidth: { touch: '44px' },
+      width: { sidebar: '248px' },
     },
   },
   plugins: [],

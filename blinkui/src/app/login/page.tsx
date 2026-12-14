@@ -101,10 +101,10 @@ export default function LoginPage() {
           googleBtnContainerRef.current.innerHTML = '';
           window.google.accounts.id.renderButton(googleBtnContainerRef.current, {
             type: 'standard',
-            theme: 'filled_black', // sleek black theme matching dark UI
+            theme: 'outline',
             size: 'large',
             text: 'continue_with',
-            shape: 'pill',
+            shape: 'rectangular',
             logo_alignment: 'left',
             width: 260,
             locale: lang === 'ar' ? 'ar' : 'en',
@@ -237,7 +237,7 @@ export default function LoginPage() {
   return (
     <main
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="h-[100dvh] max-h-[100dvh] w-full bg-[#F8F5EE] text-[#243023] flex flex-col justify-between p-3 sm:p-5 overflow-hidden font-sans select-none"
+      className="flex min-h-dvh w-full flex-col bg-bg p-4 font-sans text-text sm:p-6"
     >
       {/* Official Google Identity Services Script */}
       {isGoogleConfigured && (
@@ -249,31 +249,31 @@ export default function LoginPage() {
       )}
 
       {/* Top Header */}
-      <header className="w-full max-w-sm sm:max-w-md lg:max-w-lg mx-auto flex justify-between items-center shrink-0">
+      <header className="mx-auto flex w-full max-w-md items-center justify-between">
         <div className="flex items-center gap-2">
-          <img src="/logo.png" alt="BlinkFarms Logo" className="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 object-contain drop-shadow-xs" />
-          <span className="font-black text-sm lg:text-base tracking-tight text-[#243023]">
+          <img src="/logo.svg" alt="" className="h-9 w-9 rounded-md" />
+          <span className="text-base font-bold text-text">
             BlinkFarms
           </span>
         </div>
         <button
           onClick={toggleLang}
-          className="text-[11px] lg:text-xs font-bold px-3.5 py-1 rounded-full bg-[#EDE6D9] hover:bg-[#E2D8C6] border border-[#384536]/10 text-[#243023] active:scale-95 transition-all"
+          className="bf-btn bf-btn-secondary bf-btn-sm"
         >
           {lang === 'ar' ? 'English' : 'عربي'}
         </button>
       </header>
 
       {/* Main Single-Screen Form Card (No Scroll) */}
-      <div className="w-full max-w-sm sm:max-w-md lg:max-w-lg mx-auto bg-white/95 backdrop-blur-2xl rounded-3xl p-5 sm:p-7 lg:p-8 shadow-[0_12px_40px_rgba(56,69,54,0.08)] border border-[#384536]/10 space-y-4 my-auto shrink-0">
+      <div className="bf-card mx-auto my-auto w-full max-w-md space-y-5 p-6 sm:p-8">
         {/* Title */}
-        <div className="text-center space-y-1">
-          <h1 className="text-lg sm:text-xl lg:text-2xl font-black text-[#243023] tracking-tight">
+        <div className="space-y-1">
+          <h1 className="bf-h1">
             {isRegisterMode
               ? (lang === 'ar' ? 'إنشاء حساب مزارع جديد' : 'Create Farmer Account')
               : (lang === 'ar' ? 'تسجيل الدخول' : 'Sign In')}
           </h1>
-          <p className="text-[11px] lg:text-xs text-[#576855]">
+          <p className="text-sm text-text-2">
             {lang === 'ar'
               ? 'سجّل دخولك لربط بيانات حقلك بمراصد ناسا الفضائية'
               : 'Sign in to access NASA Earth Observation records'}
@@ -281,7 +281,7 @@ export default function LoginPage() {
         </div>
 
         {/* Tab Switcher */}
-        <div className="grid grid-cols-2 p-1 bg-[#EDE6D9] rounded-2xl text-[11px] font-bold border border-[#384536]/10">
+        <div className="bf-segmented grid-cols-2" role="group">
           <button
             type="button"
             onClick={() => {
@@ -289,11 +289,7 @@ export default function LoginPage() {
               setAuthError(null);
               setAuthSuccess(null);
             }}
-            className={`py-1.5 rounded-xl transition-all ${
-              !isRegisterMode
-                ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
-                : 'text-[#576855] hover:text-[#243023]'
-            }`}
+            aria-pressed={!isRegisterMode}
           >
             {lang === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
           </button>
@@ -304,11 +300,7 @@ export default function LoginPage() {
               setAuthError(null);
               setAuthSuccess(null);
             }}
-            className={`py-1.5 rounded-xl transition-all ${
-              isRegisterMode
-                ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
-                : 'text-[#576855] hover:text-[#243023]'
-            }`}
+            aria-pressed={isRegisterMode}
           >
             {lang === 'ar' ? 'حساب جديد' : 'Sign Up'}
           </button>
@@ -316,22 +308,20 @@ export default function LoginPage() {
 
         {/* Alerts */}
         {authError && (
-          <div className="py-2 px-3 rounded-xl bg-[#A8382B]/10 border border-[#A8382B]/20 text-[#A8382B] text-[11px] font-semibold text-center flex items-center justify-center gap-1.5">
-            <span>⚠️</span>
+          <div className="bf-alert bf-alert-danger" role="alert">
             <span>{authError}</span>
           </div>
         )}
 
         {authSuccess && (
-          <div className="py-2 px-3 rounded-xl bg-[#2F6E3E]/10 border border-[#2F6E3E]/20 text-[#2F6E3E] text-[11px] font-semibold text-center flex items-center justify-center gap-1.5">
-            <span>✅</span>
+          <div className="bf-alert bf-alert-success" role="status">
             <span>{authSuccess}</span>
           </div>
         )}
 
         {/* No demo login: it must never unlock data or tools. */}
         {!isGoogleConfigured && !isSupabaseConfigured && (
-          <p className="py-2 px-3 rounded-xl bg-[#A8382B]/10 border border-[#A8382B]/20 text-[#A8382B] text-[11px] font-semibold text-center">
+          <p className="bf-alert bf-alert-warning" role="status">
             {lang === 'ar'
               ? 'لا توجد طريقة تسجيل دخول مهيأة بعد: اضبط Google أو Supabase في متغيرات البيئة.'
               : 'No sign-in method is configured yet: set up Google or Supabase in the environment variables.'}
@@ -348,7 +338,7 @@ export default function LoginPage() {
               className="flex justify-center items-center w-full max-w-[260px] overflow-hidden"
             />
           </div>
-          <p className="text-[10px] text-center text-[#7E907C]">
+          <p className="bf-caption text-center">
             {isGoogleConfigured
               ? lang === 'ar'
                 ? 'تسجيل بحساب Google مع تحقق خادمي'
@@ -361,8 +351,8 @@ export default function LoginPage() {
 
         {/* Divider */}
         <div className="flex items-center gap-2.5">
-          <div className="h-px flex-1 bg-[#384536]/10" />
-          <span className="text-[10px] text-[#7E907C] font-bold uppercase tracking-wider">
+          <div className="h-px flex-1 bg-border" />
+          <span className="bf-caption font-semibold">
             {isSupabaseConfigured
               ? lang === 'ar'
                 ? 'أو بالبريد عبر Supabase'
@@ -371,49 +361,53 @@ export default function LoginPage() {
                 ? 'البريد عبر Supabase غير مهيأ'
                 : 'Supabase email is not configured'}
           </span>
-          <div className="h-px flex-1 bg-[#384536]/10" />
+          <div className="h-px flex-1 bg-border" />
         </div>
 
         {/* Supabase Email/Password Form */}
-        <form onSubmit={handleEmailAuth} className="space-y-2.5">
+        <form onSubmit={handleEmailAuth} className="space-y-4">
           {isRegisterMode && (
             <div>
-              <label className="block text-[10px] font-bold text-[#576855] mb-0.5">
+              <label htmlFor="login-name" className="bf-label mb-1.5 block">
                 {lang === 'ar' ? 'اسم المزارع أو الحقل' : 'Farmer or Field Name'}
               </label>
               <input
                 type="text"
+                id="login-name"
+                autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={lang === 'ar' ? 'مثال: مزرعة الحاج عبد الله' : 'e.g. Green Valley Farm'}
-                className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] text-xs font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-1.5 focus:ring-[#384536] border border-[#384536]/15 transition-all"
+                className="bf-input"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-[10px] font-bold text-[#576855] mb-0.5">
+            <label htmlFor="login-email" className="bf-label mb-1.5 block">
               {lang === 'ar' ? 'البريد الإلكتروني' : 'Email Address'}
             </label>
             <input
               type="email"
+              id="login-email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="farmer@example.com"
-              className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] text-xs font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-1.5 focus:ring-[#384536] border border-[#384536]/15 transition-all"
+              className="bf-input"
             />
           </div>
 
           <div>
-            <div className="flex justify-between items-center mb-0.5">
-              <label className="block text-[10px] font-bold text-[#576855]">
+            <div className="mb-1.5 flex items-center justify-between">
+              <label htmlFor="login-password" className="bf-label">
                 {lang === 'ar' ? 'كلمة المرور' : 'Password'}
               </label>
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="text-[10px] text-[#576855] hover:text-[#243023]"
+                className="bf-btn bf-btn-ghost bf-btn-sm -my-2"
               >
                 {showPassword
                   ? (lang === 'ar' ? 'إخفاء' : 'Hide')
@@ -422,23 +416,25 @@ export default function LoginPage() {
             </div>
             <input
               type={showPassword ? 'text' : 'password'}
+              id="login-password"
+              autoComplete={isRegisterMode ? 'new-password' : 'current-password'}
               required
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] text-xs font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-1.5 focus:ring-[#384536] border border-[#384536]/15 transition-all"
+              className="bf-input"
             />
           </div>
 
           <button
             type="submit"
             disabled={isLoading || !isSupabaseConfigured}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-md transition-all active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-2"
+            className="bf-btn bf-btn-primary w-full" aria-busy={isLoading || undefined}
           >
             {isLoading ? (
               <>
-                <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <span className="bf-spinner" aria-hidden="true" />
                 <span>{lang === 'ar' ? 'جارٍ الاتصال...' : 'Connecting...'}</span>
               </>
             ) : isRegisterMode ? (
@@ -451,7 +447,7 @@ export default function LoginPage() {
       </div>
 
       {/* Footer Info */}
-      <footer className="w-full max-w-sm sm:max-w-md mx-auto text-center text-[10px] text-[#7E907C] font-medium shrink-0">
+      <footer className="bf-caption mx-auto w-full max-w-md pt-4 text-center">
         <span>BlinkFarms — NASA Space Apps Challenge 2026</span>
       </footer>
     </main>

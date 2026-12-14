@@ -46,11 +46,11 @@ export default function OnboardingPage() {
   };
 
   return (
-    <main dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-dvh w-full bg-[#1B241A]">
+    <main dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-dvh w-full bg-bg">
       <button
         type="button"
         onClick={toggleLang}
-        className="fixed bottom-4 end-4 z-20 min-h-11 rounded-full border border-white/25 bg-black/35 px-4 text-sm font-bold text-white backdrop-blur-md transition active:scale-95"
+        className="bf-btn bf-btn-secondary fixed bottom-4 end-4 z-20 shadow-md"
       >
         {lang === 'ar' ? 'English' : 'عربي'}
       </button>

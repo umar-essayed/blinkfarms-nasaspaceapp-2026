@@ -37,9 +37,9 @@ interface AuthGatewayProps {
 
 export default function AuthGateway({ lang, onSkip }: AuthGatewayProps) {
   return (
-    <div className="fixed inset-0 z-[3500] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[3500] bg-black/85 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white dark:bg-neutral-900 rounded-3xl p-6 sm:p-8 shadow-2xl border border-black/10 dark:border-white/10 space-y-5 text-center">
-        <h2 className="text-xl sm:text-2xl font-black text-neutral-900 dark:text-white tracking-tight">
+        <h2 className="text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white tracking-tight">
           {lang === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
         </h2>
         <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 leading-relaxed">

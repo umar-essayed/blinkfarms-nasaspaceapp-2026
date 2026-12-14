@@ -597,11 +597,7 @@ export default function BlinkFarmsApp() {
       type="button"
       onClick={() => setActiveTab(tab)}
       aria-current={activeTab === tab ? 'page' : undefined}
-      className={`px-3 py-1.5 rounded-[10px] flex items-center gap-1.5 text-xs font-black border ${
-        activeTab === tab
-          ? 'bg-ink text-paper border-ink'
-          : 'text-muted border-transparent hover:text-ink'
-      }`}
+      className="bf-nav-item"
     >
       {icon}
       <span>{label}</span>
@@ -609,7 +605,7 @@ export default function BlinkFarmsApp() {
   );
 
   return (
-    <div dir={dirFor(lang)} className="bf-ledger-bg min-h-screen w-full max-w-full overflow-x-hidden pb-24 md:pb-10">
+    <div dir={dirFor(lang)} className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-bg">
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[6000] focus:bg-ink focus:text-paper focus:px-3 focus:py-2 focus:rounded-lg text-sm font-bold"
@@ -642,18 +638,63 @@ export default function BlinkFarmsApp() {
         onOpenFarmSetup={() => setAppStep('farm_setup')}
       />
 
-      <header className="sticky top-0 z-40 bg-paper/95 border-b-2 border-ink/15 w-full">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+
+      {/* Desktop sidebar; mobile uses the bottom nav below. */}
+      <aside className="sticky top-0 hidden h-screen w-sidebar shrink-0 flex-col border-e border-border bg-surface p-4 lg:flex">
+        <button
+          type="button"
+          onClick={() => setActiveTab('radar')}
+          className="flex min-h-touch items-center gap-2 text-start"
+          aria-label="BlinkFarms"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.svg" alt="" className="h-9 w-9 rounded-md" />
+          <span className="leading-tight">
+            <span className="block text-base font-bold text-text">BlinkFarms</span>
+            <span className="block text-caption text-text-3">{d.tagline}</span>
+          </span>
+        </button>
+        <nav aria-label={d.mainNav} className="mt-6 space-y-1">
+          {navButton('radar', d.tabRadar, <LightningIcon className="w-5 h-5" size={20} />)}
+          {navButton('rotation', d.tabRotation, <RefreshIcon className="w-5 h-5" size={20} />)}
+          <Link href="/chat" className="bf-nav-item">
+            <MessageCircleIcon className="w-5 h-5" size={20} />
+            <span>{d.tabChat}</span>
+          </Link>
+        </nav>
+        <div className="mt-auto space-y-1 border-t border-border pt-3">
+          <button
+            type="button"
+            onClick={() => setIsProfileModalOpen(true)}
+            className="bf-nav-item"
+          >
+            <UserIcon className="w-5 h-5" size={20} />
+            <span className="truncate">
+              {currentUser?.name ? currentUser.name.split(' ')[0] : d.profile}
+            </span>
+          </button>
+          <button type="button" onClick={toggleLang} className="bf-nav-item">
+            <span className="w-5 text-center text-sm font-bold" aria-hidden="true">
+              {lang === 'ar' ? 'EN' : 'ع'}
+            </span>
+            <span>{d.languageToggle}</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="min-w-0 flex-1 pb-24 lg:pb-10">
+      <header className="sticky top-0 z-40 w-full border-b border-border bg-surface">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-6">
           <button
             type="button"
             onClick={() => setActiveTab('radar')}
-            className="flex items-center gap-2 shrink-0"
+            className="flex min-h-touch shrink-0 items-center gap-2 lg:hidden"
             aria-label="BlinkFarms"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/logo.svg" alt="" className="w-9 h-9 rounded-[10px]" />
             <span className="text-start leading-none">
-              <span className="block text-base font-black tracking-tight text-ink">
+              <span className="block text-base font-bold tracking-tight text-ink">
                 BlinkFarms
               </span>
               <span className="hidden lg:block text-[10px] font-bold text-muted mt-0.5">
@@ -662,7 +703,7 @@ export default function BlinkFarmsApp() {
             </span>
           </button>
 
-          <div className="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 lg:max-w-md flex items-center gap-1.5 bg-paper-2 border-[1.5px] border-ink/20 rounded-[12px] p-1">
+          <div className="order-3 flex w-full items-center gap-1 rounded-lg border border-border-strong bg-surface p-1 sm:order-2 sm:w-auto sm:flex-1 sm:max-w-md">
             <label htmlFor="field-picker" className="sr-only">
               {d.fieldLabel}
             </label>
@@ -677,7 +718,7 @@ export default function BlinkFarmsApp() {
                   if (p) handleSelectPreset(p);
                 }
               }}
-              className="bg-transparent text-[13px] font-black text-ink px-2 py-1.5 cursor-pointer truncate min-w-0 flex-1"
+              className="min-h-touch min-w-0 flex-1 cursor-pointer truncate bg-transparent px-2 text-sm font-semibold text-text"
             >
               {selectedPresetId === 'custom' && (
                 <option value="custom">{displayFieldName}</option>
@@ -695,33 +736,19 @@ export default function BlinkFarmsApp() {
               onClick={handleLocateMe}
               aria-label={d.gpsLocate}
               title={d.gpsLocate}
-              className="shrink-0 w-8 h-8 rounded-[9px] bg-paper-card border border-ink/20 text-canal flex items-center justify-center"
+              className="bf-icon-btn shrink-0 text-info"
             >
               <MapPinIcon className="w-4 h-4" />
             </button>
           </div>
 
-          <nav
-            aria-label={d.mainNav}
-            className="order-2 lg:order-3 hidden md:flex items-center gap-1 bg-paper-2 border-[1.5px] border-ink/15 rounded-[12px] p-1 shrink-0 ms-auto lg:ms-0"
-          >
-            {navButton('radar', d.tabRadar, <LightningIcon className="w-4 h-4" />)}
-            {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
-            <Link
-              href="/chat"
-              className="px-3 py-1.5 rounded-[10px] flex items-center gap-1.5 text-xs font-black text-muted hover:text-ink"
-            >
-              <MessageCircleIcon className="w-4 h-4" />
-              <span>{d.tabChat}</span>
-            </Link>
-          </nav>
 
-          <div className="order-2 lg:order-4 flex items-center gap-2 shrink-0 ms-auto md:ms-0">
+          <div className="order-2 flex shrink-0 items-center gap-2 ms-auto lg:hidden">
             <button
               type="button"
               onClick={() => setIsProfileModalOpen(true)}
               aria-label={d.profile}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-paper-2 border-[1.5px] border-ink/15 text-xs font-black text-ink"
+              className="bf-btn bf-btn-secondary bf-btn-sm"
             >
               <UserIcon className="w-4 h-4" size={16} />
               <span className="hidden sm:inline max-w-[90px] truncate">
@@ -731,26 +758,26 @@ export default function BlinkFarmsApp() {
             <button
               type="button"
               onClick={toggleLang}
-              className="px-3 py-1.5 rounded-[10px] bg-ink text-paper text-xs font-black shadow-stamp-sm"
+              className="bf-btn bf-btn-primary bf-btn-sm"
             >
               {d.languageToggle}
             </button>
           </div>
         </div>
         {gpsError && (
-          <p role="alert" className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pb-2 text-xs font-bold text-clay">
+          <p role="alert" className="mx-auto max-w-6xl px-4 pb-2 text-sm font-semibold text-danger sm:px-6">
             {gpsError}
           </p>
         )}
       </header>
 
-      <main id="main" className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 w-full min-w-0">
+      <main id="main" className="mx-auto w-full min-w-0 max-w-6xl px-4 pt-4 sm:px-6 sm:pt-6">
         <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
-          <p className="text-[13px] font-bold text-muted">
+          <p className="text-sm text-text-2">
             {d.fieldLabel}:{' '}
-            <span className="text-ink font-black">{displayFieldName}</span>
+            <span className="font-semibold text-text">{displayFieldName}</span>
             {selectedPresetId !== 'custom' && (
-              <span className="ms-2 px-2 py-0.5 rounded-full bg-wheat-soft border border-wheat-fill/60 text-wheat text-[11px] font-black">
+              <span className="bf-badge bf-badge-warning ms-2">
                 {lang === 'ar' ? 'حقل عينة' : 'Sample field'}
               </span>
             )}
@@ -838,7 +865,7 @@ export default function BlinkFarmsApp() {
               />
             ) : simulationStatus === 'loading' ? (
               <div className="bf-card p-5" role="status" aria-busy="true">
-                <p className="text-sm font-black text-ink">{d.rotationLoading}</p>
+                <p className="text-sm font-bold text-ink">{d.rotationLoading}</p>
                 <div className="bf-skeleton h-10 w-full mt-3" />
                 <div className="bf-skeleton h-10 w-4/5 mt-2" />
               </div>
@@ -874,24 +901,24 @@ export default function BlinkFarmsApp() {
           </div>
         )}
 
-        <footer className="mt-8 pt-4 border-t-2 border-ink/10 flex items-start gap-2">
+        <footer className="mt-8 flex items-start gap-2 border-t border-border pt-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.svg" alt="" className="w-5 h-5 rounded shrink-0 mt-0.5" />
-          <p className="text-[11px] text-muted leading-relaxed">{d.disclaimer}</p>
+          <p className="text-caption text-text-3">{d.disclaimer}</p>
         </footer>
       </main>
 
+      </div>
+
       <nav
         aria-label={d.mainNav}
-        className="md:hidden fixed bottom-0 inset-x-0 z-[2000] bg-paper-card/97 border-t-2 border-ink/15 px-4 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] flex items-center justify-around"
+        className="fixed inset-x-0 bottom-0 z-[2000] flex items-stretch justify-around border-t border-border bg-surface px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden"
       >
         <button
           type="button"
           onClick={() => setActiveTab('radar')}
           aria-current={activeTab === 'radar' ? 'page' : undefined}
-          className={`flex flex-col items-center gap-0.5 text-[11px] font-black py-1.5 px-4 rounded-[10px] ${
-            activeTab === 'radar' ? 'text-paper bg-ink' : 'text-muted'
-          }`}
+          className="bf-bottom-nav-item"
         >
           <LightningIcon className="w-5 h-5" size={20} />
           <span>{d.tabRadar}</span>
@@ -900,16 +927,14 @@ export default function BlinkFarmsApp() {
           type="button"
           onClick={() => setActiveTab('rotation')}
           aria-current={activeTab === 'rotation' ? 'page' : undefined}
-          className={`flex flex-col items-center gap-0.5 text-[11px] font-black py-1.5 px-4 rounded-[10px] ${
-            activeTab === 'rotation' ? 'text-paper bg-ink' : 'text-muted'
-          }`}
+          className="bf-bottom-nav-item"
         >
           <RefreshIcon className="w-5 h-5" size={20} />
           <span>{d.tabRotation}</span>
         </button>
         <Link
           href="/chat"
-          className="flex flex-col items-center gap-0.5 text-[11px] font-black py-1.5 px-4 rounded-[10px] text-muted"
+          className="bf-bottom-nav-item"
         >
           <MessageCircleIcon className="w-5 h-5" size={20} />
           <span>{d.tabChat}</span>

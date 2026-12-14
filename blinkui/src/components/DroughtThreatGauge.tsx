@@ -36,7 +36,7 @@ export default function DroughtThreatGauge({
     return (
       <div className="bf-card p-4 sm:p-5" role="status">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-sm font-black text-ink">{title}</h3>
+          <h3 className="text-sm font-bold text-ink">{title}</h3>
           <ProvenanceBadge
             state={
               status === 'degraded'
@@ -92,7 +92,7 @@ export default function DroughtThreatGauge({
     <div className="bf-card p-4 sm:p-5 space-y-3">
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <div>
-          <h3 className="text-sm font-black text-ink">{title}</h3>
+          <h3 className="text-sm font-bold text-ink">{title}</h3>
           <p className="text-[11px] text-muted mt-0.5">
             {lang === 'ar'
               ? 'مبني على مؤشرات محسوبة في المحرك، مش قياس ميداني'
@@ -108,7 +108,7 @@ export default function DroughtThreatGauge({
       </div>
 
       <div className="flex items-center justify-between gap-2">
-        <span className={`text-base font-black ${levelColor}`}>{levelLabel}</span>
+        <span className={`text-base font-bold ${levelColor}`}>{levelLabel}</span>
         <span className="text-[11px] text-muted bf-num">
           {lang === 'ar' ? `المستوى ${level} من ٣` : `Level ${level} of 3`}
         </span>
@@ -137,19 +137,19 @@ export default function DroughtThreatGauge({
       <div className="grid grid-cols-3 gap-2.5 text-center">
         <div className="bf-panel p-2.5">
           <div className="bf-label">ESI</div>
-          <div className="bf-num text-base font-black text-ink">
+          <div className="bf-num text-base font-bold text-ink">
             {fmtNum(telemetry.currentESI, lang, 2)}
           </div>
         </div>
         <div className="bf-panel p-2.5">
           <div className="bf-label">ΔESI 7d</div>
-          <div className="bf-num text-base font-black text-ink">
+          <div className="bf-num text-base font-bold text-ink">
             {fmtNum(telemetry.deltaESI7d, lang, 2)}
           </div>
         </div>
         <div className="bf-panel p-2.5">
           <div className="bf-label">NDVI</div>
-          <div className="bf-num text-base font-black text-ink">
+          <div className="bf-num text-base font-bold text-ink">
             {fmtNum(telemetry.currentNDVI, lang, 2)}
           </div>
         </div>

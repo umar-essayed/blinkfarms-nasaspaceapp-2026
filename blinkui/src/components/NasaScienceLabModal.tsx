@@ -91,7 +91,7 @@ export default function NasaScienceLabModal({
       className="flex items-baseline justify-between gap-3 py-2 border-b border-ink/10 last:border-0"
     >
       <span className="text-[13px] font-bold text-ink-2">{label}</span>
-      <span className="bf-num text-[13px] font-black text-ink text-end">{value}</span>
+      <span className="bf-num text-[13px] font-bold text-ink text-end">{value}</span>
     </div>
   );
 
@@ -228,7 +228,7 @@ export default function NasaScienceLabModal({
       >
         <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b-2 border-ink/10">
           <div className="min-w-0">
-            <h2 className="text-base font-black text-ink">{d.details}</h2>
+            <h2 className="text-base font-bold text-ink">{d.details}</h2>
             <p className="text-[11px] text-muted">
               {ar
                 ? 'كل رقم بمصدره وحالته وتاريخه، أو «غير متاح»'
@@ -258,7 +258,7 @@ export default function NasaScienceLabModal({
               aria-selected={activeTab === tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-black border ${
+              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border ${
                 activeTab === tab.id
                   ? 'bg-ink text-paper border-ink'
                   : 'bg-paper-card text-muted border-ink/20'
@@ -357,7 +357,7 @@ export default function NasaScienceLabModal({
                 },
               ].map((src) => (
                 <div key={src.name} className="bf-panel px-3.5 py-3">
-                  <div className="text-[13px] font-black text-ink" dir="auto">
+                  <div className="text-[13px] font-bold text-ink" dir="auto">
                     {src.name}
                   </div>
                   <p className="text-[12px] text-muted mt-0.5 leading-relaxed">
@@ -387,7 +387,7 @@ export default function NasaScienceLabModal({
                     focusEquationId === eq.id ? 'border-canal border-2' : ''
                   }`}
                 >
-                  <div className="text-[13px] font-black text-ink">{eq.name}</div>
+                  <div className="text-[13px] font-bold text-ink">{eq.name}</div>
                   <div className="bf-num text-[13px] text-canal font-bold mt-1" dir="ltr">
                     {eq.formula}
                   </div>

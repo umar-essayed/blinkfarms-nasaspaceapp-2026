@@ -116,22 +116,22 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
       const offset = circ - (w.value / 100) * circ;
       const verdict = w.value >= 75 ? 'مرتفعة حسب الرقم المذكور' : w.value >= 50 ? 'متوسطة حسب الرقم المذكور' : 'منخفضة حسب الرقم المذكور';
       return (
-        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 flex items-center justify-between gap-3 shadow-xs not-prose">
+        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#1F5C36]/15 flex items-center justify-between gap-3 shadow-xs not-prose">
           <div className="flex items-center gap-3">
             <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
               <svg className="w-12 h-12 transform -rotate-90">
-                <circle cx="24" cy="24" r={radius} stroke="#EDE6D9" strokeWidth="4" fill="transparent" />
-                <circle cx="24" cy="24" r={radius} stroke="#384536" strokeWidth="4" fill="transparent"
+                <circle cx="24" cy="24" r={radius} stroke="#EEF1EA" strokeWidth="4" fill="transparent" />
+                <circle cx="24" cy="24" r={radius} stroke="#1F5C36" strokeWidth="4" fill="transparent"
                   strokeDasharray={circ} strokeDashoffset={offset} strokeLinecap="round" />
               </svg>
-              <span className="absolute inset-0 flex items-center justify-center font-mono font-black text-xs text-[#243023]">
+              <span className="absolute inset-0 flex items-center justify-center font-mono font-bold text-xs text-[#1A241C]">
                 {w.value}%
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-[#7E907C] font-bold block">مؤشر صحة مذكور في الرد</span>
-              <span className="text-xs font-black text-[#384536]">{verdict}</span>
-              <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
+              <span className="text-[10px] text-[#5A6B5C] font-bold block">مؤشر صحة مذكور في الرد</span>
+              <span className="text-xs font-bold text-[#1F5C36]">{verdict}</span>
+              <span className="text-[9px] text-[#B3261E] block">{UNVERIFIED_LABEL}</span>
             </div>
           </div>
         </div>
@@ -140,31 +140,31 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
 
     if (w.type === 'MOISTURE') {
       return (
-        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
+        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#1F5C36]/15 space-y-1.5 shadow-xs not-prose">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#243023]">🌱 رطوبة مذكورة في الرد</span>
-            <span className="font-mono font-bold text-[#384536]">{w.value}%</span>
+            <span className="font-bold text-[#1A241C]"> رطوبة مذكورة في الرد</span>
+            <span className="font-mono font-bold text-[#1F5C36]">{w.value}%</span>
           </div>
-          <div className="relative w-full h-2 rounded-full bg-[#EDE6D9] overflow-hidden flex">
-            <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.value}%` }} />
+          <div className="relative w-full h-2 rounded-full bg-[#EEF1EA] overflow-hidden flex">
+            <div className="h-full rounded-full bg-[#1F5C36]" style={{ width: `${w.value}%` }} />
           </div>
-          <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
+          <span className="text-[9px] text-[#B3261E] block">{UNVERIFIED_LABEL}</span>
         </div>
       );
     }
 
     if (w.type === 'SPRAY') {
       return (
-        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
+        <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#1F5C36]/15 space-y-1.5 shadow-xs not-prose">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#243023]">💨 حالة رش مذكورة في الرد</span>
+            <span className="font-bold text-[#1A241C]"> حالة رش مذكورة في الرد</span>
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
-              w.safe ? 'bg-[#EDE6D9] text-[#2F6E3E] border-[#2F6E3E]/30' : 'bg-[#A8382B]/10 text-[#A8382B] border-[#A8382B]/30'
+              w.safe ? 'bg-[#EEF1EA] text-[#1F6B3A] border-[#1F6B3A]/30' : 'bg-[#B3261E]/10 text-[#B3261E] border-[#B3261E]/30'
             }`}>
-              {w.safe ? 'ذُكر أنها آمنة' : 'ذُكر أنها غير آمنة ⚠️'}
+              {w.safe ? 'ذُكر أنها آمنة' : 'ذُكر أنها غير آمنة '}
             </span>
           </div>
-          <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL} — تحقق من الطقس الفعلي قبل الرش</span>
+          <span className="text-[9px] text-[#B3261E] block">{UNVERIFIED_LABEL} — تحقق من الطقس الفعلي قبل الرش</span>
         </div>
       );
     }
@@ -172,30 +172,30 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
     // ROTATION — bar widths derive from the stated values, profit may be negative.
     const profitWidth = Math.min(100, Math.abs(w.profitK));
     return (
-      <div key={key} className="my-2.5 p-3.5 rounded-2xl bg-white border border-[#384536]/15 space-y-2 shadow-xs not-prose text-[#243023]">
+      <div key={key} className="my-2.5 p-3.5 rounded-2xl bg-white border border-[#1F5C36]/15 space-y-2 shadow-xs not-prose text-[#1A241C]">
         <div>
-          <span className="text-[10px] text-[#384536] font-bold block">ترشيح دورة مذكور في الرد</span>
-          <span className="text-xs font-black text-[#243023]">{w.crop}</span>
+          <span className="text-[10px] text-[#1F5C36] font-bold block">ترشيح دورة مذكور في الرد</span>
+          <span className="text-xs font-bold text-[#1A241C]">{w.crop}</span>
         </div>
         <div className="space-y-1.5 pt-1 text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[#576855] text-[11px] font-bold">💰 المكسب المذكور:</span>
-            <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
-              <div className={`h-full rounded-full ${w.profitK >= 0 ? 'bg-[#2F6E3E]' : 'bg-[#A8382B]'}`} style={{ width: `${profitWidth}%` }} />
+            <span className="text-[#435144] text-[11px] font-bold"> المكسب المذكور:</span>
+            <div className="flex-1 mx-2 h-2 rounded-full bg-[#EEF1EA] overflow-hidden">
+              <div className={`h-full rounded-full ${w.profitK >= 0 ? 'bg-[#1F6B3A]' : 'bg-[#B3261E]'}`} style={{ width: `${profitWidth}%` }} />
             </div>
-            <span className={`font-mono font-bold text-[11px] ${w.profitK >= 0 ? 'text-[#2F6E3E]' : 'text-[#A8382B]'}`}>
+            <span className={`font-mono font-bold text-[11px] ${w.profitK >= 0 ? 'text-[#1F6B3A]' : 'text-[#B3261E]'}`}>
               {w.profitK >= 0 ? '+' : ''}{w.profitK}k ج/ف
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[#576855] text-[11px] font-bold">💧 توفير المياه المذكور:</span>
-            <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
-              <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.waterPct}%` }} />
+            <span className="text-[#435144] text-[11px] font-bold"> توفير المياه المذكور:</span>
+            <div className="flex-1 mx-2 h-2 rounded-full bg-[#EEF1EA] overflow-hidden">
+              <div className="h-full rounded-full bg-[#1F5C36]" style={{ width: `${w.waterPct}%` }} />
             </div>
-            <span className="font-mono font-bold text-[#384536] text-[11px]">وفر {w.waterPct}%</span>
+            <span className="font-mono font-bold text-[#1F5C36] text-[11px]">وفر {w.waterPct}%</span>
           </div>
         </div>
-        <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
+        <span className="text-[9px] text-[#B3261E] block">{UNVERIFIED_LABEL}</span>
       </div>
     );
   };
@@ -215,51 +215,51 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
             remarkPlugins={[remarkGfm]}
             components={{
               p: ({ children }) => <p className="mb-2.5 last:mb-0 leading-relaxed text-inherit text-xs sm:text-sm lg:text-[16px]">{children}</p>,
-              strong: ({ children }) => <strong className="font-black text-inherit">{children}</strong>,
+              strong: ({ children }) => <strong className="font-bold text-inherit">{children}</strong>,
               ul: ({ children }) => <ul className="list-disc pr-4 pl-4 mb-2.5 space-y-1 text-xs sm:text-sm lg:text-[16px]">{children}</ul>,
               ol: ({ children }) => <ol className="list-decimal pr-4 pl-4 mb-2.5 space-y-1 text-xs sm:text-sm lg:text-[16px]">{children}</ol>,
               li: ({ children }) => <li className="text-inherit leading-normal">{children}</li>,
-              h3: ({ children }) => <h3 className="text-sm sm:text-base lg:text-lg font-black text-inherit mt-3 mb-1.5 flex items-center gap-1.5">{children}</h3>,
-              h4: ({ children }) => <h4 className="text-xs sm:text-sm lg:text-base font-bold text-[#384536] mt-2 mb-1">{children}</h4>,
+              h3: ({ children }) => <h3 className="text-sm sm:text-base lg:text-lg font-bold text-inherit mt-3 mb-1.5 flex items-center gap-1.5">{children}</h3>,
+              h4: ({ children }) => <h4 className="text-xs sm:text-sm lg:text-base font-bold text-[#1F5C36] mt-2 mb-1">{children}</h4>,
               blockquote: ({ children }) => (
-                <blockquote className="border-r-2 rtl:border-r-2 rtl:border-l-0 ltr:border-l-2 ltr:border-r-0 border-[#384536] px-3 py-1.5 my-2 italic bg-[#EDE6D9]/50 rounded-xl text-inherit text-xs sm:text-sm lg:text-[15px]">
+                <blockquote className="border-r-2 rtl:border-r-2 rtl:border-l-0 ltr:border-l-2 ltr:border-r-0 border-[#1F5C36] px-3 py-1.5 my-2 italic bg-[#EEF1EA]/50 rounded-xl text-inherit text-xs sm:text-sm lg:text-[15px]">
                   {children}
                 </blockquote>
               ),
               code: ({ children }) => (
-                <code className="px-1.5 py-0.5 text-xs lg:text-sm font-mono rounded bg-[#EDE6D9] text-[#384536]">
+                <code className="px-1.5 py-0.5 text-xs lg:text-sm font-mono rounded bg-[#EEF1EA] text-[#1F5C36]">
                   {children}
                 </code>
               ),
               table: ({ children }) => (
-                <div className="my-3 overflow-x-auto rounded-2xl border border-[#384536]/15 bg-[#FAF7F2] shadow-sm not-prose">
+                <div className="my-3 overflow-x-auto rounded-2xl border border-[#1F5C36]/15 bg-[#F7F8F5] shadow-sm not-prose">
                   <table className="w-full text-right rtl:text-right ltr:text-left text-xs lg:text-sm border-collapse font-sans">
                     {children}
                   </table>
                 </div>
               ),
               thead: ({ children }) => (
-                <thead className="bg-[#EDE6D9] border-b border-[#384536]/15 text-[#243023] font-extrabold text-[11px] lg:text-xs uppercase tracking-wider">
+                <thead className="bg-[#EEF1EA] border-b border-[#1F5C36]/15 text-[#1A241C] font-bold text-[11px] lg:text-xs uppercase tracking-wider">
                   {children}
                 </thead>
               ),
               tbody: ({ children }) => (
-                <tbody className="divide-y divide-[#384536]/10 text-[#243023] font-medium">
+                <tbody className="divide-y divide-[#1F5C36]/10 text-[#1A241C] font-medium">
                   {children}
                 </tbody>
               ),
               tr: ({ children }) => (
-                <tr className="hover:bg-[#EDE6D9]/30 transition-colors">
+                <tr className="hover:bg-[#EEF1EA]/30 transition-colors">
                   {children}
                 </tr>
               ),
               th: ({ children }) => (
-                <th className="px-3.5 py-2.5 lg:px-4 lg:py-3 font-black text-[#243023] whitespace-nowrap text-xs lg:text-sm">
+                <th className="px-3.5 py-2.5 lg:px-4 lg:py-3 font-bold text-[#1A241C] whitespace-nowrap text-xs lg:text-sm">
                   {children}
                 </th>
               ),
               td: ({ children }) => (
-                <td className="px-3.5 py-2.5 lg:px-4 lg:py-3 whitespace-nowrap text-[#576855] text-xs lg:text-sm">
+                <td className="px-3.5 py-2.5 lg:px-4 lg:py-3 whitespace-nowrap text-[#435144] text-xs lg:text-sm">
                   {children}
                 </td>
               ),
