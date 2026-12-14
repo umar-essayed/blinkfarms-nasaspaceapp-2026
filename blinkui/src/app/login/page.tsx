@@ -208,10 +208,15 @@ function LoginForm() {
     }
   };
 
+  // Round 4: Omar's original login surface restored — wide quiet cream
+  // canvas (#F8F5EE), one large white card (~28px corners, very soft
+  // shadow), cream segmented track with forest active state, pale-cream
+  // inputs, wide dark-forest primary button. Auth logic above untouched;
+  // no demo sign-in, no invented claims.
   return (
     <main
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="min-h-dvh w-full bg-paper text-ink flex flex-col gap-4 p-4"
+      className="min-h-dvh w-full bg-[#F8F5EE] text-[#243023] flex flex-col gap-6 px-4 py-5 sm:p-6 overflow-x-hidden"
     >
       {/* Official Google Identity Services Script */}
       {isGoogleConfigured && (
@@ -222,38 +227,39 @@ function LoginForm() {
         />
       )}
 
-      {/* Top Header */}
-      <header className="w-full max-w-sm sm:max-w-md lg:max-w-lg mx-auto flex justify-between items-center shrink-0">
-        <div className="flex items-center gap-2">
-          <img src="/logo.png" alt="" className="w-8 h-8 rounded-[8px] shrink-0" />
-          <span className="font-bold text-sm">
+      {/* Top Header: logo + name, one cream language capsule */}
+      <header className="w-full max-w-md mx-auto flex justify-between items-center shrink-0">
+        <div className="flex items-center gap-2.5">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="" className="w-9 h-9 object-contain shrink-0" />
+          <span className="font-extrabold tracking-tight text-[15px]">
             BlinkFarms
           </span>
         </div>
         <button
           onClick={toggleLang}
-          className="bf-btn bf-btn-ghost !px-3 text-xs"
+          className="inline-flex items-center min-h-[44px] px-4 rounded-full bg-[#EDE6D9] hover:bg-[#E2D8C6] border border-[#384536]/10 text-xs font-bold text-[#243023] transition-colors"
         >
           {lang === 'ar' ? 'English' : 'عربي'}
         </button>
       </header>
 
-      {/* Main Single-Screen Form Card (No Scroll) */}
-      <div className="bf-card w-full max-w-sm sm:max-w-md mx-auto p-5 sm:p-6 space-y-4 my-auto">
+      {/* Main form card */}
+      <div className="bf-card w-full max-w-md mx-auto my-auto !bg-white !rounded-[28px] !border-[#384536]/10 shadow-[0_12px_40px_rgba(56,69,54,0.08)] p-6 sm:p-8 space-y-5">
         {/* Title */}
-        <div>
-          <h1 className="text-xl font-bold">
+        <div className="text-center">
+          <h1 className="text-[22px] sm:text-2xl font-extrabold tracking-tight text-[#243023]">
             {isRegisterMode
               ? (lang === 'ar' ? 'حساب جديد' : 'Create account')
               : (lang === 'ar' ? 'تسجيل الدخول' : 'Sign In')}
           </h1>
-          <p className="mt-1 text-sm text-muted">
+          <p className="mt-1.5 text-sm text-[#576855]">
             {lang === 'ar' ? 'بيانات حقلّك على جهازك حاليًا.' : 'Your field data stays on this device for now.'}
           </p>
         </div>
 
-        {/* Tab Switcher */}
-        <div className="flex gap-5 border-b border-ink/10 text-sm font-bold">
+        {/* Segmented switcher: cream track, forest active */}
+        <div className="grid grid-cols-2 gap-1 p-1 bg-[#EDE6D9] rounded-2xl border border-[#384536]/10 text-sm font-bold">
           <button
             type="button"
             onClick={() => {
@@ -262,8 +268,10 @@ function LoginForm() {
               setAuthSuccess(null);
             }}
             aria-pressed={!isRegisterMode}
-            className={`min-h-[44px] border-b-2 -mb-px ${
-              !isRegisterMode ? 'border-ink text-ink' : 'border-transparent text-muted'
+            className={`min-h-[44px] rounded-xl transition-colors ${
+              !isRegisterMode
+                ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
+                : 'text-[#576855] hover:text-[#243023]'
             }`}
           >
             {lang === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
@@ -276,8 +284,10 @@ function LoginForm() {
               setAuthSuccess(null);
             }}
             aria-pressed={isRegisterMode}
-            className={`min-h-[44px] border-b-2 -mb-px ${
-              isRegisterMode ? 'border-ink text-ink' : 'border-transparent text-muted'
+            className={`min-h-[44px] rounded-xl transition-colors ${
+              isRegisterMode
+                ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
+                : 'text-[#576855] hover:text-[#243023]'
             }`}
           >
             {lang === 'ar' ? 'حساب جديد' : 'Sign Up'}
@@ -286,22 +296,19 @@ function LoginForm() {
 
         {/* Alerts */}
         {authError && (
-          <div role="alert" className="text-sm font-bold text-clay">
-            
+          <div role="alert" className="py-2.5 px-3 rounded-xl bg-[#A8382B]/10 border border-[#A8382B]/20 text-[#A8382B] text-sm font-semibold text-center">
             <span>{authError}</span>
           </div>
         )}
 
         {authSuccess && (
-          <div role="status" className="text-sm font-bold text-leaf">
-            
+          <div role="status" className="py-2.5 px-3 rounded-xl bg-[#2F6E3E]/10 border border-[#2F6E3E]/20 text-[#2F6E3E] text-sm font-semibold text-center">
             <span>{authSuccess}</span>
           </div>
         )}
 
-
         {/* Google Sign-In */}
-        <div className="space-y-1.5 pt-0.5">
+        <div className="space-y-1.5">
           <div className="w-full flex justify-center items-center min-h-[42px]">
             <div
               key={lang}
@@ -311,7 +318,7 @@ function LoginForm() {
             />
           </div>
           {!isGoogleConfigured && (
-            <p className="bf-caption text-center">
+            <p className="text-xs text-center text-[#576855]">
               {lang === 'ar' ? 'تسجيل Google غير مهيأ حاليًا.' : 'Google sign-in is not configured.'}
             </p>
           )}
@@ -319,20 +326,18 @@ function LoginForm() {
 
         {/* Divider */}
         <div className="flex items-center gap-2.5">
-          <div className="h-px flex-1 bg-ink/10" />
-          <span className="bf-caption">
-            {isSupabaseConfigured
-              ? lang === 'ar' ? 'أو بالبريد' : 'or with email'
-              : lang === 'ar' ? 'أو بالبريد' : 'or with email'}
+          <div className="h-px flex-1 bg-[#384536]/10" />
+          <span className="text-xs font-bold text-[#576855]">
+            {lang === 'ar' ? 'أو بالبريد' : 'or with email'}
           </span>
-          <div className="h-px flex-1 bg-ink/10" />
+          <div className="h-px flex-1 bg-[#384536]/10" />
         </div>
 
         {/* Built-in Email/Password Form (always available) */}
-        <form onSubmit={handleEmailAuth} className="space-y-2.5">
+        <form onSubmit={handleEmailAuth} className="space-y-4">
           {isRegisterMode && (
             <div>
-              <label htmlFor="login-name" className="bf-label block mb-1.5">
+              <label htmlFor="login-name" className="bf-label !text-[#576855] block mb-1.5">
                 {lang === 'ar' ? 'الاسم (اختياري)' : 'Name (optional)'}
               </label>
               <input
@@ -342,13 +347,13 @@ function LoginForm() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={lang === 'ar' ? 'مثال: مزرعة الحاج عبد الله' : 'e.g. Green Valley Farm'}
-                className="bf-input !text-sm"
+                className="bf-input !bg-[#FAF7F2] !rounded-[14px] !border-[#384536]/15 !text-[15px]"
               />
             </div>
           )}
 
           <div>
-            <label htmlFor="login-email" className="bf-label block mb-1.5">
+            <label htmlFor="login-email" className="bf-label !text-[#576855] block mb-1.5">
               {lang === 'ar' ? 'البريد الإلكتروني' : 'Email address'}
             </label>
             <input
@@ -359,23 +364,24 @@ function LoginForm() {
               aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
               type="email"
               required
+              dir="ltr"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="farmer@example.com"
-              className="bf-input !text-sm"
+              className="bf-input bf-num [direction:ltr] [unicode-bidi:isolate] text-left !bg-[#FAF7F2] !rounded-[14px] !border-[#384536]/15 !text-[15px]"
             />
-            {fieldErrors.email && <p id="login-email-error" role="alert" className="mt-1 text-xs font-bold text-clay">{fieldErrors.email}</p>}
+            {fieldErrors.email && <p id="login-email-error" role="alert" className="mt-1 text-xs font-bold text-[#A8382B]">{fieldErrors.email}</p>}
           </div>
 
           <div>
-            <div className="flex justify-between items-center mb-0.5">
-              <label htmlFor="login-password" className="bf-label block">
+            <div className="flex justify-between items-center">
+              <label htmlFor="login-password" className="bf-label !text-[#576855] block">
                 {lang === 'ar' ? 'كلمة المرور' : 'Password'}
               </label>
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="text-xs font-bold text-muted min-h-[44px] px-2 -me-2"
+                className="text-xs font-bold text-[#576855] hover:text-[#243023] min-h-[44px] px-2 -me-2"
               >
                 {showPassword
                   ? (lang === 'ar' ? 'إخفاء' : 'Hide')
@@ -390,22 +396,23 @@ function LoginForm() {
               type={showPassword ? 'text' : 'password'}
               required
               minLength={8}
+              dir="ltr"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="bf-input !text-sm"
+              className="bf-input bf-num [direction:ltr] [unicode-bidi:isolate] text-left !bg-[#FAF7F2] !rounded-[14px] !border-[#384536]/15 !text-[15px]"
             />
             {fieldErrors.password ? (
-              <p id="login-password-error" role="alert" className="mt-1 text-xs font-bold text-clay">{fieldErrors.password}</p>
+              <p id="login-password-error" role="alert" className="mt-1 text-xs font-bold text-[#A8382B]">{fieldErrors.password}</p>
             ) : (
-              <p id="login-password-hint" className="bf-caption mt-1">{lang === 'ar' ? '٨ أحرف على الأقل' : 'At least 8 characters'}</p>
+              <p id="login-password-hint" className="mt-1.5 text-xs text-[#576855]">{lang === 'ar' ? '٨ أحرف على الأقل' : 'At least 8 characters'}</p>
             )}
           </div>
 
           <button
             type="submit"
             disabled={isLoading}
-            className="bf-btn bf-btn-primary bf-btn-block text-sm"
+            className="bf-btn bf-btn-primary bf-btn-block !bg-[#384536] hover:!bg-[#253024] !text-[#FAF7F2] !rounded-[14px] !min-h-[52px] text-[15px] font-bold shadow-md"
           >
             {isLoading ? (
               <>
@@ -424,7 +431,7 @@ function LoginForm() {
             type="button"
             onClick={handleSupabaseAuth}
             disabled={isLoading}
-            className="bf-btn bf-btn-ghost bf-btn-block text-xs"
+            className="bf-btn bf-btn-ghost bf-btn-block !rounded-[14px] !text-[#576855] text-xs font-bold"
           >
             {lang === 'ar' ? 'الدخول عبر Supabase' : 'Continue with Supabase'}
           </button>
@@ -432,8 +439,8 @@ function LoginForm() {
       </div>
 
       {/* Footer Info */}
-      <footer className="w-full max-w-sm sm:max-w-md mx-auto text-center shrink-0">
-        <Link href="/" className="text-xs font-bold underline underline-offset-4">
+      <footer className="w-full max-w-md mx-auto text-center shrink-0">
+        <Link href="/" className="text-xs font-bold text-[#576855] hover:text-[#243023] underline underline-offset-4">
           {lang === 'ar' ? 'الصفحة الرئيسية وحدود المنتج' : 'Home and product limits'}
         </Link>
       </footer>
@@ -445,8 +452,8 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-dvh bg-paper flex items-center justify-center p-4" role="status" aria-busy="true">
-          <div className="bf-card w-full max-w-sm p-5 space-y-3">
+        <main className="min-h-dvh bg-[#F8F5EE] flex items-center justify-center p-4" role="status" aria-busy="true">
+          <div className="w-full max-w-md bg-white rounded-[28px] border border-[#384536]/10 shadow-[0_12px_40px_rgba(56,69,54,0.08)] p-6 sm:p-8 space-y-3">
             <div className="bf-skeleton h-6 w-2/3" />
             <div className="bf-skeleton h-11 w-full" />
             <div className="bf-skeleton h-11 w-full" />
