@@ -37,3 +37,4 @@ yarn-error.log*
 
 !blinkui/public/*.png
 !public/*.png
+.test-dist/

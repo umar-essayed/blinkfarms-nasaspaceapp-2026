@@ -18,7 +18,11 @@ system, not autonomous, and not field-validated.
   from supplied inputs. Missing inputs return `null` / "unavailable" with a
   reason instead of invented values.
 - **Chat/voice advisor** that uses real field context when provided and says
-  "unavailable" otherwise. Internal guidance tables are labelled estimates,
+  "unavailable" otherwise. Without `GROQ_API_KEY` chat runs deterministic
+  rules+tools over the same field data; Whisper is explicitly unavailable
+  (no invented transcript). With the key, Groq replies pass a numeric-
+  traceability guard or fall back to deterministic mode. Internal guidance
+  tables are labelled estimates,
   not official ministry guidance.
 
 ## What is not implemented or not proven
