@@ -1,9 +1,17 @@
 # ==============================================================================
-# BlinkEngine — NASA Earth Observation & Earthdata Live Ingestion Client
-# Direct integration with NASA POWER REST API and NASA Earthdata Cloud (CMR / AppEEARS)
-# NASA Space Apps Challenge 2026: Field Shift
+# BlinkEngine — NASA POWER daily weather client (delayed, not live)
+#
+# NASA POWER daily point data is a modelled/assimilated gridded product
+# published with multi-day latency. It is NOT a live sensor feed and NOT a
+# field measurement, so this module never labels it LIVE / measured_high.
+# Every result carries unified provenance: source, observation date,
+# retrieval time, observation age, degradation state and limitations.
+# Fill/missing values that are substituted are named in `substituted_fields`
+# and flip the result to a degraded state instead of inheriting a clean label.
+# Impossible coordinates are rejected (ValueError), never silently clipped.
 # ==============================================================================
 
+import copy
 import os
 import json
 import math
@@ -11,97 +19,199 @@ import time
 import urllib.request
 import urllib.error
 from datetime import datetime, timedelta, timezone
-from typing import Dict, Any, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-# Safe credential loading: never hardcode private keys into version control
-NASA_API_KEY = os.environ.get("NASA_API_KEY", "DEMO_KEY")
+# Credentials come from the environment only; nothing is hardcoded.
+# NASA POWER works without a key; NASA_API_KEY is optional.
+NASA_API_KEY = os.environ.get("NASA_API_KEY", "")
 EARTHDATA_BEARER_TOKEN = os.environ.get("EARTHDATA_BEARER_TOKEN", "")
 
-NASA_POWER_API_BASE = os.environ.get("NASA_POWER_API_BASE", "https://power.larc.nasa.gov/api/temporal/daily/point")
-APPEEARS_API_BASE = os.environ.get("APPEEARS_API_BASE", "https://appeears.earthdatacloud.nasa.gov/api")
+NASA_POWER_API_BASE = os.environ.get(
+    "NASA_POWER_API_BASE", "https://power.larc.nasa.gov/api/temporal/daily/point"
+)
+APPEEARS_API_BASE = os.environ.get(
+    "APPEEARS_API_BASE", "https://appeears.earthdatacloud.nasa.gov/api"
+)
 CMR_GRANULES_URL = "https://cmr.earthdata.nasa.gov/search/granules.json"
 
-# In-memory cache for NASA POWER observations (key: "lat_lon_date")
+POWER_SOURCE_NAME = "NASA POWER"
+POWER_SOURCE_PRODUCT = "NASA POWER daily point (MERRA-2/GEOS assimilation)"
+POWER_SOURCE_URL = "https://power.larc.nasa.gov/"
+POWER_SPATIAL_RESOLUTION = "0.5 deg x 0.625 deg grid cell (~50 km); not field-scale"
+POWER_TEMPORAL_RESOLUTION = "Daily, published with multi-day latency"
+POWER_LIMITATIONS = (
+    "Delayed daily gridded assimilation, not a live feed and not an in-field "
+    "sensor; does not resolve field microclimate or canopy conditions."
+)
+# Days before today that the requested window ends. The actual observation
+# date returned by the API (and its computed age) is what gets reported.
+POWER_REQUEST_LAG_DAYS = 4
+
+# In-memory cache for NASA POWER observations (key: "lat_lon_start_end")
 _POWER_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def _env(name: str) -> str:
+    """Read configuration at call time so deployment env always wins."""
+    return os.environ.get(name, "").strip()
+
+
+def validate_coordinates(lat: Any, lon: Any) -> Tuple[float, float]:
+    """
+    Return (lat, lon) as floats, rejecting impossible coordinates.
+
+    Raises ValueError for non-numeric, non-finite, or out-of-range values
+    instead of clipping them to a different place on Earth.
+    """
+    if isinstance(lat, bool) or isinstance(lon, bool):
+        raise ValueError(f"Invalid coordinates: lat={lat!r}, lon={lon!r}")
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid coordinates: lat={lat!r}, lon={lon!r}") from None
+    if not (math.isfinite(lat_f) and math.isfinite(lon_f)):
+        raise ValueError(f"Coordinates must be finite: lat={lat!r}, lon={lon!r}")
+    if not -90.0 <= lat_f <= 90.0:
+        raise ValueError(f"Latitude out of range [-90, 90]: {lat_f}")
+    if not -180.0 <= lon_f <= 180.0:
+        raise ValueError(f"Longitude out of range [-180, 180]: {lon_f}")
+    return lat_f, lon_f
+
+
+def _parse_yyyymmdd(value: str, field: str) -> datetime:
+    try:
+        return datetime.strptime(str(value), "%Y%m%d").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} must be a valid YYYYMMDD date: {value!r}") from None
+
+
+def _provenance(
+    *,
+    data_state: str,
+    quality_status: str,
+    observation_date_iso: Optional[str],
+    retrieved_at: str,
+    observation_age_days: Optional[int],
+    degraded_reasons: List[str],
+    processing_method: str,
+) -> Dict[str, Any]:
+    """Unified provenance block (mirrors blinkui provenanceTypes.ts)."""
+    return {
+        "source_name": POWER_SOURCE_NAME,
+        "source_product": POWER_SOURCE_PRODUCT,
+        "source_url": POWER_SOURCE_URL,
+        "data_state": data_state,
+        "quality_status": quality_status,
+        "observation_time": observation_date_iso,
+        "retrieved_at": retrieved_at,
+        "observation_age_days": observation_age_days,
+        "latency_days": observation_age_days,
+        "is_degraded": bool(degraded_reasons),
+        "degraded_reasons": list(degraded_reasons),
+        "spatial_resolution": POWER_SPATIAL_RESOLUTION,
+        "temporal_resolution": POWER_TEMPORAL_RESOLUTION,
+        "processing_method": processing_method,
+        "limitations": POWER_LIMITATIONS,
+    }
+
 
 def verify_nasa_power_connection(timeout_sec: float = 6.0) -> Dict[str, Any]:
     """
-    Performs a real HTTP probe to NASA POWER API to verify live service availability,
-    network path, and round-trip latency.
+    Probe NASA POWER reachability with one historical daily value.
+
+    This proves only that the endpoint answered; it does not prove live data
+    (POWER daily data is delayed) and it never echoes any key value.
     """
     t0 = time.time()
-    # Lightweight request querying 1 day of T2M at Cairo coordinates (30.04, 31.23)
     probe_url = (
         f"{NASA_POWER_API_BASE}?parameters=T2M&community=AG"
         f"&longitude=31.23&latitude=30.04"
         f"&start=20260101&end=20260101&format=JSON"
     )
-    if NASA_API_KEY and NASA_API_KEY != "DEMO_KEY":
-        probe_url += f"&api_key={NASA_API_KEY}"
+    api_key = _env("NASA_API_KEY")
+    if api_key:
+        probe_url += f"&api_key={api_key}"
 
     req = urllib.request.Request(
         probe_url,
         headers={
             "User-Agent": "BlinkEngine-NASA-SpaceApps/3.5 (Health-Probe)",
-            "Accept": "application/json"
-        }
+            "Accept": "application/json",
+        },
     )
-
+    base = {
+        "endpoint": NASA_POWER_API_BASE,
+        "key_configured": bool(api_key),
+        "key_type": "CONFIGURED" if api_key else "NOT_CONFIGURED_NO_KEY",
+        "data_state": "DELAYED",
+        "note": "Reachability probe only; NASA POWER daily data is delayed, not live.",
+        "verified_at": datetime.now(timezone.utc).isoformat(),
+    }
     try:
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            latency_ms = int((time.time() - t0) * 1000)
-            status_code = resp.status
             return {
-                "reachable": status_code == 200,
-                "status_code": status_code,
-                "latency_ms": latency_ms,
-                "endpoint": NASA_POWER_API_BASE,
-                "key_type": "PRODUCTION_KEY" if (NASA_API_KEY and NASA_API_KEY != "DEMO_KEY") else "OPEN_DEMO_KEY",
-                "verified_at": datetime.now(timezone.utc).isoformat(),
-                "error": None
+                **base,
+                "reachable": resp.status == 200,
+                "status_code": resp.status,
+                "latency_ms": int((time.time() - t0) * 1000),
+                "error": None,
             }
-    except Exception as e:
-        latency_ms = int((time.time() - t0) * 1000)
+    except Exception as e:  # noqa: BLE001 - probe reports, never raises
         return {
+            **base,
             "reachable": False,
             "status_code": getattr(e, "code", 503),
-            "latency_ms": latency_ms,
-            "endpoint": NASA_POWER_API_BASE,
-            "key_type": "PRODUCTION_KEY" if (NASA_API_KEY and NASA_API_KEY != "DEMO_KEY") else "OPEN_DEMO_KEY",
-            "verified_at": datetime.now(timezone.utc).isoformat(),
-            "error": str(e)
+            "latency_ms": int((time.time() - t0) * 1000),
+            "error": str(e),
         }
+
 
 def fetch_nasa_power_live(
     lat: float,
     lon: float,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    timeout_sec: float = 12.0
+    timeout_sec: float = 12.0,
 ) -> Dict[str, Any]:
     """
-    Fetches real-time daily meteorological parameters from NASA POWER API:
-    - T2M, T2M_MAX, T2M_MIN (Air Temperature at 2m, °C)
-    - RH2M (Relative Humidity at 2m, %)
-    - WS2M (Wind Speed at 2m, m/s)
-    - ALLSKY_SFC_SW_DWN (All-Sky Solar Insolation, MJ/m^2/day)
-    - PRECTOTCORR (Precipitation Corrected, mm/day)
+    Fetch the most recent valid NASA POWER daily observation in a window.
+
+    The historical function name is kept for caller compatibility; the data
+    is delayed daily assimilation, and the result says so:
+    - status is "DELAYED_OBSERVATION", or "DEGRADED" when any field had to
+      be substituted for a fill/missing/implausible source value.
+    - observation_date (YYYYMMDD, kept for existing callers),
+      observation_date_iso, retrieved_at and observation_age_days are all
+      reported so callers can show the real age of the data.
+    - substituted_fields names every replaced field with its reason.
+
+    Raises ValueError for impossible coordinates or invalid/future dates,
+    and propagates network/HTTP errors so callers can fall back honestly.
     """
-    valid_lat = max(-90.0, min(90.0, lat))
-    valid_lon = max(-180.0, min(180.0, lon))
+    valid_lat, valid_lon = validate_coordinates(lat, lon)
 
     now = datetime.now(timezone.utc)
     if end_date is None:
-        # NASA POWER MERRA-2 daily assimilation latency is ~3-5 days
-        end_dt = now - timedelta(days=4)
+        end_dt = now - timedelta(days=POWER_REQUEST_LAG_DAYS)
         end_date = end_dt.strftime("%Y%m%d")
+    else:
+        end_dt = _parse_yyyymmdd(end_date, "end_date")
+        if end_dt.date() > now.date():
+            raise ValueError(f"end_date is in the future: {end_date}")
     if start_date is None:
-        start_dt = datetime.strptime(end_date, "%Y%m%d") - timedelta(days=7)
+        start_dt = end_dt - timedelta(days=7)
         start_date = start_dt.strftime("%Y%m%d")
+    else:
+        start_dt = _parse_yyyymmdd(start_date, "start_date")
+    if start_dt > end_dt:
+        raise ValueError(f"start_date {start_date} is after end_date {end_date}")
 
     cache_key = f"{valid_lat:.3f}_{valid_lon:.3f}_{start_date}_{end_date}"
     if cache_key in _POWER_CACHE:
-        return _POWER_CACHE[cache_key]
+        cached = copy.deepcopy(_POWER_CACHE[cache_key])
+        cached["from_cache"] = True
+        return cached
 
     params = "T2M,T2M_MAX,T2M_MIN,RH2M,ALLSKY_SFC_SW_DWN,WS2M,PRECTOTCORR"
     url = (
@@ -109,68 +219,154 @@ def fetch_nasa_power_live(
         f"&longitude={valid_lon:.4f}&latitude={valid_lat:.4f}"
         f"&start={start_date}&end={end_date}&format=JSON"
     )
-    if NASA_API_KEY and NASA_API_KEY != "DEMO_KEY":
-        url += f"&api_key={NASA_API_KEY}"
+    api_key = _env("NASA_API_KEY")
+    if api_key:
+        url += f"&api_key={api_key}"
 
     req = urllib.request.Request(
         url,
         headers={
             "User-Agent": "BlinkEngine-NASA-SpaceApps/3.5 (Biophysical Engine)",
-            "Accept": "application/json"
-        }
+            "Accept": "application/json",
+        },
     )
 
     with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
         if resp.status != 200:
             raise RuntimeError(f"NASA POWER API returned HTTP {resp.status}")
-        raw_body = resp.read().decode("utf-8")
-        data = json.loads(raw_body)
+        data = json.loads(resp.read().decode("utf-8"))
 
-    properties = data.get("properties", {})
-    parameters = properties.get("parameter", {})
+    properties = data.get("properties", {}) or {}
+    parameters = properties.get("parameter", {}) or {}
     if not parameters or "T2M" not in parameters:
-        raise ValueError(f"NASA POWER API returned invalid payload structure: {list(data.keys())}")
+        raise ValueError(
+            f"NASA POWER API returned invalid payload structure: {list(data.keys())}"
+        )
 
-    # Extract the most recent valid observation day
+    def valid_value(series: Any, day: str, lo: float, hi: float) -> Optional[float]:
+        """Source value if present, finite, non-fill and plausible; else None."""
+        if not isinstance(series, dict) or day not in series:
+            return None
+        try:
+            value = float(series[day])
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(value) or value <= -900.0:  # NASA fill value
+            return None
+        if value < lo or value > hi:
+            return None
+        return value
+
     t2m_series = parameters.get("T2M", {})
-    valid_dates = [d for d, val in t2m_series.items() if val > -900.0]
+    valid_dates = [
+        d for d in t2m_series if valid_value(t2m_series, d, -60.0, 60.0) is not None
+    ]
     if not valid_dates:
         raise ValueError("No valid non-fill observation days in NASA POWER response")
 
     latest_date = sorted(valid_dates)[-1]
-    
-    def sanitize_val(val: Any, min_val: float, max_val: float, fallback: float) -> float:
-        if val is None:
-            return fallback
-        try:
-            f_val = float(val)
-            if math.isnan(f_val) or f_val <= min_val or f_val >= max_val:
-                return fallback
-            return f_val
-        except (ValueError, TypeError):
-            return fallback
+    obs_dt = _parse_yyyymmdd(latest_date, "observation_date")
+    observation_date_iso = obs_dt.strftime("%Y-%m-%d")
+    retrieved_at = datetime.now(timezone.utc)
+    observation_age_days = max(0, (retrieved_at.date() - obs_dt.date()).days)
 
-    t_mean = float(parameters["T2M"][latest_date])
-    t_max = sanitize_val(parameters.get("T2M_MAX", {}).get(latest_date), -50.0, 65.0, t_mean + 5.0)
-    t_min = sanitize_val(parameters.get("T2M_MIN", {}).get(latest_date), -60.0, 55.0, t_mean - 5.0)
+    substituted: List[Dict[str, Any]] = []
+
+    def field(
+        name: str,
+        param: str,
+        lo: float,
+        hi: float,
+        substitute: float,
+        substitute_method: str,
+    ) -> float:
+        value = valid_value(parameters.get(param, {}), latest_date, lo, hi)
+        if value is not None:
+            return value
+        substituted.append(
+            {
+                "field": name,
+                "source_parameter": param,
+                "reason": "missing, fill (-999), or implausible value in NASA POWER response",
+                "substitute_value": substitute,
+                "substitute_method": substitute_method,
+            }
+        )
+        return substitute
+
+    t_mean = float(t2m_series[latest_date])
+    t_max = field("t_max", "T2M_MAX", -50.0, 65.0, round(t_mean + 5.0, 2),
+                  "t_air + 5 C local estimate")
+    t_min = field("t_min", "T2M_MIN", -60.0, 55.0, round(t_mean - 5.0, 2),
+                  "t_air - 5 C local estimate")
     if t_max < t_mean:
+        substituted.append({
+            "field": "t_max", "source_parameter": "T2M_MAX",
+            "reason": "T2M_MAX below T2M mean (inconsistent)",
+            "substitute_value": round(t_mean + 3.0, 2),
+            "substitute_method": "t_air + 3 C local estimate",
+        })
         t_max = t_mean + 3.0
     if t_min > t_mean:
+        substituted.append({
+            "field": "t_min", "source_parameter": "T2M_MIN",
+            "reason": "T2M_MIN above T2M mean (inconsistent)",
+            "substitute_value": round(t_mean - 3.0, 2),
+            "substitute_method": "t_air - 3 C local estimate",
+        })
         t_min = t_mean - 3.0
 
-    rh = sanitize_val(parameters.get("RH2M", {}).get(latest_date), 0.0, 100.0, 45.0)
-    ws = sanitize_val(parameters.get("WS2M", {}).get(latest_date), 0.0, 60.0, 2.5)
-    sw_mj = sanitize_val(parameters.get("ALLSKY_SFC_SW_DWN", {}).get(latest_date), 0.0, 45.0, 20.0)
-    precip = sanitize_val(parameters.get("PRECTOTCORR", {}).get(latest_date), 0.0, 500.0, 0.0)
+    rh = field("rh_pct", "RH2M", 0.0, 100.0, 45.0, "fixed 45% local estimate")
+    ws = field("wind_speed_2m", "WS2M", 0.0, 60.0, 2.5, "fixed 2.5 m/s local estimate")
+    sw_mj = field("solar_insolation_mj_m2", "ALLSKY_SFC_SW_DWN", 0.0, 45.0, 20.0,
+                  "fixed 20 MJ/m2/day local estimate")
+    precip = field("precip_mm", "PRECTOTCORR", 0.0, 500.0, 0.0,
+                   "assumed 0 mm; real precipitation unknown")
+
+    # POWER returns elevation as geometry.coordinates[2]; some payloads
+    # also carry properties.elevation. Accept either, flag neither.
+    geometry_coords = (data.get("geometry", {}) or {}).get("coordinates") or []
+    elevation_raw = (
+        geometry_coords[2]
+        if isinstance(geometry_coords, (list, tuple)) and len(geometry_coords) > 2
+        else properties.get("elevation")
+    )
+    try:
+        elevation_m = float(elevation_raw)
+        if not math.isfinite(elevation_m) or not -500.0 <= elevation_m <= 9000.0:
+            raise ValueError
+    except (TypeError, ValueError):
+        elevation_m = 120.0
+        substituted.append({
+            "field": "elevation_m", "source_parameter": "properties.elevation",
+            "reason": "missing or implausible elevation in NASA POWER response",
+            "substitute_value": elevation_m,
+            "substitute_method": "fixed 120 m local estimate",
+        })
+
+    degraded_reasons = [
+        f"{item['field']}: {item['reason']}; substituted via {item['substitute_method']}"
+        for item in substituted
+    ]
+    is_degraded = bool(substituted)
+    retrieved_iso = retrieved_at.isoformat()
 
     result = {
-        "status": "LIVE",
-        "data_source": "LIVE_NASA_POWER_API",
-        "is_degraded": False,
+        # Honest state: delayed daily assimilation, degraded if substituted.
+        "status": "DEGRADED" if is_degraded else "DELAYED_OBSERVATION",
+        "data_state": "DEGRADED" if is_degraded else "DELAYED",
+        "quality_status": "provisional" if is_degraded else "modeled_derived",
+        "data_source": "NASA_POWER_DAILY_DELAYED",
+        "is_degraded": is_degraded,
+        "degraded_reasons": degraded_reasons,
+        "substituted_fields": substituted,
         "observation_date": latest_date,
+        "observation_date_iso": observation_date_iso,
+        "observation_age_days": observation_age_days,
+        "latency_days": observation_age_days,
         "latitude": valid_lat,
         "longitude": valid_lon,
-        "elevation_m": properties.get("elevation", 120.0),
+        "elevation_m": elevation_m,
         "t_air": float(round(t_mean, 2)),
         "t_max": float(round(t_max, 2)),
         "t_min": float(round(t_min, 2)),
@@ -180,78 +376,129 @@ def fetch_nasa_power_live(
         "solar_insolation_mj_m2": float(round(sw_mj, 2)),
         "precip_mm": float(round(precip, 2)),
         "raw_series_days_available": len(valid_dates),
-        "retrieved_at": datetime.now(timezone.utc).isoformat()
+        "retrieved_at": retrieved_iso,
+        "from_cache": False,
+        "provenance": _provenance(
+            data_state="DEGRADED" if is_degraded else "DELAYED",
+            quality_status="provisional" if is_degraded else "modeled_derived",
+            observation_date_iso=observation_date_iso,
+            retrieved_at=retrieved_iso,
+            observation_age_days=observation_age_days,
+            degraded_reasons=degraded_reasons,
+            processing_method=(
+                "NASA POWER daily point assimilation values as published; "
+                "substituted fields (if any) are listed in substituted_fields."
+            ),
+        ),
     }
 
-    _POWER_CACHE[cache_key] = result
+    _POWER_CACHE[cache_key] = copy.deepcopy(result)
     return result
+
 
 def compute_live_biophysical_atmosphere(weather: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Computes Penman-Monteith & FAO-56 atmospheric thermodynamics from live NASA weather:
-    - Vapor Pressure Deficit (VPD in kPa)
-    - Saturation vapor pressure slope Delta (kPa/°C)
-    - Psychrometric constant gamma (kPa/°C)
-    - Net Radiation R_n (W/m^2)
-    - Reference Evapotranspiration ET_0 (mm/day)
-    """
-    t_mean = weather["t_air"]
-    t_max = weather["t_max"]
-    t_min = weather["t_min"]
-    rh = weather["relative_humidity"]
-    u2 = weather["wind_speed_2m"]
-    rs_mj = weather["solar_insolation_mj_m2"]
-    elevation_m = weather.get("elevation_m", 120.0)
+    Derive FAO-56 atmospheric quantities from a weather observation.
 
-    # 1. Saturation Vapor Pressure e_s(T) in kPa (FAO-56 Eq 11-12)
+    The historical function name is kept for caller compatibility. Outputs
+    are modelled/derived from the input observation (whose own provenance
+    and degradation state are carried through), never direct measurements.
+    """
+    def required(name: str) -> float:
+        if name not in weather or weather[name] is None:
+            raise ValueError(f"weather input missing required field: {name}")
+        value = float(weather[name])
+        if not math.isfinite(value):
+            raise ValueError(f"weather field {name} is not finite: {value!r}")
+        return value
+
+    t_mean = required("t_air")
+    t_max = required("t_max")
+    t_min = required("t_min")
+    rh = required("relative_humidity")
+    rh_normalized_from_percent = False
+    if 1.0 < rh <= 100.0:
+        rh = rh / 100.0
+        rh_normalized_from_percent = True
+    if not 0.0 <= rh <= 1.0:
+        raise ValueError(f"relative_humidity out of range [0, 1] (or %): {rh}")
+    u2 = required("wind_speed_2m")
+    if u2 < 0:
+        raise ValueError(f"wind_speed_2m must be >= 0: {u2}")
+    rs_mj = required("solar_insolation_mj_m2")
+    if rs_mj < 0:
+        raise ValueError(f"solar_insolation_mj_m2 must be >= 0: {rs_mj}")
+    elevation_m = float(weather.get("elevation_m", 120.0))
+    latitude = weather.get("latitude", 30.0)
+    validate_coordinates(latitude, weather.get("longitude", 0.0))
+
+    # Saturation vapor pressure (FAO-56 Eq 11-12), actual vapor pressure
+    # (Eq 17), VPD, slope Delta (Eq 13), pressure/gamma (Eq 7-8).
     e_tmax = 0.6108 * math.exp((17.27 * t_max) / (t_max + 237.3))
     e_tmin = 0.6108 * math.exp((17.27 * t_min) / (t_min + 237.3))
     es = (e_tmax + e_tmin) / 2.0
-
-    # 2. Actual Vapor Pressure e_a in kPa (FAO-56 Eq 17)
     ea = es * rh
-
-    # 3. Vapor Pressure Deficit VPD in kPa
     vpd = max(0.01, es - ea)
-
-    # 4. Slope of Vapor Pressure Curve Delta in kPa/°C (FAO-56 Eq 13)
-    delta_slope = (4098.0 * (0.6108 * math.exp((17.27 * t_mean) / (t_mean + 237.3)))) / ((t_mean + 237.3) ** 2)
-
-    # 5. Atmospheric Pressure P and Psychrometric Constant gamma (FAO-56 Eq 7-8)
+    delta_slope = (
+        4098.0 * (0.6108 * math.exp((17.27 * t_mean) / (t_mean + 237.3)))
+    ) / ((t_mean + 237.3) ** 2)
     p_atm = 101.3 * math.pow((293.0 - 0.0065 * elevation_m) / 293.0, 5.26)
     gamma_psy = 0.000665 * p_atm
 
-    # 6. Net Radiation R_n (FAO-56 Eq 37-40)
+    # Net radiation (FAO-56 Eq 37-40).
     albedo = 0.23
     r_ns = (1.0 - albedo) * rs_mj
-
     sigma_sb = 4.903e-9
     t_max_k4 = (t_max + 273.16) ** 4
     t_min_k4 = (t_min + 273.16) ** 4
-    lat_rad = math.radians(weather.get("latitude", 30.0))
-    doy = datetime.strptime(weather.get("observation_date", "20260701"), "%Y%m%d").timetuple().tm_yday
+    lat_rad = math.radians(float(latitude))
+
+    obs_raw = str(weather.get("observation_date_iso") or weather.get("observation_date") or "")
+    obs_dt: Optional[datetime] = None
+    for fmt in ("%Y-%m-%d", "%Y%m%d"):
+        try:
+            obs_dt = datetime.strptime(obs_raw, fmt).replace(tzinfo=timezone.utc)
+            break
+        except ValueError:
+            continue
+    observation_date_assumed = obs_dt is None
+    if obs_dt is None:
+        obs_dt = datetime.now(timezone.utc)
+    doy = obs_dt.timetuple().tm_yday
+
     dr = 1.0 + 0.033 * math.cos(2.0 * math.pi * doy / 365.0)
     delta_dec = 0.409 * math.sin((2.0 * math.pi * doy / 365.0) - 1.39)
-    omega_s = math.acos(max(-1.0, min(1.0, -math.tan(lat_rad) * math.tan(delta_dec))))
+    omega_s = math.acos(
+        max(-1.0, min(1.0, -math.tan(lat_rad) * math.tan(delta_dec)))
+    )
     ra_mj = (24.0 * 60.0 / math.pi) * 0.0820 * dr * (
-        omega_s * math.sin(lat_rad) * math.sin(delta_dec) +
-        math.cos(lat_rad) * math.cos(delta_dec) * math.sin(omega_s)
+        omega_s * math.sin(lat_rad) * math.sin(delta_dec)
+        + math.cos(lat_rad) * math.cos(delta_dec) * math.sin(omega_s)
     )
     r_so = (0.75 + 2e-5 * elevation_m) * ra_mj
     f_cloud = min(1.0, max(0.3, rs_mj / max(0.1, r_so)))
-
-    r_nl = sigma_sb * ((t_max_k4 + t_min_k4) / 2.0) * (0.34 - 0.14 * math.sqrt(max(0.0, ea))) * (1.35 * f_cloud - 0.35)
+    r_nl = sigma_sb * ((t_max_k4 + t_min_k4) / 2.0) * (
+        0.34 - 0.14 * math.sqrt(max(0.0, ea))
+    ) * (1.35 * f_cloud - 0.35)
     r_nl = max(0.0, r_nl)
-
     r_n_mj = max(1.0, r_ns - r_nl)
     r_net_wm2 = (r_n_mj * 1e6) / 86400.0
-    g_flux_mj = 0.0
 
-    # 7. Reference Evapotranspiration ET_0 (FAO-56 Penman-Monteith Eq 6)
-    num_rad = 0.408 * delta_slope * (r_n_mj - g_flux_mj)
+    # Reference evapotranspiration ET0 (FAO-56 Penman-Monteith Eq 6).
+    num_rad = 0.408 * delta_slope * r_n_mj
     num_aero = gamma_psy * (900.0 / (t_mean + 273.16)) * u2 * (es - ea)
     den = delta_slope + gamma_psy * (1.0 + 0.34 * u2)
     et0_mm_day = max(0.2, (num_rad + num_aero) / den)
+
+    input_degraded = bool(weather.get("is_degraded"))
+    degraded_reasons = list(weather.get("degraded_reasons") or [])
+    if observation_date_assumed:
+        degraded_reasons.append(
+            "observation_date missing; day-of-year taken from retrieval date"
+        )
+    if rh_normalized_from_percent:
+        degraded_reasons.append("relative_humidity supplied as percent; normalized to fraction")
+    is_degraded = input_degraded or observation_date_assumed or rh_normalized_from_percent
 
     return {
         "es_kpa": float(round(es, 3)),
@@ -261,60 +508,98 @@ def compute_live_biophysical_atmosphere(weather: Dict[str, Any]) -> Dict[str, An
         "gamma_kpa_c": float(round(gamma_psy, 4)),
         "r_net_mj_m2_day": float(round(r_n_mj, 2)),
         "r_net_wm2": float(round(r_net_wm2, 1)),
-        "et0_mm_day": float(round(et0_mm_day, 2))
+        "et0_mm_day": float(round(et0_mm_day, 2)),
+        "data_state": "DEGRADED" if is_degraded else "ESTIMATED",
+        "quality_status": "provisional" if is_degraded else "modeled_derived",
+        "is_degraded": is_degraded,
+        "degraded_reasons": degraded_reasons,
+        "derived_from": {
+            "source_name": (weather.get("provenance") or {}).get("source_name")
+            or weather.get("data_source"),
+            "observation_date": weather.get("observation_date_iso")
+            or weather.get("observation_date"),
+            "observation_age_days": weather.get("observation_age_days"),
+            "input_is_degraded": input_degraded,
+        },
+        "limitations": (
+            "FAO-56 derived quantities computed from the input observation; "
+            "accuracy is bounded by that observation's provenance and age."
+        ),
     }
+
 
 def verify_earthdata_token(timeout_sec: float = 8.0) -> Dict[str, Any]:
     """
-    Verifies the production NASA Earthdata Bearer Token against NASA's CMR API
-    (Common Metadata Repository for SMAP, ECOSTRESS, Landsat, and LP DAAC).
+    Report Earthdata configuration state without overstating what was checked.
+
+    A CMR granule *metadata* search does not download or parse any satellite
+    data, and CMR search can answer without proving the bearer token is valid
+    for data download. So this returns an honest status:
+    - no token  -> status "not_configured"
+    - token set -> metadata search attempted; ingestion_verified stays False
+      and token_valid stays None (unverified) until a real granule download
+      and parse succeeds (see satellite_ingestion.py).
+    The token value is never returned or logged.
     """
-    if not EARTHDATA_BEARER_TOKEN:
+    token = _env("EARTHDATA_BEARER_TOKEN")
+    if not token:
         return {
+            "status": "not_configured",
             "authenticated": False,
             "status_code": 401,
             "token_present": False,
-            "token_valid": False,
-            "message": "EARTHDATA_BEARER_TOKEN environment variable is not configured."
+            "token_valid": None,
+            "ingestion_verified": False,
+            "check_scope": "none; EARTHDATA_BEARER_TOKEN is not configured",
+            "message": (
+                "EARTHDATA_BEARER_TOKEN environment variable is not configured; "
+                "no SMAP/ECOSTRESS/HLS ingestion is available."
+            ),
         }
 
     req = urllib.request.Request(
         f"{CMR_GRANULES_URL}?short_name=SPL4SMAU&page_size=1",
         headers={
-            "Authorization": f"Bearer {EARTHDATA_BEARER_TOKEN}",
+            "Authorization": f"Bearer {token}",
             "User-Agent": "BlinkEngine-NASA-SpaceApps/3.5 (Earthdata Client)",
-            "Accept": "application/json"
-        }
+            "Accept": "application/json",
+        },
     )
-
+    base = {
+        "token_present": True,
+        "token_valid": None,
+        "authenticated": False,
+        "ingestion_verified": False,
+        "provider": "NASA Earthdata Cloud (CMR)",
+        "collection": "SMAP L4 Global 9km Surface/Root-Zone Soil Moisture (SPL4SMAU)",
+        "check_scope": (
+            "CMR granule metadata search only; no granule was downloaded or "
+            "parsed and token validity for data download is unverified."
+        ),
+    }
     try:
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            status_code = resp.status
             body = json.loads(resp.read().decode("utf-8"))
-            feed = body.get("feed", {})
-            entry_count = len(feed.get("entry", []))
-            granule_id = feed["entry"][0].get("id") if entry_count > 0 else None
+            entries = (body.get("feed", {}) or {}).get("entry", []) or []
             return {
-                "authenticated": status_code == 200,
-                "status_code": status_code,
-                "provider": "NASA Earthdata Cloud (CMR)",
-                "collection": "SMAP L4 Global 9km Surface/Root-Zone Soil Moisture (SPL4SMAU)",
-                "sample_granule_id": granule_id,
-                "token_present": True,
-                "token_valid": True
+                **base,
+                "status": "metadata_search_reachable_unverified",
+                "status_code": resp.status,
+                "metadata_search_reachable": resp.status == 200,
+                "sample_granule_id": entries[0].get("id") if entries else None,
             }
     except urllib.error.HTTPError as he:
         return {
-            "authenticated": False,
+            **base,
+            "status": "metadata_search_failed",
             "status_code": he.code,
+            "metadata_search_reachable": False,
             "error": str(he),
-            "token_present": True,
-            "token_valid": False
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         return {
-            "authenticated": False,
+            **base,
+            "status": "metadata_search_failed",
+            "metadata_search_reachable": False,
             "error": str(e),
-            "token_present": True,
-            "token_valid": False
         }
