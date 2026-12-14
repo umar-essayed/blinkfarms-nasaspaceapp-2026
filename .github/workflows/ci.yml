@@ -12,8 +12,8 @@ jobs:
           python-version: "3.12"
       - name: Install engine deps
         run: pip install -r blinkengine/requirements.txt pytest httpx
-      - name: Python tests (no network, no secrets)
-        run: python -m pytest blinkengine/tests -q -p no:cacheprovider
+      - name: Verify (engine tests incl. honesty scan; no network/secrets)
+        run: bash scripts/verify_all.sh --python-only
   ui-build:
     runs-on: ubuntu-latest
     steps:

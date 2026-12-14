@@ -140,9 +140,9 @@ async def record_demo():
             pass
             
         # =====================================================================
-        # SCENE 4: BlinkAI Autonomous Agronomist Chatbot (18.5s - 25.5s)
+        # SCENE 4: BlinkAI Agronomist Chat (advisor, not autonomous) (18.5s - 25.5s)
         # =====================================================================
-        print("⏱️ [19s] Opening BlinkAI Autonomous Agronomist Chat...")
+        print("⏱️ [19s] Opening BlinkAI Agronomist Chat...")
         chat_prompt = "Optimize 3-year crop rotation under 30% water deficit"
         await page.goto(f"{BASE_URL}/chat?prompt={chat_prompt}", wait_until="domcontentloaded")
         await asyncio.sleep(2.5)
