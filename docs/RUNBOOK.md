@@ -57,9 +57,13 @@ npm run dev       # تطوير
 # أو للإنتاج المحلي: npm run build && npm run start
 ```
 
-- بلا Supabase env تسجيل الدخول الحالي ينكسر بدل أن يتعطل بأمان؛
-  وبلا `GROQ_API_KEY` الشات/الصوت يجب أن يرجعا خطأ واضحًا لا ردًا مخترعًا.
-  هذه حدود حالية موثقة، لا سلوك مقصود يُحتفى به.
+- تسجيل الدخول بالبريد/كلمة المرور مدمج ويعمل بلا أي حساب خارجي:
+  بلا `DATABASE_URL` تُستخدم قاعدة SQLite محلية (`blinkui/data/`)،
+  ومع `DATABASE_URL` لـNeon/Postgres تعمل نفس الشيفرة على Postgres
+  (migrations تلقائية). Supabase/Google خياران إضافيان لا شرطان.
+  تحقق من الخلفية الحية: `curl -s http://127.0.0.1:3000/api/db-status`.
+- بلا `GROQ_API_KEY` الشات يرجع 503 واضحًا (وتُحفظ رسالة المستخدم في
+  محادثته)، لا ردًا مخترعًا.
 - تغيير أي `NEXT_PUBLIC_*` يتطلب إعادة بناء.
 
 ### 3) سطح المكتب (desktop_visualizer، اختياري)
@@ -81,6 +85,8 @@ python3 blinkui/desktop_visualizer/run_pipeline_visualizer.py --port 8765
 
 ```bash
 python3 -m pytest blinkengine/tests -q
+# فلو الحساب كاملًا ضد خادم واجهة شغال (تسجيل→أونبوردنج→حقل→داشبورد→خطة→شات→عزل مالك):
+cd blinkui && BASE_URL=http://127.0.0.1:3000 npm run test:flow
 ```
 
 انتبه: بعض الاختبارات القديمة دائرية أو تلوث القرص/الحالة (بند التدقيق
@@ -91,7 +97,7 @@ python3 -m pytest blinkengine/tests -q
 
 1. **قبل أي نشر**: أنجز تدوير الأسرار المكشوفة في
    [OWNER_ACTIONS.md](OWNER_ACTIONS.md). النشر بمفتاح مكشوف يبقيه مكشوفًا.
-2. **قاعدة البيانات** (إن استخدمت Supabase): لا تطبق `supabase_schema.sql`
+2. **قاعدة البيانات**: اضبط `DATABASE_URL` على سلسلة Neon المجمّعة (pooled) في مخزن أسرار المضيف — الـmigrations تعمل تلقائيًا عند أول طلب، وتأكد من `/api/db-status` أنه يرجع `postgres`. (إن استخدمت Supabase إضافيًا: لا تطبق `supabase_schema.sql`
    ولا البذرة كما هي قبل دمج إصلاحات RLS/عزل المالك والتحقق منها على
    مشروع تجريبي؛ المخطط الحالي يمنح أي مستخدم موثّق وصولًا واسعًا.
 3. **المحرك أولًا** على مضيف يدعم Python، بـHTTPS، ومتغيراته في مخزن

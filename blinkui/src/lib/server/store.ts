@@ -1,0 +1,265 @@
+// Owner-scoped persistence: every read/write filters on owner_id, so a
+// guessed id from another account behaves exactly like a missing row (404).
+import { getDb, type Row } from './db';
+import { newId, nowIso, rowToUser, type AuthUser } from './auth';
+
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+const parseJson = (v: unknown) => {
+  if (typeof v !== 'string' || !v) return null;
+  try { return JSON.parse(v); } catch { return null; }
+};
+
+// --- users -------------------------------------------------------------------
+export async function findUserByEmail(email: string): Promise<Row | null> {
+  const db = await getDb();
+  const rows = await db.query('SELECT * FROM users WHERE email = $1', [email]);
+  return rows[0] || null;
+}
+/** Upsert for Google/Supabase identities; links to an existing email account. */
+export async function upsertExternalUser(input: {
+  email: string; name: string; provider: 'google' | 'supabase'; sub: string;
+}): Promise<AuthUser> {
+  const db = await getDb();
+  const subColumn = input.provider === 'google' ? 'google_sub' : 'supabase_sub';
+  const bySub = await db.query(`SELECT * FROM users WHERE ${subColumn} = $1`, [input.sub]);
+  if (bySub[0]) return rowToUser(bySub[0]);
+  const byEmail = await findUserByEmail(input.email);
+  if (byEmail) {
+    await db.query(`UPDATE users SET ${subColumn} = $1, updated_at = $2 WHERE id = $3`,
+      [input.sub, nowIso(), String(byEmail.id)]);
+    return rowToUser(byEmail);
+  }
+  const id = newId(); const now = nowIso();
+  await db.query(
+    `INSERT INTO users (id, email, name, password_hash, auth_provider, ${subColumn},
+       onboarding_completed, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [id, input.email, input.name, null, input.provider, input.sub, 0, now, now]);
+  const rows = await db.query('SELECT * FROM users WHERE id = $1', [id]);
+  return rowToUser(rows[0]);
+}
+
+// --- fields ------------------------------------------------------------------
+export function parseFieldInput(body: Record<string, unknown> | null, partial: boolean):
+  | { ok: true; value: Partial<FieldInput> }
+  | { ok: false; error: string } {
+  if (!body) return { ok: false, error: 'invalid_json' };
+  const out: Partial<FieldInput> = {};
+  if (body.name !== undefined || !partial) {
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 160) {
+      return { ok: false, error: 'invalid_name' };
+    }
+    out.name = body.name.trim();
+  }
+  for (const [key, prop, max] of [['latitude', 'latitude', 90], ['longitude', 'longitude', 180]] as const) {
+    if (body[key] !== undefined || !partial) {
+      const v = body[key];
+      if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > max) {
+        return { ok: false, error: `invalid_${key}` };
+      }
+      out[prop] = v;
+    }
+  }
+  if (body.areaFeddan !== undefined) {
+    const v = body.areaFeddan;
+    if (v !== null && (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 1_000_000)) {
+      return { ok: false, error: 'invalid_area' };
+    }
+    out.areaFeddan = v as number | null;
+  }
+  if (body.presetId !== undefined) {
+    out.presetId = typeof body.presetId === 'string' ? body.presetId.slice(0, 80) : null;
+  }
+  for (const key of ['polygon', 'wizard', 'priorities'] as const) {
+    if (body[key] !== undefined) {
+      if (JSON.stringify(body[key] ?? null).length > 64 * 1024) {
+        return { ok: false, error: `${key}_too_large` };
+      }
+      out[key] = body[key];
+    }
+  }
+  if (Array.isArray(out.polygon)) {
+    const valid = out.polygon.length <= 500 && out.polygon.every(
+      (pt) => Array.isArray(pt) && pt.length >= 2 &&
+        Number.isFinite(pt[0]) && Math.abs(pt[0]) <= 90 &&
+        Number.isFinite(pt[1]) && Math.abs(pt[1]) <= 180);
+    if (!valid) return { ok: false, error: 'invalid_polygon' };
+  }
+  return { ok: true, value: out };
+}
+
+
+export interface FieldInput {
+  name: string; latitude: number; longitude: number;
+  areaFeddan?: number | null; presetId?: string | null;
+  polygon?: unknown; wizard?: unknown; priorities?: unknown;
+}
+function fieldOut(r: Row) {
+  return {
+    id: String(r.id), name: String(r.name),
+    latitude: Number(r.latitude), longitude: Number(r.longitude),
+    areaFeddan: num(r.area_feddan), presetId: r.preset_id ? String(r.preset_id) : null,
+    polygon: parseJson(r.polygon_json), wizard: parseJson(r.wizard_json),
+    priorities: parseJson(r.priorities_json),
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+  };
+}
+export async function listFields(ownerId: string) {
+  const db = await getDb();
+  const rows = await db.query(
+    'SELECT * FROM fields WHERE owner_id = $1 ORDER BY updated_at DESC', [ownerId]);
+  return rows.map(fieldOut);
+}
+export async function getField(ownerId: string, id: string) {
+  const db = await getDb();
+  const rows = await db.query(
+    'SELECT * FROM fields WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  return rows[0] ? fieldOut(rows[0]) : null;
+}
+const jsonOrNull = (v: unknown) => (v === undefined || v === null ? null : JSON.stringify(v));
+export async function createField(ownerId: string, input: FieldInput) {
+  const db = await getDb();
+  const id = newId(); const now = nowIso();
+  await db.query(
+    `INSERT INTO fields (id, owner_id, name, latitude, longitude, area_feddan, preset_id,
+       polygon_json, wizard_json, priorities_json, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [id, ownerId, input.name, input.latitude, input.longitude, input.areaFeddan ?? null,
+     input.presetId ?? null, jsonOrNull(input.polygon), jsonOrNull(input.wizard),
+     jsonOrNull(input.priorities), now, now]);
+  return getField(ownerId, id);
+}
+export async function updateField(ownerId: string, id: string, patch: Partial<FieldInput>) {
+  const existing = await getField(ownerId, id);
+  if (!existing) return null;
+  const db = await getDb();
+  await db.query(
+    `UPDATE fields SET name = $1, latitude = $2, longitude = $3, area_feddan = $4,
+       preset_id = $5, polygon_json = $6, wizard_json = $7, priorities_json = $8,
+       updated_at = $9 WHERE id = $10 AND owner_id = $11`,
+    [patch.name ?? existing.name, patch.latitude ?? existing.latitude,
+     patch.longitude ?? existing.longitude,
+     patch.areaFeddan !== undefined ? patch.areaFeddan : existing.areaFeddan,
+     patch.presetId !== undefined ? patch.presetId : existing.presetId,
+     patch.polygon !== undefined ? jsonOrNull(patch.polygon) : jsonOrNull(existing.polygon),
+     patch.wizard !== undefined ? jsonOrNull(patch.wizard) : jsonOrNull(existing.wizard),
+     patch.priorities !== undefined ? jsonOrNull(patch.priorities) : jsonOrNull(existing.priorities),
+     nowIso(), id, ownerId]);
+  return getField(ownerId, id);
+}
+export async function deleteField(ownerId: string, id: string): Promise<boolean> {
+  if (!(await getField(ownerId, id))) return false;
+  const db = await getDb();
+  await db.query('DELETE FROM fields WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  return true;
+}
+
+// --- rotation plans ------------------------------------------------------------
+function planOut(r: Row) {
+  return {
+    id: String(r.id), fieldId: r.field_id ? String(r.field_id) : null,
+    title: String(r.title), strategy: String(r.strategy), plan: parseJson(r.plan_json),
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+  };
+}
+export async function listPlans(ownerId: string) {
+  const db = await getDb();
+  const rows = await db.query(
+    'SELECT * FROM rotation_plans WHERE owner_id = $1 ORDER BY updated_at DESC LIMIT 100', [ownerId]);
+  return rows.map(planOut);
+}
+export async function createPlan(ownerId: string, input: {
+  fieldId?: string | null; title: string; strategy: string; plan: unknown;
+}) {
+  if (input.fieldId && !(await getField(ownerId, input.fieldId))) return null;
+  const db = await getDb();
+  const id = newId(); const now = nowIso();
+  await db.query(
+    `INSERT INTO rotation_plans (id, owner_id, field_id, title, strategy, plan_json, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [id, ownerId, input.fieldId ?? null, input.title, input.strategy,
+     JSON.stringify(input.plan), now, now]);
+  const rows = await db.query(
+    'SELECT * FROM rotation_plans WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  return rows[0] ? planOut(rows[0]) : null;
+}
+export async function deletePlan(ownerId: string, id: string): Promise<boolean> {
+  const db = await getDb();
+  const rows = await db.query(
+    'SELECT id FROM rotation_plans WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  if (!rows.length) return false;
+  await db.query('DELETE FROM rotation_plans WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  return true;
+}
+
+// --- chat conversations --------------------------------------------------------
+function conversationOut(r: Row) {
+  return {
+    id: String(r.id), fieldId: r.field_id ? String(r.field_id) : null,
+    title: String(r.title || ''), createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+export async function listConversations(ownerId: string) {
+  const db = await getDb();
+  const rows = await db.query(
+    'SELECT * FROM chat_conversations WHERE owner_id = $1 ORDER BY updated_at DESC LIMIT 100',
+    [ownerId]);
+  return rows.map(conversationOut);
+}
+export async function getConversation(ownerId: string, id: string) {
+  const db = await getDb();
+  const rows = await db.query(
+    'SELECT * FROM chat_conversations WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  if (!rows[0]) return null;
+  const messages = await db.query(
+    `SELECT id, role, content, created_at FROM chat_messages
+     WHERE conversation_id = $1 AND owner_id = $2 ORDER BY created_at ASC, id ASC LIMIT 500`,
+    [id, ownerId]);
+  return {
+    ...conversationOut(rows[0]),
+    messages: messages.map((m) => ({
+      id: String(m.id), role: String(m.role), content: String(m.content),
+      createdAt: String(m.created_at),
+    })),
+  };
+}
+export async function createConversation(ownerId: string, input: {
+  title?: string; fieldId?: string | null;
+}) {
+  if (input.fieldId && !(await getField(ownerId, input.fieldId))) return null;
+  const db = await getDb();
+  const id = newId(); const now = nowIso();
+  await db.query(
+    `INSERT INTO chat_conversations (id, owner_id, field_id, title, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [id, ownerId, input.fieldId ?? null, (input.title || '').slice(0, 160), now, now]);
+  return getConversation(ownerId, id);
+}
+export async function appendMessage(ownerId: string, conversationId: string,
+  role: 'user' | 'assistant', content: string): Promise<boolean> {
+  const db = await getDb();
+  const owned = await db.query(
+    'SELECT id FROM chat_conversations WHERE id = $1 AND owner_id = $2',
+    [conversationId, ownerId]);
+  if (!owned.length) return false;
+  const now = nowIso();
+  await db.transaction(async (tx) => {
+    await tx.query(
+      `INSERT INTO chat_messages (id, conversation_id, owner_id, role, content, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [newId(), conversationId, ownerId, role, content.slice(0, 20000), now]);
+    await tx.query(
+      'UPDATE chat_conversations SET updated_at = $1 WHERE id = $2 AND owner_id = $3',
+      [now, conversationId, ownerId]);
+  });
+  return true;
+}
+export async function deleteConversation(ownerId: string, id: string): Promise<boolean> {
+  const db = await getDb();
+  const rows = await db.query(
+    'SELECT id FROM chat_conversations WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  if (!rows.length) return false;
+  await db.query('DELETE FROM chat_conversations WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  return true;
+}

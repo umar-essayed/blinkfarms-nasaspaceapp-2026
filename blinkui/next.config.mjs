@@ -6,6 +6,10 @@ const nextConfig = {
     ignoreDuringBuilds: false,
   },
   poweredByHeader: false,
+  experimental: {
+    // pg is a server-only native-ish dependency; keep it out of the bundle.
+    serverComponentsExternalPackages: ['pg'],
+  },
   async headers() {
     return [
       {

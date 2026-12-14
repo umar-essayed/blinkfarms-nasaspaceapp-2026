@@ -17,6 +17,14 @@ system, not autonomous, and not field-validated.
 - **Equations** (FAO-56-style ET, NDVI/SAVI, GDD, TOPSIS) that compute only
   from supplied inputs. Missing inputs return `null` / "unavailable" with a
   reason instead of invented values.
+- **Accounts + persistence**: email/password auth (scrypt hashes, DB-backed
+  sessions, CSRF, rate limits) with per-owner fields, rotation plans, and
+  chat conversations. One variable — `DATABASE_URL` — selects Neon/Postgres
+  in production; unset, a local SQLite database runs the full app with no
+  external account. Google/Supabase sign-in are optional extras, verified
+  server-side and exchanged for the same session. `GET /api/db-status`
+  reports the live backend; `npm run test:flow` in `blinkui/` proves the
+  register→onboarding→field→dashboard→plan→chat flow against a running server.
 - **Chat/voice advisor** that uses real field context when provided and says
   "unavailable" otherwise. Internal guidance tables are labelled estimates,
   not official ministry guidance.

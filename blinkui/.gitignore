@@ -37,3 +37,10 @@ yarn-error.log*
 
 !blinkui/public/*.png
 !public/*.png
+
+# Local SQLite database (DATABASE_URL unset fallback)
+blinkui/data/
+data/
+*.db
+*.db-wal
+*.db-shm

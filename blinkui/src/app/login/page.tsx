@@ -9,6 +9,7 @@ import { readOnboarding, routeAfterAuth } from '@/lib/flow';
 import { Language } from '@/lib/types';
 import { UserProfile } from '@/components/AuthGateway';
 import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
+import { accountApi, type AccountUser } from '@/lib/accountClient';
 
 declare global {
   interface Window {
@@ -45,14 +46,14 @@ function LoginForm() {
     document.documentElement.lang = effective;
     document.documentElement.dir = effective === 'ar' ? 'rtl' : 'ltr';
 
-    // A localStorage profile is display data, not proof of authentication,
-    // so it never auto-redirects. Only a real Supabase session does.
-    if (supabase) {
-      supabase.auth.getSession().then(({ data }) => {
-        if (data.session) router.replace(routeAfterAuth(readOnboarding(), nextParam));
-      });
-    }
-  }, [router, nextParam]);
+    // A localStorage profile is display data, not proof of authentication.
+    // Only the server session cookie (/api/auth/me) auto-redirects.
+    accountApi.me().then(({ status, data }) => {
+      if (status === 200 && data.user) {
+        router.replace(data.user.onboardingCompleted ? '/' : '/onboarding');
+      }
+    }).catch(() => undefined);
+  }, [router]);
 
   // Google Sign-In Callback: the credential is verified server-side
   // (signature/iss/aud/exp via Google JWKS). The client never decodes or
@@ -138,113 +139,71 @@ function LoginForm() {
     document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
   };
 
-  const handleSuccessfulAuth = (user: UserProfile) => {
+  const handleSuccessfulAuth = (user: UserProfile & { onboardingCompleted?: boolean }) => {
     // Display profile only. Authentication proof is the server-issued
-    // session cookie (Google) or the Supabase session — never this entry.
+    // httpOnly session cookie — never this localStorage entry.
     localStorage.setItem('blinkfarms_auth_user', JSON.stringify(user));
+    localStorage.setItem('blinkfarms_story_v3', 'true');
     setIsLoading(false);
-    router.push(routeAfterAuth(readOnboarding(), nextParam));
+    router.push(user.onboardingCompleted ? '/' : '/onboarding');
   };
 
-  // Real Supabase Email/Password Authentication
+  // Built-in email/password (always available: Neon/Postgres via
+  // DATABASE_URL, SQLite locally). Supabase below is an optional extra.
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    const errors: { email?: string; password?: string } = {};
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      errors.email = lang === 'ar' ? 'اكتب بريد إلكتروني صحيح' : 'Enter a valid email address';
-    }
-    if (password.length < 6) {
-      errors.password = lang === 'ar' ? 'كلمة المرور ٦ أحرف على الأقل' : 'Password must be at least 6 characters';
-    }
-    setFieldErrors(errors);
-    if (errors.email || errors.password) return;
-
-    if (!supabase) {
-      setAuthError(
-        lang === 'ar'
-          ? 'تسجيل الدخول بالبريد غير مهيأ: اضبط متغيرات Supabase أولًا'
-          : 'Email sign-in is not configured: set the Supabase environment variables first'
-      );
+    if (!email.trim() || !password) {
+      setAuthError(lang === 'ar' ? 'يرجى إدخال البريد وكلمة المرور' : 'Please provide email and password');
       return;
     }
-
     setIsLoading(true);
     setAuthError(null);
     setAuthSuccess(null);
-
     try {
-      if (isRegisterMode) {
-        // --- 1. Supabase User Registration ---
-        const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password: password.trim(),
-          options: {
-            data: {
-              name: name.trim() || email.split('@')[0],
-              role: 'farmer',
-            },
-          },
-        });
-
-        if (error) throw error;
-
-        if (!data.session || !data.user) {
-          // Email confirmation pending: no session exists yet, so do not
-          // pretend the user is signed in.
-          setPendingEmail(email.trim());
-          setAuthSuccess(
-            lang === 'ar'
-              ? 'تم إنشاء الحساب. افتح بريدك واضغط رابط التأكيد، وبعدها سجّل الدخول — هتكمل من التعريف القصير.'
-              : 'Account created. Open your email and tap the confirmation link, then sign in — you will continue with the short onboarding.'
-          );
-          return;
-        }
-
-        const newUser: UserProfile = {
-          id: data.user.id,
-          name: name.trim() || data.user.user_metadata?.name || email.split('@')[0],
-          email: data.user.email || email.trim(),
-          role: 'farmer',
-          authProvider: 'supabase',
+      const { status, data } = isRegisterMode
+        ? await accountApi.register(email.trim(), password, name.trim())
+        : await accountApi.login(email.trim(), password);
+      if (!data.success || !data.user) {
+        const messages: Record<string, [string, string]> = {
+          invalid_credentials: ['بيانات الدخول غير صحيحة، تأكد من البريد وكلمة المرور', 'Invalid email or password'],
+          email_already_registered: ['هذا البريد مسجل مسبقاً، يرجى التبديل لتسجيل الدخول', 'User already registered. Please sign in'],
+          invalid_email_or_password: ['بريد غير صحيح أو كلمة مرور أقل من 8 أحرف', 'Invalid email or password under 8 characters'],
+          rate_limited: ['محاولات كثيرة، انتظر ثم حاول مرة أخرى', 'Too many attempts, please wait and retry'],
         };
-
-        handleSuccessfulAuth(newUser);
-      } else {
-        // --- 2. Supabase User Sign In ---
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password: password.trim(),
-        });
-
-        if (error) throw error;
-
-        if (data.user && data.session) {
-          const loggedUser: UserProfile = {
-            id: data.user.id,
-            name: data.user.user_metadata?.name || data.user.email?.split('@')[0] || email.split('@')[0],
-            email: data.user.email || email.trim(),
-            role: 'farmer',
-            authProvider: 'supabase',
-          };
-          handleSuccessfulAuth(loggedUser);
-        } else {
-          throw new Error('Email not confirmed');
-        }
+        const msg = messages[data.error || ''] || ['حدث خطأ أثناء المصادقة', 'Authentication error'];
+        setAuthError(lang === 'ar' ? msg[0] : msg[1]);
+        return;
       }
+      handleSuccessfulAuth(data.user as AccountUser & UserProfile);
+    } catch {
+      setAuthError(lang === 'ar' ? 'تعذر الاتصال بالخادم' : 'Could not reach the server');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Optional Supabase sign-in (only when configured): verified server-side
+  // and exchanged for the same first-party session as email/password.
+  const handleSupabaseAuth = async () => {
+    if (!supabase) return;
+    setIsLoading(true);
+    setAuthError(null);
+    try {
+      const { data, error } = isRegisterMode
+        ? await supabase.auth.signUp({ email: email.trim(), password })
+        : await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) throw error;
+      if (!data.session) {
+        setAuthSuccess(lang === 'ar'
+          ? 'تم إنشاء الحساب في Supabase. أكّد بريدك ثم سجّل الدخول.'
+          : 'Supabase account created. Confirm your email, then sign in.');
+        return;
+      }
+      const exchanged = await accountApi.exchangeSupabase(data.session.access_token);
+      if (!exchanged.data.success || !exchanged.data.user) throw new Error('exchange failed');
+      handleSuccessfulAuth(exchanged.data.user as AccountUser & UserProfile);
     } catch (err: any) {
-      console.error('Supabase auth error:', err);
-      let errMsg = err.message || 'حدث خطأ أثناء المصادقة';
-      
-      if (errMsg.includes('Invalid login credentials')) {
-        errMsg = lang === 'ar' ? 'بيانات الدخول غير صحيحة، تأكد من البريد وكلمة المرور' : 'Invalid email or password';
-      } else if (errMsg.includes('User already registered')) {
-        errMsg = lang === 'ar' ? 'هذا البريد مسجل مسبقاً، يرجى التبديل لتسجيل الدخول' : 'User already registered. Please sign in';
-      } else if (errMsg.includes('Password should be at least')) {
-        errMsg = lang === 'ar' ? 'كلمة المرور يجب ألا تقل عن 6 أحرف' : 'Password must be at least 6 characters';
-      } else if (errMsg.includes('Email not confirmed')) {
-        errMsg = lang === 'ar' ? 'يرجى تأكيد بريدك الإلكتروني أولاً' : 'Email not confirmed yet';
-      }
-      setAuthError(errMsg);
+      setAuthError(err?.message || (lang === 'ar' ? 'فشل دخول Supabase' : 'Supabase sign-in failed'));
     } finally {
       setIsLoading(false);
     }
@@ -345,33 +304,6 @@ function LoginForm() {
           </div>
         )}
 
-        {pendingEmail && supabase && (
-          <button
-            type="button"
-            className="bf-btn bf-btn-ghost bf-btn-block text-xs"
-            onClick={async () => {
-              const sb = supabase;
-              if (!sb) return;
-              const { error } = await sb.auth.resend({ type: 'signup', email: pendingEmail });
-              setAuthSuccess(
-                error
-                  ? lang === 'ar' ? 'تعذر إعادة الإرسال دلوقتي، جرّب بعد شوية.' : 'Could not resend right now; try again shortly.'
-                  : lang === 'ar' ? 'اتبعت رابط تأكيد جديد لبريدك.' : 'A new confirmation link was sent.'
-              );
-            }}
-          >
-            {lang === 'ar' ? 'إعادة إرسال رابط التأكيد' : 'Resend confirmation link'}
-          </button>
-        )}
-
-        {/* No demo login: it must never unlock data or tools. */}
-        {!isGoogleConfigured && !isSupabaseConfigured && (
-          <p className="py-2 px-3 rounded-[10px] bg-clay-soft border border-clay/40 text-clay text-[11px] font-semibold text-center">
-            {lang === 'ar'
-              ? 'لا توجد طريقة تسجيل دخول مهيأة بعد: اضبط Google أو Supabase في متغيرات البيئة.'
-              : 'No sign-in method is configured yet: set up Google or Supabase in the environment variables.'}
-          </p>
-        )}
 
         {/* Google Sign-In */}
         <div className="space-y-1.5 pt-0.5">
@@ -399,17 +331,13 @@ function LoginForm() {
           <div className="h-px flex-1 bg-ink/10" />
           <span className="text-[10px] text-muted font-bold uppercase tracking-wider">
             {isSupabaseConfigured
-              ? lang === 'ar'
-                ? 'أو بالبريد عبر Supabase'
-                : 'or with Supabase'
-              : lang === 'ar'
-                ? 'البريد عبر Supabase غير مهيأ'
-                : 'Supabase email is not configured'}
+              ? lang === 'ar' ? 'أو بالبريد الإلكتروني' : 'or with email'
+              : lang === 'ar' ? 'أو بالبريد الإلكتروني' : 'or with email'}
           </span>
           <div className="h-px flex-1 bg-ink/10" />
         </div>
 
-        {/* Supabase Email/Password Form */}
+        {/* Built-in Email/Password Form (always available) */}
         <form onSubmit={handleEmailAuth} className="space-y-2.5">
           {isRegisterMode && (
             <div>
@@ -470,7 +398,7 @@ function LoginForm() {
               aria-describedby={fieldErrors.password ? 'login-password-error' : 'login-password-hint'}
               type={showPassword ? 'text' : 'password'}
               required
-              minLength={6}
+              minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
@@ -494,12 +422,22 @@ function LoginForm() {
                 <span>{lang === 'ar' ? 'جارٍ الاتصال...' : 'Connecting...'}</span>
               </>
             ) : isRegisterMode ? (
-              <span>{lang === 'ar' ? 'إنشاء حساب عبر Supabase' : 'Sign Up with Supabase'}</span>
+              <span>{lang === 'ar' ? 'إنشاء حساب' : 'Sign Up'}</span>
             ) : (
               <span>{lang === 'ar' ? 'تسجيل الدخول' : 'Sign In'}</span>
             )}
           </button>
         </form>
+        {isSupabaseConfigured && (
+          <button
+            type="button"
+            onClick={handleSupabaseAuth}
+            disabled={isLoading}
+            className="w-full py-2 px-4 rounded-xl border border-[#384536]/25 text-[#384536] text-[11px] font-bold transition-all active:scale-[0.98] disabled:opacity-50"
+          >
+            {lang === 'ar' ? 'الدخول عبر Supabase (اختياري)' : 'Continue with Supabase (optional)'}
+          </button>
+        )}
       </div>
 
       {/* Footer Info */}

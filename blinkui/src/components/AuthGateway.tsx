@@ -25,7 +25,7 @@ export interface UserProfile {
   role: 'farmer' | 'evaluator';
   avatar?: string;
   /** How this profile was verified. Absent = unverified display data only. */
-  authProvider?: 'google' | 'supabase';
+  authProvider?: 'google' | 'supabase' | 'password' | string;
 }
 
 interface AuthGatewayProps {
@@ -44,8 +44,8 @@ export default function AuthGateway({ lang, onSkip }: AuthGatewayProps) {
         </h2>
         <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 leading-relaxed">
           {lang === 'ar'
-            ? 'تسجيل الدخول الحقيقي يتم من صفحة الدخول عبر Google (بتحقق خادمي) أو البريد وكلمة المرور عبر Supabase عند تهيئتهما. لا يوجد دخول تجريبي يفتح بيانات أو أدوات حساسة.'
-            : 'Real sign-in happens on the login page via Google (verified server-side) or Supabase email/password when configured. There is no demo login that unlocks sensitive data or tools.'}
+            ? 'تسجيل الدخول الحقيقي يتم من صفحة الدخول بالبريد وكلمة المرور (حساب محفوظ في قاعدة البيانات)، أو Google/Supabase عند تهيئتهما. لا يوجد دخول تجريبي يفتح بيانات أو أدوات حساسة.'
+            : 'Real sign-in happens on the login page with email/password (stored in the database), or Google/Supabase when configured. There is no demo login that unlocks sensitive data or tools.'}
         </p>
         <a
           href="/login"
