@@ -1,383 +1,360 @@
 # ==============================================================================
-# BlinkFarms — Economic Feasibility & Market Suitability Engine (S_econ v3.0)
-# Mathematically Rigorous Formulation: Sign-Aware Risk Adjustment & Zero Double-Counting
-# NASA Space Apps Challenge 2026: Field Shift
+# BlinkFarms — Crop economics from the single catalog source (estimates only)
+#
+# Price / baseline cost / potential yield come ONLY from the canonical catalog
+# (master_crop_database / fao_categorized_crops.json). There is no second
+# economic profile table. Every monetary input is an editable, unverified
+# estimate (source=unknown, quality=unverified_estimate, as_of=null,
+# official=False) — never an official price, bulletin, or ministry figure.
+#
+# Profit is plain arithmetic and may be a loss. Market suitability is an
+# unverified subjective estimate: it is reported for transparency and is NEVER
+# multiplied/divided into profit. Unknown crops (including durum_wheat, which
+# has no catalog entry) raise UnknownCropError instead of taking wheat.
 # ==============================================================================
 
-from typing import Dict, Any, List, Optional
-import numpy as np
+import math
+from typing import Any, Dict, List, Optional
 
-# ------------------------------------------------------------------------------
-# 1. Official Crop Economic Profiles (Egyptian Ministry of Ag & FAOSTAT Baseline)
-# ------------------------------------------------------------------------------
-CROP_ECONOMIC_PROFILES: Dict[str, Dict[str, Any]] = {
-    "wheat": {
-        "id": "wheat",
-        "nameAr": "القمح (خبز وديورم)",
-        "nameEn": "Wheat (Bread & Durum)",
-        "producerPricePerTonEgp": 13333.0,     # ~2000 EGP per Ardab (150kg) = 13,333 EGP/ton
-        "producerPricePerTonUsd": 277.8,
-        "standardYieldYmTonPerFeddan": 3.75,   # ~25 Ardab/feddan max standard yield
-        "standardYieldYmTonPerHa": 8.93,
-        "baselineInputCostPerFeddanEgp": 14500.0,  # Fixed baseline cost (seeds, land prep, plowing, base labor)
-        "marketSuitabilityIndex": 1.00,        # Strategic national grain reserve (Zero marketing risk)
-        "importSubstitutionScore": 1.00,       # Egypt imports >10M tons/yr; 100% absorption guaranteed
-        "strategicClassification": "strategic_staple"
-    },
-    "durum_wheat": {
-        "id": "durum_wheat",
-        "nameAr": "قمح الديورم (المكرونة)",
-        "nameEn": "Durum Wheat",
-        "producerPricePerTonEgp": 14000.0,     # Premium over bread wheat for pasta quality
-        "producerPricePerTonUsd": 291.7,
-        "standardYieldYmTonPerFeddan": 3.75,
-        "standardYieldYmTonPerHa": 8.93,
-        "baselineInputCostPerFeddanEgp": 14800.0,
-        "marketSuitabilityIndex": 1.00,
-        "importSubstitutionScore": 0.98,
-        "strategicClassification": "strategic_staple"
-    },
-    "maize": {
-        "id": "maize",
-        "nameAr": "الذرة الصفراء (حبوب)",
-        "nameEn": "Yellow Grain Maize",
-        "producerPricePerTonEgp": 13570.0,     # ~1900 EGP per Ardab (140kg) = ~13,570 EGP/ton
-        "producerPricePerTonUsd": 282.7,
-        "standardYieldYmTonPerFeddan": 4.20,   # ~30 Ardab/feddan
-        "standardYieldYmTonPerHa": 10.00,
-        "baselineInputCostPerFeddanEgp": 18500.0,  # Heavy synthetic N requirement (4-5 bags urea)
-        "marketSuitabilityIndex": 0.98,        # Vast domestic poultry & cattle feed market
-        "importSubstitutionScore": 0.95,
-        "strategicClassification": "feed_grain"
-    },
-    "sugar_beet": {
-        "id": "sugar_beet",
-        "nameAr": "بنجر السكر",
-        "nameEn": "Sugar Beet",
-        "producerPricePerTonEgp": 2400.0,      # Contract factory price with sugar quality bonuses
-        "producerPricePerTonUsd": 50.0,
-        "standardYieldYmTonPerFeddan": 36.0,   # 32-40 tons raw beet per feddan
-        "standardYieldYmTonPerHa": 85.7,
-        "baselineInputCostPerFeddanEgp": 17000.0,
-        "marketSuitabilityIndex": 0.96,        # Contract farming with sugar processing factories
-        "importSubstitutionScore": 0.92,
-        "strategicClassification": "industrial_cash"
-    },
-    "soybean": {
-        "id": "soybean",
-        "nameAr": "فول الصويا الصيفي",
-        "nameEn": "Summer Soybean",
-        "producerPricePerTonEgp": 28000.0,     # High-value protein/oil seed
-        "producerPricePerTonUsd": 583.3,
-        "standardYieldYmTonPerFeddan": 1.80,   # 1.5 - 2.0 ton/feddan
-        "standardYieldYmTonPerHa": 4.28,
-        "baselineInputCostPerFeddanEgp": 12500.0,  # Inoculated seed saves synthetic N
-        "marketSuitabilityIndex": 0.95,        # Crucial poultry protein meal deficit in Egypt
-        "importSubstitutionScore": 0.98,
-        "strategicClassification": "legume_oilseed"
-    },
-    "clover_berseem": {
-        "id": "clover_berseem",
-        "nameAr": "البرسيم البلدي المسقاوي",
-        "nameEn": "Egyptian Berseem Clover",
-        "producerPricePerTonEgp": 1800.0,      # Green fodder per cut (4 seasonal cuts total ~32 tons)
-        "producerPricePerTonUsd": 37.5,
-        "standardYieldYmTonPerFeddan": 35.0,   # 30-38 tons total green mass
-        "standardYieldYmTonPerHa": 83.3,
-        "baselineInputCostPerFeddanEgp": 9500.0,   # Low N demand, profuse biological tillering
-        "marketSuitabilityIndex": 0.94,        # Immediate local livestock market and dairy farms
-        "importSubstitutionScore": 0.88,
-        "strategicClassification": "forage_legume"
-    },
-    "sorghum": {
-        "id": "sorghum",
-        "nameAr": "الذرة الرفيعة",
-        "nameEn": "Grain Sorghum",
-        "producerPricePerTonEgp": 11000.0,
-        "producerPricePerTonUsd": 229.2,
-        "standardYieldYmTonPerFeddan": 3.00,   # ~22 Ardab/feddan
-        "standardYieldYmTonPerHa": 7.14,
-        "baselineInputCostPerFeddanEgp": 10500.0,  # Low water and lower nitrogen requirements
-        "marketSuitabilityIndex": 0.88,        # Upper Egypt bread flour blend & feed
-        "importSubstitutionScore": 0.82,
-        "strategicClassification": "drought_hardy_cereal"
-    },
-    "barley": {
-        "id": "barley",
-        "nameAr": "الشعير الشتوي",
-        "nameEn": "Winter Barley",
-        "producerPricePerTonEgp": 10500.0,
-        "producerPricePerTonUsd": 218.8,
-        "standardYieldYmTonPerFeddan": 2.70,   # ~18 Ardab/feddan
-        "standardYieldYmTonPerHa": 6.43,
-        "baselineInputCostPerFeddanEgp": 8500.0,
-        "marketSuitabilityIndex": 0.89,        # Feed, malting, saline reclamation staple
-        "importSubstitutionScore": 0.80,
-        "strategicClassification": "saline_tolerant_cereal"
-    },
-    "sunflower": {
-        "id": "sunflower",
-        "nameAr": "عباد الشمس الزيتي",
-        "nameEn": "Oilseed Sunflower",
-        "producerPricePerTonEgp": 26000.0,     # Premium contract price per ton
-        "producerPricePerTonUsd": 541.7,
-        "standardYieldYmTonPerFeddan": 1.45,
-        "standardYieldYmTonPerHa": 3.45,
-        "baselineInputCostPerFeddanEgp": 10000.0,
-        "marketSuitabilityIndex": 0.92,        # Domestic edible oil extraction shortage
-        "importSubstitutionScore": 0.96,
-        "strategicClassification": "oilseed"
-    },
-    "faba_bean": {
-        "id": "faba_bean",
-        "nameAr": "الفول البلدي الشتوي",
-        "nameEn": "Broad / Faba Bean",
-        "producerPricePerTonEgp": 32000.0,     # High-value household dietary staple
-        "producerPricePerTonUsd": 666.7,
-        "standardYieldYmTonPerFeddan": 1.60,   # ~10-11 Ardab/feddan
-        "standardYieldYmTonPerHa": 3.80,
-        "baselineInputCostPerFeddanEgp": 12000.0,
-        "marketSuitabilityIndex": 0.97,        # Essential daily consumption (high import deficit)
-        "importSubstitutionScore": 0.97,
-        "strategicClassification": "grain_legume"
-    },
-    "alfalfa": {
-        "id": "alfalfa",
-        "nameAr": "البرسيم الحجازي",
-        "nameEn": "Perennial Alfalfa",
-        "producerPricePerTonEgp": 4500.0,      # Dried hay bales (high export & domestic demand)
-        "producerPricePerTonUsd": 93.8,
-        "standardYieldYmTonPerFeddan": 14.0,   # Multi-cut hay dry matter per feddan/year
-        "standardYieldYmTonPerHa": 33.3,
-        "baselineInputCostPerFeddanEgp": 16000.0,
-        "marketSuitabilityIndex": 0.95,        # Deep taproot biodrilling + premium dairy feed
-        "importSubstitutionScore": 0.90,
-        "strategicClassification": "perennial_legume"
-    },
-    "panicum": {
-        "id": "panicum",
-        "nameAr": "حشيشة البانيكام المعمرة",
-        "nameEn": "Panicum Maximum Forage",
-        "producerPricePerTonEgp": 1500.0,
-        "producerPricePerTonUsd": 31.3,
-        "standardYieldYmTonPerFeddan": 28.0,
-        "standardYieldYmTonPerHa": 66.7,
-        "baselineInputCostPerFeddanEgp": 8000.0,
-        "marketSuitabilityIndex": 0.86,
-        "importSubstitutionScore": 0.78,
-        "strategicClassification": "forage_grass"
-    },
-    "peanut": {
-        "id": "peanut",
-        "nameAr": "الفول السوداني (محصول تصديري رملي)",
-        "nameEn": "Summer Peanut / Groundnut",
-        "producerPricePerTonEgp": 35000.0,     # Premium export pod price (~35,000 EGP/ton)
-        "producerPricePerTonUsd": 729.2,
-        "standardYieldYmTonPerFeddan": 1.80,   # ~1.5 - 2.1 tons dry jumbo pods/feddan
-        "standardYieldYmTonPerHa": 4.28,
-        "baselineInputCostPerFeddanEgp": 13500.0,  # Certified seed, gypsum, rhizobia inoculant
-        "marketSuitabilityIndex": 0.94,        # High confectionery and EU export demand
-        "importSubstitutionScore": 0.90,
-        "strategicClassification": "export_oilseed_legume"
-    }
+from master_crop_database import UnknownCropError, get_crop_or_raise, salinity_yield_factor
+
+FEDDAN_TO_HA = 0.42  # unit conversion: 1 feddan = 0.42 ha
+
+# Declared editable assumptions (unverified estimates, as_of=null). Callers may
+# override every one of them per calculation; defaults are not market facts.
+DEFAULT_ECONOMIC_ASSUMPTIONS: Dict[str, Dict[str, Any]] = {
+    "egp_per_usd": {"value": 48.0, "quality": "unverified_estimate", "as_of": None, "editable": True, "source": "unknown"},
+    "urea_bag_price_egp": {"value": 950.0, "quality": "unverified_estimate", "as_of": None, "editable": True, "source": "unknown"},
+    "water_pumping_cost_per_m3_egp": {"value": 2.50, "quality": "unverified_estimate", "as_of": None, "editable": True, "source": "unknown"},
 }
 
-EGP_PER_USD = 48.0
-FEDDAN_TO_HA = 0.42     # 1 Feddan = 0.42 Hectares (1 Ha = 2.38 Feddans)
-UREA_BAG_PRICE_EGP = 950.0  # 50kg bag of 46% Urea = 23kg N (41.30 EGP/kg N)
-WATER_PUMPING_COST_PER_M3_EGP = 2.50 # Diesel/Electric deep well pumping cost per m3
+# Backwards-compatible names; values are the declared assumptions above.
+EGP_PER_USD = DEFAULT_ECONOMIC_ASSUMPTIONS["egp_per_usd"]["value"]
+UREA_BAG_PRICE_EGP = DEFAULT_ECONOMIC_ASSUMPTIONS["urea_bag_price_egp"]["value"]
+WATER_PUMPING_COST_PER_M3_EGP = DEFAULT_ECONOMIC_ASSUMPTIONS["water_pumping_cost_per_m3_egp"]["value"]
 
-def convert_n_kg_ha_to_urea_bags_feddan(n_kg_ha: float, effective_credit_ratio: float = 1.0) -> float:
-    """
-    Converts biological nitrogen from kg N/ha to 50kg Urea bags (46% N) per feddan:
-    N_feddan (kg N / feddan) = N_ha (kg N / ha) * 0.42 ha/feddan
-    1 bag of 46% Urea (50 kg) contains 50 * 0.46 = 23.0 kg elemental N (41.30 EGP/kg N).
-    Urea bags saved per feddan = (N_feddan * effective_credit_ratio) / 23.0
+EXCLUDED_COSTS = [
+    "land_rent",
+    "transport",
+    "variable_harvest_cost",
+    "storage",
+    "interest_and_financing",
+    "irrigation_system_depreciation",
+    "crop_loss_and_unsold_produce_unless_caller_models_it",
+]
+
+RISK_DISCLOSURE = [
+    "price_cost_and_potential_yield_are_unverified_editable_estimates_with_unknown_date",
+    "actual_price_yield_and_cost_can_differ_and_profit_can_be_a_loss",
+    "excluded_costs_are_not_included_unless_passed_as_additional_cost_per_feddan_egp",
+    "market_suitability_is_an_unverified_subjective_estimate_not_market_data_and_does_not_adjust_profit",
+    "salinity_factor_when_applied_uses_unverified_threshold_and_slope_estimates",
+]
+
+
+def _profile_from_catalog(crop_id: str) -> Dict[str, Any]:
+    crop = get_crop_or_raise(crop_id)  # raises UnknownCropError, no fallback
+    return {
+        "id": crop["id"],
+        "nameAr": crop["name_ar"],
+        "nameEn": crop["name_en"],
+        "producerPricePerTonEgp": float(crop["price_egp_ton"]),
+        "standardYieldYmTonPerFeddan": float(crop["potential_yield_ton_feddan"]),
+        "baselineInputCostPerFeddanEgp": float(crop["baseline_cost_egp_feddan"]),
+        "marketSuitabilityEstimate": float(crop["market_suitability"]),
+        "marketSuitabilityQuality": "unverified_subjective_estimate_not_market_data",
+        "importSubstitutionScore": None,  # unknown; not invented
+        "category": crop["category"],
+        "provenance": crop["provenance"],
+        "_catalog_crop": crop,
+    }
+
+
+def get_crop_economic_profile(crop_id: str) -> Dict[str, Any]:
+    profile = _profile_from_catalog(crop_id)
+    profile.pop("_catalog_crop", None)
+    return profile
+
+
+# Generated from the single catalog source (not a second hand-written table).
+def _build_profiles() -> Dict[str, Dict[str, Any]]:
+    from master_crop_database import CROPS_BY_ID
+
+    return {cid: get_crop_economic_profile(cid) for cid in CROPS_BY_ID}
+
+
+CROP_ECONOMIC_PROFILES: Dict[str, Dict[str, Any]] = _build_profiles()
+
+
+def convert_n_kg_ha_to_urea_bags_feddan(
+    n_kg_ha: float, effective_credit_ratio: float = 1.0
+) -> float:
+    """Unit conversion only: kg N/ha -> 50kg urea bags (46% N = 23kg N)/feddan.
+
+    Whether any nitrogen credit is actually effective is the caller's declared
+    assumption (effective_credit_ratio), not a fact asserted here.
     """
     if n_kg_ha <= 0.0:
         return 0.0
-    n_feddan = n_kg_ha * FEDDAN_TO_HA
-    return float(round((n_feddan * effective_credit_ratio) / 23.0, 2))
+    return float(round((n_kg_ha * FEDDAN_TO_HA * effective_credit_ratio) / 23.0, 2))
 
-# ------------------------------------------------------------------------------
-# 2. Triple-Metric Economic Feasibility Function (S_econ v3.0)
-# ------------------------------------------------------------------------------
+
+def _finite(name: str, value: float) -> float:
+    v = float(value)
+    if not math.isfinite(v):
+        raise ValueError(f"{name} must be a finite number")
+    return v
+
+
 def calc_single_crop_economics(
     crop_id: str,
     yield_ratio_ya_ym: float,
     area_feddan: float = 1.0,
     urea_bags_saved_per_feddan: float = 0.0,
-    water_saved_m3_per_feddan: float = 0.0
+    water_saved_m3_per_feddan: float = 0.0,
+    *,
+    price_egp_ton: Optional[float] = None,
+    baseline_cost_egp_feddan: Optional[float] = None,
+    potential_yield_ton_feddan: Optional[float] = None,
+    additional_cost_per_feddan_egp: float = 0.0,
+    soil_ec_ds_m: Optional[float] = None,
+    egp_per_usd: Optional[float] = None,
+    urea_bag_price_egp: Optional[float] = None,
+    water_pumping_cost_per_m3_egp: Optional[float] = None,
 ) -> Dict[str, Any]:
+    """Per-feddan economics on the user's actual area; losses stay losses.
+
+    yield_ratio_ya_ym is not floored: 0 means total crop failure and the
+    result is a loss of the full cost. Ratios above 1 are allowed but flagged
+    as above the unverified potential-yield estimate. Savings inputs are
+    signed (negative = extra cost) and apply only to this crop/season; timing
+    is the caller's responsibility. area_feddan must be the user's actual
+    area (> 0); the 1.0 default is an explicit per-feddan basis.
     """
-    Computes rigorous farm-level economics using the corrected v3.0 formulation:
-    1. Pure Net Profit:
-       NetProfit = (Y_a * Price_producer) - C_input_baseline + SavedFertilizer + SavedPumping
-    2. Sign-Aware Market Risk Adjustment:
-       If NetProfit >= 0: Profit_adj = NetProfit * M_suitability
-       If NetProfit < 0:  Profit_adj = NetProfit / M_suitability (Amplifies loss penalty!)
-    3. Yield efficiency ratio (Y_a / Y_m) is decoupled as a purely agronomic metric.
-    """
-    cid = crop_id.lower()
-    profile = None
-    for k, v in CROP_ECONOMIC_PROFILES.items():
-        if k == cid or k in cid:
-            profile = v
-            break
-    if profile is None:
-        try:
-            from master_crop_database import get_crop
-            m_crop = get_crop(cid)
-            if m_crop:
-                profile = {
-                    "id": m_crop["id"],
-                    "nameAr": m_crop["name_ar"],
-                    "nameEn": m_crop["name_en"],
-                    "producerPricePerTonEgp": float(m_crop["price_egp_ton"]),
-                    "producerPricePerTonUsd": float(m_crop["price_usd_ton"]),
-                    "standardYieldYmTonPerFeddan": float(m_crop["potential_yield_ton_feddan"]),
-                    "standardYieldYmTonPerHa": float(m_crop["potential_yield_ton_feddan"] / FEDDAN_TO_HA),
-                    "baselineInputCostPerFeddanEgp": float(m_crop["baseline_cost_egp_feddan"]),
-                    "marketSuitabilityIndex": float(m_crop["market_suitability"]),
-                    "importSubstitutionScore": 0.90,
-                    "strategicClassification": m_crop["category"]
-                }
-        except ImportError:
-            pass
-    if profile is None:
-        profile = CROP_ECONOMIC_PROFILES["wheat"]
+    profile = _profile_from_catalog(crop_id)
+    crop = profile.pop("_catalog_crop")
 
-    clamped_yield_ratio = float(np.clip(yield_ratio_ya_ym, 0.10, 1.10))
-    ym_feddan = profile["standardYieldYmTonPerFeddan"]
-    ym_ha = profile["standardYieldYmTonPerHa"]
+    ratio = _finite("yield_ratio_ya_ym", yield_ratio_ya_ym)
+    if ratio < 0:
+        raise ValueError("yield_ratio_ya_ym must be >= 0")
+    area = _finite("area_feddan", area_feddan)
+    if area <= 0:
+        raise ValueError("area_feddan must be > 0 (pass the user's actual area)")
 
-    # Actual simulated yield Y_a (ton/feddan and ton/ha)
-    ya_feddan = clamped_yield_ratio * ym_feddan
-    ya_ha = clamped_yield_ratio * ym_ha
+    ym_feddan = _finite(
+        "potential_yield_ton_feddan",
+        potential_yield_ton_feddan
+        if potential_yield_ton_feddan is not None
+        else profile["standardYieldYmTonPerFeddan"],
+    )
+    price_egp = _finite(
+        "price_egp_ton",
+        price_egp_ton if price_egp_ton is not None else profile["producerPricePerTonEgp"],
+    )
+    c_baseline = _finite(
+        "baseline_cost_egp_feddan",
+        baseline_cost_egp_feddan
+        if baseline_cost_egp_feddan is not None
+        else profile["baselineInputCostPerFeddanEgp"],
+    )
+    if ym_feddan < 0 or price_egp < 0 or c_baseline < 0:
+        raise ValueError("yield, price and baseline cost estimates must be >= 0")
+    additional_cost = _finite("additional_cost_per_feddan_egp", additional_cost_per_feddan_egp)
 
-    price_egp = profile["producerPricePerTonEgp"]
-    price_usd = profile["producerPricePerTonUsd"]
-    c_baseline_feddan = profile["baselineInputCostPerFeddanEgp"]
-    m_suitability = float(np.clip(profile["marketSuitabilityIndex"], 0.40, 1.00))
+    fx = _finite("egp_per_usd", egp_per_usd if egp_per_usd is not None else EGP_PER_USD)
+    urea_price = _finite(
+        "urea_bag_price_egp",
+        urea_bag_price_egp if urea_bag_price_egp is not None else UREA_BAG_PRICE_EGP,
+    )
+    pumping = _finite(
+        "water_pumping_cost_per_m3_egp",
+        water_pumping_cost_per_m3_egp
+        if water_pumping_cost_per_m3_egp is not None
+        else WATER_PUMPING_COST_PER_M3_EGP,
+    )
+    if fx <= 0:
+        raise ValueError("egp_per_usd assumption must be > 0")
 
-    # Gross revenue
-    gross_revenue_feddan_egp = ya_feddan * price_egp
+    # Salinity: same threshold+slope model as the catalog layer, applied only
+    # when the caller supplies a soil EC. Declared estimate, not hidden.
+    sal_factor = 1.0
+    if soil_ec_ds_m is not None:
+        sal_factor = salinity_yield_factor(crop, _finite("soil_ec_ds_m", soil_ec_ds_m))
+    effective_ratio = ratio * sal_factor
 
-    # Operational savings
-    n_savings_egp = max(0.0, urea_bags_saved_per_feddan * UREA_BAG_PRICE_EGP)
-    water_savings_egp = max(0.0, water_saved_m3_per_feddan * WATER_PUMPING_COST_PER_M3_EGP)
+    ya_feddan = effective_ratio * ym_feddan
+    gross_revenue = ya_feddan * price_egp
+    # Signed savings: negative values are extra costs, never clamped away.
+    n_savings = _finite("urea_bags_saved_per_feddan", urea_bags_saved_per_feddan) * urea_price
+    water_savings = (
+        _finite("water_saved_m3_per_feddan", water_saved_m3_per_feddan) * pumping
+    )
+    total_cost = c_baseline + additional_cost
+    net_profit = gross_revenue - total_cost + n_savings + water_savings
 
-    # 1. PURE NET PROFIT (EGP / feddan)
-    # Strictly avoids double-counting: baseline input cost remains constant, savings are explicitly credited
-    net_profit_feddan_egp = gross_revenue_feddan_egp - c_baseline_feddan + n_savings_egp + water_savings_egp
-
-    # 2. SIGN-AWARE MARKET RISK ADJUSTMENT
-    if net_profit_feddan_egp >= 0:
-        profit_adj_feddan_egp = net_profit_feddan_egp * m_suitability
-    else:
-        # Loss penalty amplification: dividing negative profit by M <= 1.0 enlarges the loss!
-        profit_adj_feddan_egp = net_profit_feddan_egp / m_suitability
-
-    # Conversion to Ha and USD
-    # 1 Feddan = 0.42 Ha -> per Ha value = value_per_feddan / 0.42
-    net_profit_ha_usd = (net_profit_feddan_egp / FEDDAN_TO_HA) / EGP_PER_USD
-    profit_adj_ha_usd = (profit_adj_feddan_egp / FEDDAN_TO_HA) / EGP_PER_USD
+    denom = ym_feddan * price_egp
+    break_even_ratio = ((total_cost - n_savings - water_savings) / denom) if denom > 0 else None
 
     return {
         "crop_id": profile["id"],
         "name_ar": profile["nameAr"],
         "name_en": profile["nameEn"],
+        "area_feddan": area,
         "producer_price_per_ton_egp": price_egp,
-        "producer_price_per_ton_usd": price_usd,
+        "producer_price_per_ton_usd": float(round(price_egp / fx, 2)),
         "price_metadata": {
-            "source": "Egyptian ARC & Ministry of Agriculture 2026 Procurement Bulletin",
-            "updated_at": "2026-10",
-            "region": "Egypt - National Farm-Gate Baseline",
-            "is_estimate": True
+            "source": "unknown",
+            "quality": "unverified_estimate",
+            "as_of": None,
+            "editable": True,
+            "official": False,
+            "region": "unknown",
+            "basis": "canonical_catalog_estimate_or_caller_override",
+        },
+        "assumptions": {
+            "egp_per_usd": fx,
+            "urea_bag_price_egp": urea_price,
+            "water_pumping_cost_per_m3_egp": pumping,
+            "quality": "unverified_estimate",
+            "as_of": None,
+            "editable": True,
         },
         "standard_yield_ym_ton_feddan": ym_feddan,
-        "actual_yield_ya_ton_feddan": float(round(ya_feddan, 2)),
-        "actual_yield_ya_ton_ha": float(round(ya_ha, 2)),
-        "yield_efficiency_ratio": float(round(clamped_yield_ratio, 3)),
-        "market_suitability_index": m_suitability,
-        "import_substitution_score": profile["importSubstitutionScore"],
-        "gross_revenue_per_feddan_egp": float(round(gross_revenue_feddan_egp)),
-        "baseline_input_cost_per_feddan_egp": float(round(c_baseline_feddan)),
-        "fertilizer_savings_egp": float(round(n_savings_egp)),
-        "water_pumping_savings_egp": float(round(water_savings_egp)),
-        "net_profit_per_feddan_egp": float(round(net_profit_feddan_egp)),
-        "profit_adjusted_per_feddan_egp": float(round(profit_adj_feddan_egp)),
-        "net_profit_per_ha_usd": float(round(net_profit_ha_usd)),
-        "profit_adjusted_per_ha_usd": float(round(profit_adj_ha_usd)),
-        "total_farm_net_profit_egp": float(round(net_profit_feddan_egp * area_feddan)),
-        "total_farm_profit_adjusted_egp": float(round(profit_adj_feddan_egp * area_feddan))
+        "potential_yield_quality": "unverified_estimate",
+        "actual_yield_ya_ton_feddan": float(round(ya_feddan, 4)),
+        "actual_yield_ya_ton_ha": float(round(ya_feddan / FEDDAN_TO_HA, 4)),
+        "yield_efficiency_ratio": float(round(effective_ratio, 4)),
+        "yield_ratio_before_salinity": ratio,
+        "salinity_yield_factor": sal_factor,
+        "soil_ec_ds_m": soil_ec_ds_m,
+        "above_potential_yield_estimate": bool(effective_ratio > 1.0),
+        "market_suitability_index": profile["marketSuitabilityEstimate"],
+        "market_suitability_quality": profile["marketSuitabilityQuality"],
+        "market_risk_adjustment_applied": False,
+        "import_substitution_score": None,
+        "gross_revenue_per_feddan_egp": float(round(gross_revenue, 2)),
+        "baseline_input_cost_per_feddan_egp": float(round(c_baseline, 2)),
+        "additional_cost_per_feddan_egp": float(round(additional_cost, 2)),
+        "total_cost_per_feddan_egp": float(round(total_cost, 2)),
+        "excluded_costs": list(EXCLUDED_COSTS),
+        "fertilizer_savings_egp": float(round(n_savings, 2)),
+        "water_pumping_savings_egp": float(round(water_savings, 2)),
+        "net_profit_per_feddan_egp": float(round(net_profit, 2)),
+        # Compatibility field: identical to net profit. Market suitability no
+        # longer scales profit up or down.
+        "profit_adjusted_per_feddan_egp": float(round(net_profit, 2)),
+        "is_loss": bool(net_profit < 0),
+        "break_even_yield_ratio": (
+            float(round(break_even_ratio, 4)) if break_even_ratio is not None else None
+        ),
+        "net_profit_per_ha_usd": float(round((net_profit / FEDDAN_TO_HA) / fx, 2)),
+        "profit_adjusted_per_ha_usd": float(round((net_profit / FEDDAN_TO_HA) / fx, 2)),
+        "total_farm_net_profit_egp": float(round(net_profit * area, 2)),
+        "total_farm_profit_adjusted_egp": float(round(net_profit * area, 2)),
+        "risk_disclosure": list(RISK_DISCLOSURE),
+        "provenance": profile["provenance"],
     }
 
-# ------------------------------------------------------------------------------
-# 3. Multi-Season Sequence Economic Evaluator (v3.0)
-# ------------------------------------------------------------------------------
+
 def evaluate_sequence_economics(
     crops: List[Dict[str, Any]],
     yield_ratios: List[float],
-    urea_bags_saved_total: float,
-    water_saved_m3_total_feddan: float,
-    area_feddan: float = 15.0
+    urea_bags_saved_total: float = 0.0,
+    water_saved_m3_total_feddan: float = 0.0,
+    area_feddan: Optional[float] = None,
+    *,
+    urea_bags_saved_per_season: Optional[List[float]] = None,
+    water_saved_m3_per_season: Optional[List[float]] = None,
+    soil_ec_ds_m: Optional[float] = None,
 ) -> Dict[str, Any]:
+    """Sequence economics on the user's actual area (required, no default).
+
+    Savings timing is explicit: per-season lists apply to that season only.
+    Bare totals without timing are reported as unallocated and are NOT spread
+    evenly across seasons (future savings never subsidize past seasons) and
+    NOT added to cumulative profit.
     """
-    Evaluates cumulative 6-season (3-year) sequence economics without double counting.
-    Applies sign-aware risk adjustment across seasons.
-    """
-    n_seasons = len(crops)
-    seasonal_results = []
-    tot_gross_egp = 0.0
-    tot_cost_egp = 0.0
-    tot_net_egp = 0.0
-    tot_net_usd_ha = 0.0
-    tot_adj_egp = 0.0
-    tot_adj_usd_ha = 0.0
-    suitability_weights = []
+    if area_feddan is None:
+        raise ValueError(
+            "area_feddan is required: pass the user's actual area; there is no default farm size"
+        )
+    area = _finite("area_feddan", area_feddan)
+    if area <= 0:
+        raise ValueError("area_feddan must be > 0")
+    n = len(crops)
+    if len(yield_ratios) != n:
+        raise ValueError("yield_ratios must have one value per crop/season")
+    for name, seq in (
+        ("urea_bags_saved_per_season", urea_bags_saved_per_season),
+        ("water_saved_m3_per_season", water_saved_m3_per_season),
+    ):
+        if seq is not None and len(seq) != n:
+            raise ValueError(f"{name} must have one value per crop/season")
 
-    per_season_urea_saved = urea_bags_saved_total / max(1.0, float(n_seasons))
-    per_season_water_saved = water_saved_m3_total_feddan / max(1.0, float(n_seasons))
-
-    for i in range(n_seasons):
-        c = crops[i]
-        yr = yield_ratios[i] if i < len(yield_ratios) else 0.85
-        cid = c.get("id", "wheat")
-
+    seasonal = []
+    for i, c in enumerate(crops):
+        cid = c.get("id")
+        if not cid:
+            raise UnknownCropError(f"Season {i} has no crop id; refusing to substitute wheat")
         econ = calc_single_crop_economics(
             crop_id=cid,
-            yield_ratio_ya_ym=yr,
-            area_feddan=area_feddan,
-            urea_bags_saved_per_feddan=per_season_urea_saved,
-            water_saved_m3_per_feddan=per_season_water_saved
+            yield_ratio_ya_ym=yield_ratios[i],
+            area_feddan=area,
+            urea_bags_saved_per_feddan=(
+                urea_bags_saved_per_season[i]
+                if urea_bags_saved_per_season is not None
+                else float(c.get("urea_bags_saved_per_feddan", 0.0))
+            ),
+            water_saved_m3_per_feddan=(
+                water_saved_m3_per_season[i]
+                if water_saved_m3_per_season is not None
+                else float(c.get("water_saved_m3_per_feddan", 0.0))
+            ),
+            soil_ec_ds_m=soil_ec_ds_m,
         )
-        seasonal_results.append(econ)
-        tot_gross_egp += econ["gross_revenue_per_feddan_egp"]
-        tot_cost_egp += econ["baseline_input_cost_per_feddan_egp"]
-        tot_net_egp += econ["net_profit_per_feddan_egp"]
-        tot_adj_egp += econ["profit_adjusted_per_feddan_egp"]
-        tot_net_usd_ha += econ["net_profit_per_ha_usd"]
-        tot_adj_usd_ha += econ["profit_adjusted_per_ha_usd"]
-        suitability_weights.append(econ["market_suitability_index"])
+        seasonal.append(econ)
 
-    mean_suitability = float(np.mean(suitability_weights))
-    tot_urea_savings_egp = float(round(urea_bags_saved_total * UREA_BAG_PRICE_EGP))
-    tot_water_pumping_savings_egp = float(round(water_saved_m3_total_feddan * WATER_PUMPING_COST_PER_M3_EGP))
+    tot_gross = sum(e["gross_revenue_per_feddan_egp"] for e in seasonal)
+    tot_cost = sum(e["total_cost_per_feddan_egp"] for e in seasonal)
+    tot_net = sum(e["net_profit_per_feddan_egp"] for e in seasonal)
+    tot_net_usd_ha = sum(e["net_profit_per_ha_usd"] for e in seasonal)
+    allocated_urea_egp = sum(e["fertilizer_savings_egp"] for e in seasonal)
+    allocated_water_egp = sum(e["water_pumping_savings_egp"] for e in seasonal)
+
+    unallocated_urea_bags = _finite("urea_bags_saved_total", urea_bags_saved_total)
+    unallocated_water_m3 = _finite("water_saved_m3_total_feddan", water_saved_m3_total_feddan)
 
     return {
-        "seasons_evaluated": n_seasons,
-        "seasonal_economics": seasonal_results,
-        "cumulative_gross_revenue_egp_feddan": float(round(tot_gross_egp)),
-        "cumulative_baseline_cost_egp_feddan": float(round(tot_cost_egp)),
-        "cumulative_net_profit_egp_feddan": float(round(tot_net_egp)),
-        "cumulative_profit_adjusted_egp_feddan": float(round(tot_adj_egp)),
-        "cumulative_net_profit_usd_ha": float(round(tot_net_usd_ha)),
-        "cumulative_profit_adjusted_usd_ha": float(round(tot_adj_usd_ha)),
-        "total_farm_net_profit_egp": float(round(tot_net_egp * area_feddan)),
-        "total_farm_profit_adjusted_egp": float(round(tot_adj_egp * area_feddan)),
-        "total_urea_fertilizer_savings_egp": tot_urea_savings_egp,
-        "total_water_pumping_savings_egp": tot_water_pumping_savings_egp,
-        "average_market_suitability_index": float(round(mean_suitability, 3)),
-        "market_risk_profile": "ultra_low" if mean_suitability >= 0.94 else ("moderate" if mean_suitability >= 0.85 else "volatile")
+        "seasons_evaluated": n,
+        "area_feddan": area,
+        "seasonal_economics": seasonal,
+        "cumulative_gross_revenue_egp_feddan": float(round(tot_gross, 2)),
+        "cumulative_baseline_cost_egp_feddan": float(round(tot_cost, 2)),
+        "cumulative_net_profit_egp_feddan": float(round(tot_net, 2)),
+        "cumulative_profit_adjusted_egp_feddan": float(round(tot_net, 2)),
+        "cumulative_net_profit_usd_ha": float(round(tot_net_usd_ha, 2)),
+        "cumulative_profit_adjusted_usd_ha": float(round(tot_net_usd_ha, 2)),
+        "total_farm_net_profit_egp": float(round(tot_net * area, 2)),
+        "total_farm_profit_adjusted_egp": float(round(tot_net * area, 2)),
+        "is_loss": bool(tot_net < 0),
+        "allocated_urea_fertilizer_savings_egp": float(round(allocated_urea_egp, 2)),
+        "allocated_water_pumping_savings_egp": float(round(allocated_water_egp, 2)),
+        # Legacy names now mean allocated (timed) savings only.
+        "total_urea_fertilizer_savings_egp": float(round(allocated_urea_egp, 2)),
+        "total_water_pumping_savings_egp": float(round(allocated_water_egp, 2)),
+        "unallocated_savings": {
+            "urea_bags_total": unallocated_urea_bags,
+            "water_m3_total_feddan": unallocated_water_m3,
+            "included_in_profit": False,
+            "reason": "savings_without_per_season_timing_are_not_distributed_across_seasons",
+        },
+        "average_market_suitability_index": (
+            float(round(sum(e["market_suitability_index"] for e in seasonal) / n, 4))
+            if n
+            else None
+        ),
+        "market_suitability_quality": "unverified_subjective_estimate_not_market_data",
+        "market_risk_profile": "unknown",
+        "risk_disclosure": list(RISK_DISCLOSURE),
+        "excluded_costs": list(EXCLUDED_COSTS),
     }
