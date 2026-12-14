@@ -1,221 +1,173 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Language } from '@/lib/types';
+import type { Language } from '@/lib/types';
 
 interface OnboardingStoryProps {
   lang: Language;
   onFinish: () => void;
 }
 
+interface Slide {
+  badge: string;
+  icon: string;
+  title: string;
+  subtitle: string;
+  desc: string;
+  stat: string;
+  statLabel: string;
+}
+
+/**
+ * Honest onboarding: explains what the prototype actually does and where its
+ * numbers stop. No early-warning lead time, resolution, memory span, or
+ * savings percentage is claimed here because none is proven in the product.
+ */
 export default function OnboardingStory({ lang, onFinish }: OnboardingStoryProps) {
+  const ar = lang === 'ar';
   const [slide, setSlide] = useState(0);
 
-  const SLIDES_AR = [
-    {
-      badge: 'الابتكار الأول عالمياً',
-      icon: '⏱️',
-      title: 'كشف الجفاف قبل اصفرار الأوراق بـ 14 يوماً!',
-      subtitle: 'لماذا تفشل الكاميرات البصرية ومؤشر الخضار (NDVI)؟',
-      desc: 'حين يعطش الحقل، يظل أخضر لأكثر من أسبوعين بينما تتلف أوعية النبات من الداخل. رادار BlinkFarms يقيس حرارة مسام الأوراق بالأشعة تحت الحمراء من مراصد ناسا (ECOSTRESS) ويكتشف انقطاع النتح في نفس اليوم!',
-      stat: '14 - 28 يوماً',
-      statLabel: 'ميزة إنذار مبكر لإنقاذ المحصول قبل فوات الأوان',
-      gradient: 'from-blue-600 to-indigo-700',
-    },
-    {
-      badge: 'ذكاء باطن الأرض',
-      icon: '🔄',
-      title: 'ذاكرة الحقل واستكشاف التربة بدون مجسات',
-      subtitle: 'لا نعامل الأرض كصفحة بيضاء، بل ككائن حي له تاريخ',
-      desc: 'عبر المسبار العكسي للري وبيانات ناسا لـ 10 سنوات، يكتشف النظام كتمة باطن التربة (Hardpan) وطبقات التمليح واستنزاف النيتروجين بدقة 30 متراً من الفضاء دون الحاجة لحساسات أرضية مكلفة.',
-      stat: '30 متراً',
-      statLabel: 'دقة رصد فضائي ببيانات تاريخية تراكمية',
-      gradient: 'from-emerald-600 to-teal-700',
-    },
-    {
-      badge: 'تكييف المزارع',
-      icon: '🌾',
-      title: 'تخطيط الدورات الزراعية وتوفير 36% مياه',
-      subtitle: 'محاكاة 30 سنة مناخ عبر خوارزمية Dynamic TOPSIS',
-      desc: 'بناءً على أولوياتك وموقعك الجغرافي، يرشح لك المحرك أفضل تعاقب محصولي ذكي يكسر دورات الآفات، يجدد النيتروجين الحيوي طبيعياً، ويحمي استثماراتك من صدمات تغير المناخ.',
-      stat: '-36% مياه',
-      statLabel: 'ترشيد استهلاك مع تعظيم الأرباح المالية',
-      gradient: 'from-amber-600 to-orange-700',
-    },
-    {
-      badge: 'المرشد الصوتي التفاعلي',
-      icon: '🤖',
-      logoImg: '/blink-ai-logo.png',
-      title: 'BlinkAI — مرشدك الزراعي الذكي بالصوت',
-      subtitle: 'تحدث معه بالبلدي واستشره في ري أرضك ودورتك',
-      desc: 'مدعوم بنظام صوتي حي مرتبط مباشرة بذاكرة الحقل وأرصاد ناسا الفضائية. اضغط على المايك وتحدث معه بصوتك كأنك تستشير خبيراً زراعياً يقف معك في قلب الغيط!',
-      stat: 'Live Voice',
-      statLabel: 'محادثة صوتية ذكية تفاعلية وتفريغ نصي دائم',
-      gradient: 'from-emerald-600 to-teal-700',
-    },
-  ];
+  const slides: Slide[] = ar
+    ? [
+        {
+          badge: 'ابدأ بحقلك الحقيقي',
+          icon: '📍',
+          title: 'نقطة موقعك مش حدود أرضك',
+          subtitle: 'الـ GPS والنقر على الخريطة بيحددوا نقطة بس',
+          desc: 'BlinkFarms مش هيخترع مربع حوالين موقعك ويسميه أرضك. هتحدد نقطة ومساحة تعلنها ومحصولك، وبعدها ترسم حدود الأرض بنفسك على الخريطة نقطة نقطة.',
+          stat: '3 نقاط على الأقل',
+          statLabel: 'لرسم مضلع حدود، والمساحة تُحسب منه',
+        },
+        {
+          badge: 'الخريطة بصراحة',
+          icon: '🗺️',
+          title: 'صور Esri… وتاريخها غير معروف',
+          subtitle: 'مش صورة NASA ولا Sentinel',
+          desc: 'الخريطة الأساسية صور Esri World Imagery. تاريخ التقاط الصورة اللي شايفها غير معروف، فممكن تكون أقدم من شكل أرضك الحالي. استخدمها للرسم والتوجيه، وتحقق من الحدود على الطبيعة.',
+          stat: 'تاريخ غير معروف',
+          statLabel: 'لصورة الخريطة المعروضة',
+        },
+        {
+          badge: 'العينات للتجربة',
+          icon: '🧪',
+          title: 'العينات الجاهزة مش حدود رسمية',
+          subtitle: 'مضلعات مرسومة يدويًا قرب مناطق معروفة',
+          desc: 'هتلاقي عينات توضيحية لتجربة الواجهة، وذاكرتها ومحصولها وتربتها افتراضات موسومة — مش قياسات ولا بيانات مشروع قومي. أي رقم مبني عليها تقدير للتجربة، مش قرار زراعي.',
+          stat: 'عينة ≠ قياس',
+          statLabel: 'تحقق من أي رقم قبل ما تعتمد عليه',
+        },
+        {
+          badge: 'التخطيط بحدوده',
+          icon: '🌾',
+          title: 'ترشيحات دورة… مش وعود توفير',
+          subtitle: 'أولوياتك ومدخلاتك هي اللي بتحرك الترتيب',
+          desc: 'المخطط بيرتب بدائل دورة حسب أولوياتك (ربح، مياه، تربة، صمود) ومدخلاتك عن المحصول السابق والري والتربة. النتائج تقديرات نموذج أولي بلا معايرة ميدانية، فراجعها مع مهندس زراعي قبل التنفيذ.',
+          stat: 'تقدير أولي',
+          statLabel: 'راجعه ميدانيًا قبل أي قرار',
+        },
+      ]
+    : [
+        {
+          badge: 'Start with your real field',
+          icon: '📍',
+          title: 'Your location point is not your boundary',
+          subtitle: 'GPS and map clicks set a point only',
+          desc: 'BlinkFarms will not invent a box around your location and call it your land. You set a point, a declared area, and your crop, then draw the boundary yourself on the map, point by point.',
+          stat: 'At least 3 points',
+          statLabel: 'To draw a boundary polygon; area is computed from it',
+        },
+        {
+          badge: 'The map, honestly',
+          icon: '🗺️',
+          title: 'Esri imagery… of unknown date',
+          subtitle: 'Not NASA or Sentinel imagery',
+          desc: 'The basemap is Esri World Imagery. The capture date of the image you see is unknown, so it may predate your field’s current shape. Use it for drawing and orientation, and verify boundaries on the ground.',
+          stat: 'Date unknown',
+          statLabel: 'For the displayed map imagery',
+        },
+        {
+          badge: 'Samples are for trying',
+          icon: '🧪',
+          title: 'Ready-made samples are not official boundaries',
+          subtitle: 'Hand-drawn polygons near well-known regions',
+          desc: 'Illustrative samples let you try the interface. Their memory, crop, and soil are labelled assumptions — not measurements and not national-project data. Anything computed from them is a trial estimate, not a farming decision.',
+          stat: 'Sample ≠ measurement',
+          statLabel: 'Verify every number before relying on it',
+        },
+        {
+          badge: 'Planning, with limits',
+          icon: '🌾',
+          title: 'Rotation suggestions… not savings promises',
+          subtitle: 'Your priorities and inputs drive the ranking',
+          desc: 'The planner ranks rotation options by your priorities (profit, water, soil, resilience) and your inputs on previous crop, irrigation, and soil. Results are uncalibrated prototype estimates — review them with an agronomist before acting.',
+          stat: 'Early estimate',
+          statLabel: 'Check it in the field before deciding',
+        },
+      ];
 
-  const SLIDES_EN = [
-    {
-      badge: 'Core Global Innovation',
-      icon: '⏱️',
-      title: 'Flash Drought Detection 14 Days Ahead of Browning!',
-      subtitle: 'Why optical satellites and NDVI deceive farmers?',
-      desc: 'Crops look lush green for 2 weeks while internal vascular vessels cavitate. BlinkFarms uses NASA thermal IR (ECOSTRESS) to measure canopy pore fever and stomatal closure on Day 0!',
-      stat: '14 - 28 Days',
-      statLabel: 'Early warning lead time before irreversible loss',
-      gradient: 'from-blue-600 to-indigo-700',
-    },
-    {
-      badge: 'Subsoil Intelligence',
-      icon: '🔄',
-      title: 'Field Memory & Sensorless Diagnostics',
-      subtitle: 'Farmland has a past. We diagnose it from orbit.',
-      desc: 'Using closed-loop irrigation probing and 10-year NASA Earth observations, the system diagnoses subsoil compaction (Hardpan) and salinity at 30m resolution without costly in-situ ground probes.',
-      stat: '30 Meters',
-      statLabel: 'Orbital resolution fused with 10-year climate memory',
-      gradient: 'from-emerald-600 to-teal-700',
-    },
-    {
-      badge: 'Adaptive Resilience',
-      icon: '🌾',
-      title: '3-Year Multi-Season Rotation & 36% Water Savings',
-      subtitle: 'Simulating 30 years of weather via Dynamic TOPSIS',
-      desc: 'Aligned with your priorities and agro-ecological climate, the engine crafts an optimal 3-year succession that restores biological nitrogen, disrupts pests, and secures net margins.',
-      stat: '-36% Water',
-      statLabel: 'Average irrigation reduction with higher yields',
-      gradient: 'from-amber-600 to-orange-700',
-    },
-    {
-      badge: 'Live Voice Copilot',
-      icon: '🤖',
-      logoImg: '/blink-ai-logo.png',
-      title: 'BlinkAI — Your Voice Agricultural Copilot',
-      subtitle: 'Speak naturally to analyze crops and irrigation',
-      desc: 'Coupled directly with NASA Earth telemetry and field history. Tap the microphone and have real-time live conversations with your AI agronomist anywhere in the field!',
-      stat: 'Live Voice',
-      statLabel: 'Real-time conversational agricultural intelligence',
-      gradient: 'from-emerald-600 to-teal-700',
-    },
-  ];
-
-  const slides = lang === 'ar' ? SLIDES_AR : SLIDES_EN;
   const cur = slides[slide];
   const isLast = slide === slides.length - 1;
 
-  const handleNext = () => {
-    if (isLast) {
-      onFinish();
-    } else {
-      setSlide(slide + 1);
-    }
-  };
-
   return (
-    <div className="h-[100dvh] max-h-[100dvh] w-full bg-[#1B241A] flex flex-col justify-between p-3.5 sm:p-6 text-white overflow-hidden select-none font-sans relative">
-      {/* Ambient Earth Warm Glow */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-[#384536]/40 rounded-full blur-3xl pointer-events-none" />
+    <div className="relative flex min-h-dvh w-full flex-col justify-between overflow-y-auto bg-[#1B241A] p-4 text-white sm:p-6">
+      <div className="pointer-events-none absolute left-1/2 top-1/4 h-96 w-96 -translate-x-1/2 rounded-full bg-[#384536]/40 blur-3xl" />
 
-      {/* Top Progress Bars */}
-      <div className="flex items-center justify-between gap-3 max-w-md lg:max-w-xl mx-auto w-full pt-1 shrink-0 relative z-10">
-        <div className="flex items-center gap-1.5 flex-1">
+      <div className="relative z-10 mx-auto flex w-full max-w-md items-center justify-between gap-3 pt-1 lg:max-w-xl">
+        <div className="flex flex-1 items-center gap-1.5" aria-label={ar ? `خطوة ${slide + 1} من ${slides.length}` : `Step ${slide + 1} of ${slides.length}`}>
           {slides.map((_, i) => (
-            <div
-              key={i}
-              className="h-1 flex-1 bg-white/20 rounded-full overflow-hidden"
-            >
-              <div
-                className={`h-full bg-[#EFDFC8] transition-all duration-300 ${
-                  i < slide ? 'w-full' : (i === slide ? 'w-full' : 'w-0')
-                }`}
-              />
+            <div key={i} className="h-1 flex-1 overflow-hidden rounded-full bg-white/20">
+              <div className={`h-full bg-[#EFDFC8] transition-all duration-300 ${i <= slide ? 'w-full' : 'w-0'}`} />
             </div>
           ))}
         </div>
-
         <button
+          type="button"
           onClick={onFinish}
-          className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] active:scale-95 transition-all"
+          className="min-h-11 rounded-full bg-white/10 px-3 text-xs font-bold text-[#EFDFC8] transition hover:bg-white/20 active:scale-95"
         >
-          {lang === 'ar' ? 'تخطي ✕' : 'Skip ✕'}
+          {ar ? 'تخطي ✕' : 'Skip ✕'}
         </button>
       </div>
 
-      {/* Main Slide Content (Compact One-Screen layout) */}
-      <div className="max-w-md lg:max-w-xl mx-auto w-full my-auto space-y-3 sm:space-y-4 lg:space-y-6 text-center py-2 shrink-0 relative z-10">
-        <div className="flex items-center justify-center gap-2">
-          <img
-            src="/logo.png"
-            alt="BlinkFarms"
-            className="w-7 h-7 sm:w-8 sm:h-8 object-contain drop-shadow-md"
-          />
-          <span className="text-sm sm:text-base font-black tracking-tight text-white">BlinkFarms</span>
-          <span className="text-white/40">×</span>
-          <img
-            src="/blink-ai-logo.png"
-            alt="BlinkAI"
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover border border-[#EFDFC8]/40 shadow-sm"
-          />
-          <span className="text-sm sm:text-base font-black tracking-tight text-[#EFDFC8]">BlinkAI</span>
+      <main className="relative z-10 mx-auto my-auto w-full max-w-md space-y-4 py-6 text-center lg:max-w-xl">
+        <p className="text-base font-black tracking-tight">
+          BlinkFarms <span className="font-semibold text-[#EFDFC8]">· {ar ? 'نموذج أولي' : 'prototype'}</span>
+        </p>
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-white/20 bg-white/10 text-3xl shadow-xl backdrop-blur-xl sm:h-20 sm:w-20 sm:text-4xl" aria-hidden>
+          {cur.icon}
         </div>
-
-        <div className="w-16 h-16 sm:w-20 sm:h-20 mx-auto rounded-2xl bg-white/10 backdrop-blur-xl border border-white/20 flex items-center justify-center text-3xl sm:text-4xl shadow-xl overflow-hidden p-1">
-          {(cur as any).logoImg ? (
-            <img
-              src={(cur as any).logoImg}
-              alt="BlinkAI"
-              className="w-full h-full rounded-xl object-cover shadow-inner"
-            />
-          ) : (
-            cur.icon
-          )}
-        </div>
-
-        <div className="space-y-1 sm:space-y-1.5">
-          <span className="text-[10px] sm:text-xs font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-white/15 text-[#EFDFC8]">
+        <div className="space-y-1.5">
+          <span className="inline-block rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-widest text-[#EFDFC8]">
             {cur.badge}
           </span>
-          <h2 className="text-lg sm:text-2xl font-black text-white tracking-tight leading-snug px-2">
-            {cur.title}
-          </h2>
-          <p className="text-[11px] sm:text-xs font-semibold text-[#EFDFC8]/90">
-            {cur.subtitle}
-          </p>
+          <h1 className="px-2 text-xl font-black leading-snug tracking-tight sm:text-2xl">{cur.title}</h1>
+          <p className="text-xs font-semibold text-[#EFDFC8]/90 sm:text-sm">{cur.subtitle}</p>
         </div>
-
-        <p className="text-[11px] sm:text-xs text-white/80 leading-relaxed max-w-sm mx-auto px-2 font-medium">
-          {cur.desc}
-        </p>
-
-        {/* Highlight Stat Box */}
-        <div className="py-2.5 px-4 rounded-2xl bg-[#384536]/80 backdrop-blur-md border border-[#EFDFC8]/20 shadow-lg max-w-xs mx-auto">
-          <div className="text-xl sm:text-2xl font-black font-mono text-[#EFDFC8]">
-            {cur.stat}
-          </div>
-          <div className="text-[10px] sm:text-[11px] text-white/80 font-medium">
-            {cur.statLabel}
-          </div>
+        <p className="mx-auto max-w-sm px-2 text-sm leading-relaxed text-white/85">{cur.desc}</p>
+        <div className="mx-auto max-w-xs rounded-2xl border border-[#EFDFC8]/20 bg-[#384536]/80 px-4 py-3 shadow-lg backdrop-blur-md">
+          <div className="text-xl font-black text-[#EFDFC8] sm:text-2xl">{cur.stat}</div>
+          <div className="text-[11px] font-medium text-white/85">{cur.statLabel}</div>
         </div>
-      </div>
+      </main>
 
-      {/* Bottom Button Bar */}
-      <div className="max-w-md lg:max-w-xl mx-auto w-full flex items-center justify-between gap-3 pb-2 shrink-0 relative z-10">
+      <div className="relative z-10 mx-auto flex w-full max-w-md items-center justify-between gap-3 pb-2 lg:max-w-xl">
         {slide > 0 ? (
           <button
+            type="button"
             onClick={() => setSlide(slide - 1)}
-            className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-all active:scale-95"
+            className="min-h-11 rounded-xl bg-white/10 px-4 text-sm font-bold text-white transition hover:bg-white/20 active:scale-95"
           >
-            {lang === 'ar' ? 'السابق' : 'Back'}
+            {ar ? 'السابق' : 'Back'}
           </button>
         ) : (
-          <div />
+          <span />
         )}
-
         <button
-          onClick={handleNext}
-          className="px-6 py-2.5 rounded-xl bg-[#384536] hover:bg-[#2F3C2E] border border-[#EFDFC8]/30 text-[#EFDFC8] font-extrabold text-xs sm:text-sm shadow-lg active:scale-95 transition-all flex items-center gap-1.5"
+          type="button"
+          onClick={() => (isLast ? onFinish() : setSlide(slide + 1))}
+          className="min-h-11 rounded-xl border border-[#EFDFC8]/30 bg-[#384536] px-6 text-sm font-extrabold text-[#EFDFC8] shadow-lg transition hover:bg-[#2F3C2E] active:scale-95"
         >
-          <span>{isLast ? (lang === 'ar' ? 'ابدأ الاستخدام 🚀' : 'Start Journey 🚀') : (lang === 'ar' ? 'التالي ➔' : 'Next ➔')}</span>
+          {isLast ? (ar ? 'ابدأ إعداد حقلي ➔' : 'Start setting up my field ➔') : ar ? 'التالي ➔' : 'Next ➔'}
         </button>
       </div>
     </div>

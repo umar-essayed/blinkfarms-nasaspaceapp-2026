@@ -1,14 +1,184 @@
 // ==============================================================================
-// BlinkFarms — Field Presets & National Project Spatial Boundaries
-// Authentic Geographic Coordinates, Polygonal Edges & Internal Sub-Parcels
-// Single Source of Truth for Farm Geometries & UI Presets
+// BlinkFarms — illustrative field samples, polygon geometry, and setup validation
+//
+// Honesty contract for this module:
+// - DEMO_FIELDS are hand-drawn illustrative sample parcels placed near named
+//   regions. They are NOT official project, cadastral, ministry, or farm
+//   boundaries, and their crop/soil/memory values are sample assumptions.
+// - A GPS/click coordinate is a point only. Nothing in this module turns a
+//   point into a boundary; a boundary exists only when a user supplies at
+//   least three polygon points (or explicitly chooses a labelled sample).
+// - Declared sample areas are computed from the sample polygons below, never
+//   typed separately, so the label cannot drift away from the geometry.
 // ==============================================================================
 
-import { FieldPreset, UserPriorities, FieldMemoryState, SubParcel } from './types';
+import type { FieldPreset, UserPriorities, FieldMemoryState, SubParcel } from './types';
 
 export type { FieldPreset, UserPriorities, SubParcel };
 
-// Default Decision Theory Weights for Dynamic TOPSIS (Multi-Criteria Matrix)
+export type LatLon = [number, number];
+
+export type BoundaryProvenance = 'user_drawn' | 'illustrative_sample' | 'unknown';
+
+/** Egyptian feddan in square metres (the conversion already used by the UI). */
+export const FEDDAN_M2 = 4200.83;
+export const HECTARE_M2 = 10_000;
+
+/** Sanity bounds for a user-declared field area. These reject typos, not farms. */
+export const MIN_FIELD_AREA_FEDDAN = 0.01;
+export const MAX_FIELD_AREA_FEDDAN = 1_000_000;
+
+export function isValidCoordinate(lat: unknown, lon: unknown): lat is number {
+  return (
+    typeof lat === 'number' &&
+    typeof lon === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180
+  );
+}
+
+export function validateCoordinates(
+  lat: unknown,
+  lon: unknown,
+): { valid: true; lat: number; lon: number } | { valid: false; error: 'not_a_number' | 'out_of_range' } {
+  if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return { valid: false, error: 'not_a_number' };
+  }
+  if (!isValidCoordinate(lat, lon)) return { valid: false, error: 'out_of_range' };
+  return { valid: true, lat, lon };
+}
+
+export function validateAreaFeddan(
+  area: unknown,
+): { valid: true; areaFeddan: number } | { valid: false; error: 'not_a_number' | 'out_of_range' } {
+  if (typeof area !== 'number' || !Number.isFinite(area)) return { valid: false, error: 'not_a_number' };
+  if (area < MIN_FIELD_AREA_FEDDAN || area > MAX_FIELD_AREA_FEDDAN) {
+    return { valid: false, error: 'out_of_range' };
+  }
+  return { valid: true, areaFeddan: area };
+}
+
+/**
+ * Remove a repeated closing point and consecutive duplicates. The returned
+ * ring is open (first point is not repeated at the end); area and drawing
+ * code close it implicitly.
+ */
+export function normalizePolygonBoundary(coords: readonly LatLon[] | undefined | null): LatLon[] {
+  if (!coords) return [];
+  const out: LatLon[] = [];
+  for (const point of coords) {
+    if (!Array.isArray(point) || point.length !== 2) continue;
+    const next: LatLon = [point[0], point[1]];
+    const prev = out[out.length - 1];
+    if (!prev || prev[0] !== next[0] || prev[1] !== next[1]) out.push(next);
+  }
+  if (out.length > 1) {
+    const first = out[0];
+    const last = out[out.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) out.pop();
+  }
+  return out;
+}
+
+function wrapDeltaLonRadians(delta: number): number {
+  // Keep antimeridian-crossing edges short instead of sweeping the globe.
+  return Math.atan2(Math.sin(delta), Math.cos(delta));
+}
+
+/**
+ * Spherical polygon area in square metres.
+ *
+ * Method: Chamberlain–Duquette spherical excess summation,
+ *   A = |R²/2 · Σ Δλ · (2 + sin φ1 + sin φ2)|
+ * with R = 6,378,137 m (WGS84 equatorial radius). This is the standard
+ * geodesic approximation used by web-map geometry libraries: exact for a
+ * sphere, and within ~0.5% of ellipsoidal area at field scale — far below
+ * the error from hand-clicking boundary points on imagery of unknown date.
+ * It is NOT the planar shoelace formula applied to raw degrees, and the
+ * divisor is 2 (a previous version divided by 4 and halved every area).
+ */
+export function calculatePolygonAreaSquareMeters(coords: readonly LatLon[] | undefined | null): number {
+  const ring = normalizePolygonBoundary(coords);
+  if (ring.length < 3) return 0;
+  if (ring.some(([lat, lon]) => !isValidCoordinate(lat, lon))) return 0;
+
+  const earthRadiusM = 6_378_137;
+  let total = 0;
+  for (let i = 0; i < ring.length; i += 1) {
+    const [lat1, lon1] = ring[i];
+    const [lat2, lon2] = ring[(i + 1) % ring.length];
+    const phi1 = (lat1 * Math.PI) / 180;
+    const phi2 = (lat2 * Math.PI) / 180;
+    const deltaLambda = wrapDeltaLonRadians(((lon2 - lon1) * Math.PI) / 180);
+    total += deltaLambda * (2 + Math.sin(phi1) + Math.sin(phi2));
+  }
+  return Math.abs((total * earthRadiusM * earthRadiusM) / 2);
+}
+
+export function calculatePolygonAreaFeddan(coords: readonly LatLon[] | undefined | null): number {
+  return calculatePolygonAreaSquareMeters(coords) / FEDDAN_M2;
+}
+
+export function calculatePolygonAreaHectares(coords: readonly LatLon[] | undefined | null): number {
+  return calculatePolygonAreaSquareMeters(coords) / HECTARE_M2;
+}
+
+type Segment = readonly [LatLon, LatLon];
+
+function orientation(a: LatLon, b: LatLon, c: LatLon): number {
+  // Planar sign test in lon/lat space. Only used to detect a bow-tie ring at
+  // field scale, where the approximation cannot flip the answer.
+  const value = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+  if (Math.abs(value) < 1e-12) return 0;
+  return value > 0 ? 1 : -1;
+}
+
+function segmentsIntersect([a, b]: Segment, [c, d]: Segment): boolean {
+  const o1 = orientation(a, b, c);
+  const o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a);
+  const o4 = orientation(c, d, b);
+  return o1 !== o2 && o3 !== o4;
+}
+
+export type PolygonValidationError =
+  | 'too_few_points'
+  | 'invalid_coordinate'
+  | 'self_intersecting'
+  | 'zero_area'
+  | 'area_out_of_range';
+
+export function validatePolygonBoundary(
+  coords: readonly LatLon[] | undefined | null,
+): { valid: true; ring: LatLon[]; areaFeddan: number } | { valid: false; error: PolygonValidationError } {
+  const ring = normalizePolygonBoundary(coords);
+  if (ring.length < 3) return { valid: false, error: 'too_few_points' };
+  if (ring.some(([lat, lon]) => !isValidCoordinate(lat, lon))) {
+    return { valid: false, error: 'invalid_coordinate' };
+  }
+
+  for (let i = 0; i < ring.length; i += 1) {
+    const a: Segment = [ring[i], ring[(i + 1) % ring.length]];
+    for (let j = i + 1; j < ring.length; j += 1) {
+      const adjacent = j === i + 1 || (i === 0 && j === ring.length - 1);
+      if (adjacent) continue;
+      const b: Segment = [ring[j], ring[(j + 1) % ring.length]];
+      if (segmentsIntersect(a, b)) return { valid: false, error: 'self_intersecting' };
+    }
+  }
+
+  const areaFeddan = calculatePolygonAreaFeddan(ring);
+  if (!(areaFeddan > 0)) return { valid: false, error: 'zero_area' };
+  if (!validateAreaFeddan(areaFeddan).valid) return { valid: false, error: 'area_out_of_range' };
+  return { valid: true, ring, areaFeddan };
+}
+
+// Default decision weights. These are user-preference defaults for ranking,
+// not measured agronomic constants.
 export const DEFAULT_PRIORITIES: UserPriorities = {
   profitWeight: 0.25,
   waterWeight: 0.35,
@@ -16,20 +186,49 @@ export const DEFAULT_PRIORITIES: UserPriorities = {
   climateRiskWeight: 0.15,
 };
 
-// Comprehensive National Agricultural Mega-Projects with Outer Boundaries & Internal Sub-Plots
+export const DEMO_FIELD_PROVENANCE = {
+  kind: 'illustrative_sample' as const,
+  officialBoundary: false,
+  measuredMemory: false,
+  labelAr: 'عينة توضيحية — ليست حدودًا رسمية',
+  labelEn: 'Illustrative sample — not an official boundary',
+  memoryLabelAr: 'ذاكرة عينة افتراضية — ليست قياسًا للحقل',
+  memoryLabelEn: 'Sample memory assumptions — not field measurements',
+};
+
+function sampleSubParcel(parcel: Omit<SubParcel, 'areaFeddan'>): SubParcel {
+  return {
+    ...parcel,
+    // Derived from the drawn sample ring so the label always matches it.
+    areaFeddan: Number(calculatePolygonAreaFeddan(parcel.boundary).toFixed(2)),
+  };
+}
+
+function sampleField(field: Omit<FieldPreset, 'areaHa'>): FieldPreset {
+  return {
+    ...field,
+    areaHa: Number(calculatePolygonAreaHectares(field.polygonBoundary).toFixed(2)),
+  };
+}
+
+/**
+ * Six illustrative sample parcels near well-known Egyptian farming regions.
+ * The polygons are small hand-drawn examples (tens of feddans), deliberately
+ * NOT the boundaries of the named national projects, and the crop, soil, and
+ * memory values are assumptions for trying the interface.
+ */
 export const DEMO_FIELDS: FieldPreset[] = [
-  {
+  sampleField({
     id: 'nile_delta',
-    nameAr: 'دلتا النيل (طنطا / الغربية)',
-    nameEn: 'Nile Delta Alluvial Basin (Tanta)',
-    locationAr: 'دلتا النيل، مصر',
-    locationEn: 'Nile Delta, Egypt',
-    coordinates: [30.850, 31.050],
-    cropNameAr: 'ذرة شامية وبرسيم بلدي',
-    cropNameEn: 'Surface-Irrigated Maize & Clover',
-    soilTypeAr: 'طميية نيلية ثقيلة خصبة',
-    soilTypeEn: 'Alluvial Heavy Clay Loam',
-    areaHa: 15,
+    nameAr: 'عينة توضيحية قرب طنطا (الغربية)',
+    nameEn: 'Illustrative sample near Tanta (Gharbia)',
+    locationAr: 'قرب دلتا النيل، مصر — موقع عينة',
+    locationEn: 'Near the Nile Delta, Egypt — sample location',
+    coordinates: [30.85, 31.05],
+    cropNameAr: 'محصول عينة مفترض: ذرة وبرسيم',
+    cropNameEn: 'Assumed sample crop: maize & clover',
+    soilTypeAr: 'تربة عينة مفترضة: طميية',
+    soilTypeEn: 'Assumed sample soil: loam',
     isShockByDefault: false,
     fieldMemory: {
       carryoverWaterFraction: 0.65,
@@ -41,63 +240,59 @@ export const DEMO_FIELDS: FieldPreset[] = [
       salinityRiskLevel: 'normal',
     },
     polygonBoundary: [
-      [30.865, 31.035],
-      [30.872, 31.065],
-      [30.840, 31.070],
-      [30.832, 31.040],
-      [30.865, 31.035],
+      [30.848653, 31.048117],
+      [30.848545, 31.050301],
+      [30.848976, 31.051883],
+      [30.851347, 31.051657],
+      [30.85124, 31.048493],
     ],
     internalSubParcels: [
-      {
+      sampleSubParcel({
         id: 'delta_p1',
-        nameAr: 'حوض البركة (قمح/ذرة)',
-        nameEn: 'Al-Baraka Basin',
-        cropAr: 'ذرة شامية',
-        cropEn: 'Maize',
-        areaFeddan: 8,
+        nameAr: 'قطاع عينة غربي',
+        nameEn: 'Sample west sector',
+        cropAr: 'ذرة (افتراض عينة)',
+        cropEn: 'Maize (sample assumption)',
         type: 'basin',
         boundary: [
-          [30.865, 31.035],
-          [30.872, 31.065],
-          [30.855, 31.067],
-          [30.848, 31.037],
-          [30.865, 31.035],
+          [30.848653, 31.048117],
+          [30.848599, 31.05],
+          [30.851294, 31.050075],
+          [30.85124, 31.048493],
         ],
-      },
-      {
+      }),
+      sampleSubParcel({
         id: 'delta_p2',
-        nameAr: 'حوض الساحل (برسيم مسقاوي)',
-        nameEn: 'Al-Sahel Basin',
-        cropAr: 'برسيم بلدي',
-        cropEn: 'Berseem Clover',
-        areaFeddan: 7,
+        nameAr: 'قطاع عينة شرقي',
+        nameEn: 'Sample east sector',
+        cropAr: 'برسيم (افتراض عينة)',
+        cropEn: 'Clover (sample assumption)',
         type: 'basin',
         boundary: [
-          [30.848, 31.037],
-          [30.855, 31.067],
-          [30.840, 31.070],
-          [30.832, 31.040],
-          [30.848, 31.037],
+          [30.848599, 31.05],
+          [30.848545, 31.050301],
+          [30.848976, 31.051883],
+          [30.851347, 31.051657],
+          [30.851294, 31.050075],
         ],
-      },
+      }),
     ],
-  },
-  {
+  }),
+  sampleField({
     id: 'toshka_reclaimed',
-    nameAr: 'مشروع توشكى الخير (جنوب الوادي)',
-    nameEn: 'Toshka Mega-Project (South Valley)',
-    locationAr: 'الوادي الجديد، توشكى، مصر',
-    locationEn: 'Toshka Basin, New Valley, Egypt',
+    nameAr: 'عينة توضيحية قرب توشكى',
+    nameEn: 'Illustrative sample near Toshka',
+    locationAr: 'قرب توشكى، مصر — موقع عينة',
+    locationEn: 'Near Toshka, Egypt — sample location',
     coordinates: [22.684, 31.543],
-    cropNameAr: 'قمح استراتيجي ونخيل تحت ري محوري',
-    cropNameEn: 'Pivot Wheat & Date Palm Mega-Basin',
-    soilTypeAr: 'رملية خفيفة مستصلحة ذات طبقة كلسية',
-    soilTypeEn: 'Reclaimed Calcareous Sand',
-    areaHa: 120,
+    cropNameAr: 'محصول عينة مفترض: قمح',
+    cropNameEn: 'Assumed sample crop: wheat',
+    soilTypeAr: 'تربة عينة مفترضة: رملية مستصلحة',
+    soilTypeEn: 'Assumed sample soil: reclaimed sand',
     isShockByDefault: false,
     fieldMemory: {
       carryoverWaterFraction: 0.38,
-      stressFrequency36m: 0.40,
+      stressFrequency36m: 0.4,
       accumulatedHeatLoad: 2100,
       soilErrorIndex: 0.65,
       previousCropId: 'wheat',
@@ -105,78 +300,58 @@ export const DEMO_FIELDS: FieldPreset[] = [
       salinityRiskLevel: 'moderate',
     },
     polygonBoundary: [
-      [22.720, 31.500],
-      [22.735, 31.590],
-      [22.645, 31.605],
-      [22.630, 31.515],
-      [22.720, 31.500],
+      [22.682114, 31.539836],
+      [22.681963, 31.543506],
+      [22.682566, 31.546164],
+      [22.685886, 31.545785],
+      [22.685736, 31.540469],
     ],
     internalSubParcels: [
-      {
+      sampleSubParcel({
         id: 'toshka_pivot_1',
-        nameAr: 'بيفوت 1 (قمح صلب - بني سويف 5)',
-        nameEn: 'Center Pivot 01 (Durum Wheat)',
-        cropAr: 'قمح صلب',
-        cropEn: 'Durum Wheat',
-        areaFeddan: 125,
+        nameAr: 'قطاع عينة غربي',
+        nameEn: 'Sample west sector',
+        cropAr: 'قمح (افتراض عينة)',
+        cropEn: 'Wheat (sample assumption)',
         type: 'pivot',
         boundary: [
-          [22.715, 31.510],
-          [22.725, 31.545],
-          [22.685, 31.550],
-          [22.675, 31.515],
-          [22.715, 31.510],
+          [22.682114, 31.539836],
+          [22.682038, 31.543],
+          [22.685811, 31.543127],
+          [22.685736, 31.540469],
         ],
-      },
-      {
+      }),
+      sampleSubParcel({
         id: 'toshka_pivot_2',
-        nameAr: 'بيفوت 2 (شعير جيزة 126 وعلف)',
-        nameEn: 'Center Pivot 02 (Barley & Fodder)',
-        cropAr: 'شعير جيزة',
-        cropEn: 'Barley',
-        areaFeddan: 125,
+        nameAr: 'قطاع عينة شرقي',
+        nameEn: 'Sample east sector',
+        cropAr: 'شعير (افتراض عينة)',
+        cropEn: 'Barley (sample assumption)',
         type: 'pivot',
         boundary: [
-          [22.725, 31.545],
-          [22.735, 31.585],
-          [22.695, 31.590],
-          [22.685, 31.550],
-          [22.725, 31.545],
+          [22.682038, 31.543],
+          [22.681963, 31.543506],
+          [22.682566, 31.546164],
+          [22.685886, 31.545785],
+          [22.685811, 31.543127],
         ],
-      },
-      {
-        id: 'toshka_palm_sector',
-        nameAr: 'قطاع نخيل المجدول والبرحي',
-        nameEn: 'Medjool Date Palm Sector',
-        cropAr: 'نخيل مجدول',
-        cropEn: 'Date Palm',
-        areaFeddan: 50,
-        type: 'strip',
-        boundary: [
-          [22.675, 31.515],
-          [22.695, 31.590],
-          [22.645, 31.605],
-          [22.630, 31.515],
-          [22.675, 31.515],
-        ],
-      },
+      }),
     ],
-  },
-  {
+  }),
+  sampleField({
     id: 'new_delta_future',
-    nameAr: 'مشروع الدلتا الجديدة ومستقبل مصر',
-    nameEn: 'New Delta & Mostaqbal Misr',
-    locationAr: 'محور الضبعة، الصحراء الغربية، مصر',
-    locationEn: 'Dabaa Corridor, Western Desert, Egypt',
-    coordinates: [30.220, 30.120],
-    cropNameAr: 'محاصيل حبوب وزيوت وبنجر سكر',
-    cropNameEn: 'Modern Pivot Cereals & Sugar Beet',
-    soilTypeAr: 'رملية طميية جيدة الصرف',
-    soilTypeEn: 'Reclaimed Sandy Loam',
-    areaHa: 200,
+    nameAr: 'عينة توضيحية قرب محور الضبعة',
+    nameEn: 'Illustrative sample near the Dabaa corridor',
+    locationAr: 'الصحراء الغربية، مصر — موقع عينة',
+    locationEn: 'Western Desert, Egypt — sample location',
+    coordinates: [30.22, 30.12],
+    cropNameAr: 'محصول عينة مفترض: بنجر سكر وقمح',
+    cropNameEn: 'Assumed sample crop: sugar beet & wheat',
+    soilTypeAr: 'تربة عينة مفترضة: رملية طميية',
+    soilTypeEn: 'Assumed sample soil: sandy loam',
     isShockByDefault: false,
     fieldMemory: {
-      carryoverWaterFraction: 0.50,
+      carryoverWaterFraction: 0.5,
       stressFrequency36m: 0.22,
       accumulatedHeatLoad: 1450,
       soilErrorIndex: 0.78,
@@ -185,127 +360,119 @@ export const DEMO_FIELDS: FieldPreset[] = [
       salinityRiskLevel: 'normal',
     },
     polygonBoundary: [
-      [30.260, 30.080],
-      [30.280, 30.170],
-      [30.175, 30.185],
-      [30.155, 30.095],
-      [30.260, 30.080],
+      [30.217844, 30.116361],
+      [30.217672, 30.120582],
+      [30.218361, 30.123639],
+      [30.222156, 30.123202],
+      [30.221983, 30.117089],
     ],
     internalSubParcels: [
-      {
+      sampleSubParcel({
         id: 'new_delta_p1',
-        nameAr: 'قطاع A (بنجر سكر - ري محوري)',
-        nameEn: 'Sector A (Sugar Beet Pivot)',
-        cropAr: 'بنجر سكر',
-        cropEn: 'Sugar Beet',
-        areaFeddan: 150,
+        nameAr: 'قطاع عينة غربي',
+        nameEn: 'Sample west sector',
+        cropAr: 'بنجر سكر (افتراض عينة)',
+        cropEn: 'Sugar beet (sample assumption)',
         type: 'pivot',
         boundary: [
-          [30.260, 30.080],
-          [30.280, 30.170],
-          [30.220, 30.178],
-          [30.200, 30.088],
-          [30.260, 30.080],
+          [30.217844, 30.116361],
+          [30.217758, 30.12],
+          [30.22207, 30.120146],
+          [30.221983, 30.117089],
         ],
-      },
-      {
+      }),
+      sampleSubParcel({
         id: 'new_delta_p2',
-        nameAr: 'قطاع B (قمح خبز - مصر 3)',
-        nameEn: 'Sector B (Bread Wheat Misr 3)',
-        cropAr: 'قمح مصر 3',
-        cropEn: 'Bread Wheat',
-        areaFeddan: 150,
+        nameAr: 'قطاع عينة شرقي',
+        nameEn: 'Sample east sector',
+        cropAr: 'قمح (افتراض عينة)',
+        cropEn: 'Wheat (sample assumption)',
         type: 'pivot',
         boundary: [
-          [30.200, 30.088],
-          [30.220, 30.178],
-          [30.175, 30.185],
-          [30.155, 30.095],
-          [30.200, 30.088],
+          [30.217758, 30.12],
+          [30.217672, 30.120582],
+          [30.218361, 30.123639],
+          [30.222156, 30.123202],
+          [30.22207, 30.120146],
         ],
-      },
+      }),
     ],
-  },
-  {
+  }),
+  sampleField({
     id: 'east_oweinat',
-    nameAr: 'مشروع شرق العوينات (جنوب غرب مصر)',
-    nameEn: 'East Oweinat Deep Aquifer Basin',
-    locationAr: 'شرق العوينات، الوادي الجديد، مصر',
-    locationEn: 'East Oweinat, New Valley, Egypt',
-    coordinates: [22.490, 28.650],
-    cropNameAr: 'قمح وبطاطس أورجانيك ومحاور عملاقة',
-    cropNameEn: 'Deep-Well Center Pivot Wheat & Potatoes',
-    soilTypeAr: 'رملية خشنة مستصلحة نقية',
-    soilTypeEn: 'Desert Deep Sand',
-    areaHa: 150,
+    nameAr: 'عينة توضيحية قرب شرق العوينات',
+    nameEn: 'Illustrative sample near East Oweinat',
+    locationAr: 'شرق العوينات، مصر — موقع عينة',
+    locationEn: 'East Oweinat, Egypt — sample location',
+    coordinates: [22.49, 28.65],
+    cropNameAr: 'محصول عينة مفترض: قمح وبطاطس',
+    cropNameEn: 'Assumed sample crop: wheat & potatoes',
+    soilTypeAr: 'تربة عينة مفترضة: رملية',
+    soilTypeEn: 'Assumed sample soil: sand',
     isShockByDefault: false,
     fieldMemory: {
       carryoverWaterFraction: 0.42,
       stressFrequency36m: 0.35,
       accumulatedHeatLoad: 2200,
-      soilErrorIndex: 0.70,
+      soilErrorIndex: 0.7,
       previousCropId: 'wheat',
       hardpanDetected: false,
       salinityRiskLevel: 'normal',
     },
     polygonBoundary: [
-      [22.530, 28.605],
-      [22.545, 28.695],
-      [22.445, 28.710],
-      [22.430, 28.620],
-      [22.530, 28.605],
+      [22.487934, 28.646694],
+      [22.487769, 28.650529],
+      [22.48843, 28.653306],
+      [22.492066, 28.652909],
+      [22.491901, 28.647355],
     ],
     internalSubParcels: [
-      {
+      sampleSubParcel({
         id: 'oweinat_pivot_north',
-        nameAr: 'بيفوت شمالي (بطاطس تصديرية أورجانيك)',
-        nameEn: 'North Pivot (Organic Potatoes)',
-        cropAr: 'بطاطس تصدير',
-        cropEn: 'Export Potatoes',
-        areaFeddan: 140,
+        nameAr: 'قطاع عينة غربي',
+        nameEn: 'Sample west sector',
+        cropAr: 'بطاطس (افتراض عينة)',
+        cropEn: 'Potatoes (sample assumption)',
         type: 'pivot',
         boundary: [
-          [22.530, 28.605],
-          [22.545, 28.695],
-          [22.490, 28.702],
-          [22.475, 28.612],
-          [22.530, 28.605],
+          [22.487934, 28.646694],
+          [22.487851, 28.65],
+          [22.491983, 28.650132],
+          [22.491901, 28.647355],
         ],
-      },
-      {
+      }),
+      sampleSubParcel({
         id: 'oweinat_pivot_south',
-        nameAr: 'بيفوت جنوبي (تقاوي قمح بني سويف)',
-        nameEn: 'South Pivot (Wheat Seeds)',
-        cropAr: 'تقاوي قمح',
-        cropEn: 'Certified Wheat Seeds',
-        areaFeddan: 140,
+        nameAr: 'قطاع عينة شرقي',
+        nameEn: 'Sample east sector',
+        cropAr: 'قمح (افتراض عينة)',
+        cropEn: 'Wheat (sample assumption)',
         type: 'pivot',
         boundary: [
-          [22.475, 28.612],
-          [22.490, 28.702],
-          [22.445, 28.710],
-          [22.430, 28.620],
-          [22.475, 28.612],
+          [22.487851, 28.65],
+          [22.487769, 28.650529],
+          [22.48843, 28.653306],
+          [22.492066, 28.652909],
+          [22.491983, 28.650132],
         ],
-      },
+      }),
     ],
-  },
-  {
+  }),
+  sampleField({
     id: 'minya_valley',
-    nameAr: 'مشروع غرب غرب المنيا (1.5 مليون فدان)',
-    nameEn: 'West Minya 1.5M Feddan Project',
-    locationAr: 'غرب المنيا، مصر',
-    locationEn: 'West Minya, Egypt',
+    nameAr: 'عينة توضيحية قرب غرب المنيا',
+    nameEn: 'Illustrative sample near West Minya',
+    locationAr: 'غرب المنيا، مصر — موقع عينة',
+    locationEn: 'West Minya, Egypt — sample location',
     coordinates: [28.312, 30.714],
-    cropNameAr: 'بنجر سكر وفول صويا وعباد شمس',
-    cropNameEn: 'Sugar Beet, Soybean & Sunflower',
-    soilTypeAr: 'رملية طميية كلسية',
-    soilTypeEn: 'Alluvial & Calcareous Sand Mix',
-    areaHa: 45,
+    cropNameAr: 'محصول عينة مفترض: بنجر وفول صويا',
+    cropNameEn: 'Assumed sample crop: sugar beet & soybean',
+    soilTypeAr: 'تربة عينة مفترضة: رملية طميية',
+    soilTypeEn: 'Assumed sample soil: sandy loam',
     isShockByDefault: false,
     fieldMemory: {
       carryoverWaterFraction: 0.55,
-      stressFrequency36m: 0.20,
+      stressFrequency36m: 0.2,
       accumulatedHeatLoad: 1350,
       soilErrorIndex: 0.82,
       previousCropId: 'soybean',
@@ -313,63 +480,59 @@ export const DEMO_FIELDS: FieldPreset[] = [
       salinityRiskLevel: 'moderate',
     },
     polygonBoundary: [
-      [28.335, 30.690],
-      [28.345, 30.745],
-      [28.285, 30.755],
-      [28.275, 30.700],
-      [28.335, 30.690],
+      [28.310293, 30.711347],
+      [28.310157, 30.714424],
+      [28.310703, 30.716653],
+      [28.313707, 30.716335],
+      [28.31357, 30.711878],
     ],
     internalSubParcels: [
-      {
+      sampleSubParcel({
         id: 'minya_block_1',
-        nameAr: 'مربع 1 (بنجر سكر عالي الحلاوة)',
-        nameEn: 'Block 1 (Sugar Beet)',
-        cropAr: 'بنجر سكر',
-        cropEn: 'Sugar Beet',
-        areaFeddan: 55,
+        nameAr: 'قطاع عينة غربي',
+        nameEn: 'Sample west sector',
+        cropAr: 'بنجر سكر (افتراض عينة)',
+        cropEn: 'Sugar beet (sample assumption)',
         type: 'basin',
         boundary: [
-          [28.335, 30.690],
-          [28.345, 30.745],
-          [28.310, 30.750],
-          [28.300, 30.695],
-          [28.335, 30.690],
+          [28.310293, 30.711347],
+          [28.310225, 30.714],
+          [28.313639, 30.714106],
+          [28.31357, 30.711878],
         ],
-      },
-      {
+      }),
+      sampleSubParcel({
         id: 'minya_block_2',
-        nameAr: 'مربع 2 (صويا جيزة 111 وعباد شمس)',
-        nameEn: 'Block 2 (Soybean & Sunflower)',
-        cropAr: 'فول صويا',
-        cropEn: 'Soybean',
-        areaFeddan: 50,
+        nameAr: 'قطاع عينة شرقي',
+        nameEn: 'Sample east sector',
+        cropAr: 'فول صويا (افتراض عينة)',
+        cropEn: 'Soybean (sample assumption)',
         type: 'basin',
         boundary: [
-          [28.300, 30.695],
-          [28.310, 30.750],
-          [28.285, 30.755],
-          [28.275, 30.700],
-          [28.300, 30.695],
+          [28.310225, 30.714],
+          [28.310157, 30.714424],
+          [28.310703, 30.716653],
+          [28.313707, 30.716335],
+          [28.313639, 30.714106],
         ],
-      },
+      }),
     ],
-  },
-  {
+  }),
+  sampleField({
     id: 'sanabel_sono',
-    nameAr: 'مشروع سنابل سونو (محافظة أسوان)',
-    nameEn: 'Sanabel Sono Project (Aswan)',
-    locationAr: 'وادي النقرة، أسوان، مصر',
-    locationEn: 'Wadi Al-Nokra, Aswan, Egypt',
-    coordinates: [24.120, 32.880],
-    cropNameAr: 'قمح مبكر وذرة رفيعة وسمسم',
-    cropNameEn: 'Early Wheat, Sorghum & Sesame',
-    soilTypeAr: 'طميية رملية غرينية مستصلحة',
-    soilTypeEn: 'Alluvial Reclaimed Loam',
-    areaHa: 60,
+    nameAr: 'عينة توضيحية قرب وادي النقرة (أسوان)',
+    nameEn: 'Illustrative sample near Wadi Al-Nokra (Aswan)',
+    locationAr: 'وادي النقرة، أسوان، مصر — موقع عينة',
+    locationEn: 'Wadi Al-Nokra, Aswan, Egypt — sample location',
+    coordinates: [24.12, 32.88],
+    cropNameAr: 'محصول عينة مفترض: قمح وذرة رفيعة',
+    cropNameEn: 'Assumed sample crop: wheat & sorghum',
+    soilTypeAr: 'تربة عينة مفترضة: طميية رملية',
+    soilTypeEn: 'Assumed sample soil: sandy loam',
     isShockByDefault: false,
     fieldMemory: {
       carryoverWaterFraction: 0.45,
-      stressFrequency36m: 0.30,
+      stressFrequency36m: 0.3,
       accumulatedHeatLoad: 1950,
       soilErrorIndex: 0.72,
       previousCropId: 'wheat',
@@ -377,78 +540,96 @@ export const DEMO_FIELDS: FieldPreset[] = [
       salinityRiskLevel: 'moderate',
     },
     polygonBoundary: [
-      [24.145, 32.855],
-      [24.155, 32.910],
-      [24.095, 32.920],
-      [24.085, 32.865],
-      [24.145, 32.855],
+      [24.118203, 32.877343],
+      [24.11806, 32.880425],
+      [24.118635, 32.882657],
+      [24.121797, 32.882339],
+      [24.121653, 32.877874],
     ],
     internalSubParcels: [
-      {
+      sampleSubParcel({
         id: 'sono_block_a',
-        nameAr: 'حوض A (قمح مبكر سدس 12)',
-        nameEn: 'Basin A (Early Wheat Sids 12)',
-        cropAr: 'قمح سدس 12',
-        cropEn: 'Early Wheat',
-        areaFeddan: 70,
+        nameAr: 'قطاع عينة غربي',
+        nameEn: 'Sample west sector',
+        cropAr: 'قمح (افتراض عينة)',
+        cropEn: 'Wheat (sample assumption)',
         type: 'basin',
         boundary: [
-          [24.145, 32.855],
-          [24.155, 32.910],
-          [24.120, 32.915],
-          [24.110, 32.860],
-          [24.145, 32.855],
+          [24.118203, 32.877343],
+          [24.118132, 32.88],
+          [24.121725, 32.880106],
+          [24.121653, 32.877874],
         ],
-      },
-      {
+      }),
+      sampleSubParcel({
         id: 'sono_block_b',
-        nameAr: 'حوض B (ذرة رفيعة جيزة 15 وسمسم)',
-        nameEn: 'Basin B (Sorghum & Sesame)',
-        cropAr: 'ذرة رفيعة',
-        cropEn: 'Sorghum',
-        areaFeddan: 70,
+        nameAr: 'قطاع عينة شرقي',
+        nameEn: 'Sample east sector',
+        cropAr: 'ذرة رفيعة (افتراض عينة)',
+        cropEn: 'Sorghum (sample assumption)',
         type: 'basin',
         boundary: [
-          [24.110, 32.860],
-          [24.120, 32.915],
-          [24.095, 32.920],
-          [24.085, 32.865],
-          [24.110, 32.860],
+          [24.118132, 32.88],
+          [24.11806, 32.880425],
+          [24.118635, 32.882657],
+          [24.121797, 32.882339],
+          [24.121725, 32.880106],
         ],
-      },
+      }),
     ],
-  },
+  }),
 ];
 
+export interface FieldMemoryAssumption {
+  memory: FieldMemoryState;
+  source: 'illustrative_sample' | 'regional_assumption';
+  isMeasured: false;
+  labelAr: string;
+  labelEn: string;
+}
+
 /**
- * Deterministic spatial lookup for initial field memory state based on geographic proximity
+ * Sample/regional memory assumptions for trying the planner. These values are
+ * NOT measurements of the user's field, whatever the coordinates are: no soil
+ * probe, satellite retrieval, or farm record stands behind them. Callers must
+ * keep the label attached wherever the numbers influence a recommendation.
  */
-export function deriveFieldMemoryFromCoords(lat: number, lon: number): FieldMemoryState {
+export function deriveFieldMemoryAssumptionFromCoords(lat: number, lon: number): FieldMemoryAssumption {
   const match = DEMO_FIELDS.find(
-    (f) => Math.abs(f.coordinates[0] - lat) < 0.15 && Math.abs(f.coordinates[1] - lon) < 0.15
+    (f) => Math.abs(f.coordinates[0] - lat) < 0.15 && Math.abs(f.coordinates[1] - lon) < 0.15,
   );
   if (match) {
-    return { ...match.fieldMemory };
+    return {
+      memory: { ...match.fieldMemory },
+      source: 'illustrative_sample',
+      isMeasured: false,
+      labelAr: DEMO_FIELD_PROVENANCE.memoryLabelAr,
+      labelEn: DEMO_FIELD_PROVENANCE.memoryLabelEn,
+    };
   }
 
-  // Regional geographic defaults
-  const absLat = Math.abs(lat);
-  if (absLat < 25.0) {
-    // Upper Egypt / Toshka / East Oweinat / Aswan
-    return {
+  const regional = (memory: FieldMemoryState): FieldMemoryAssumption => ({
+    memory,
+    source: 'regional_assumption',
+    isMeasured: false,
+    labelAr: 'افتراضات إقليمية عامة — ليست قياسًا للحقل',
+    labelEn: 'Generic regional assumptions — not field measurements',
+  });
+
+  if (Math.abs(lat) < 25.0) {
+    return regional({
       carryoverWaterFraction: 0.38,
-      stressFrequency36m: 0.40,
+      stressFrequency36m: 0.4,
       accumulatedHeatLoad: 2150,
       soilErrorIndex: 0.65,
       previousCropId: 'wheat',
       hardpanDetected: true,
       salinityRiskLevel: 'moderate',
-    };
+    });
   }
 
-  if (absLat >= 30.0 && absLat <= 31.8 && lon >= 29.5 && lon <= 32.5) {
-    // Nile Delta
-    return {
+  if (lat >= 30.0 && lat <= 31.8 && lon >= 29.5 && lon <= 32.5) {
+    return regional({
       carryoverWaterFraction: 0.65,
       stressFrequency36m: 0.15,
       accumulatedHeatLoad: 1100,
@@ -456,17 +637,25 @@ export function deriveFieldMemoryFromCoords(lat: number, lon: number): FieldMemo
       previousCropId: 'berseem',
       hardpanDetected: false,
       salinityRiskLevel: 'normal',
-    };
+    });
   }
 
-  // General default
-  return {
-    carryoverWaterFraction: 0.50,
-    stressFrequency36m: 0.20,
+  return regional({
+    carryoverWaterFraction: 0.5,
+    stressFrequency36m: 0.2,
     accumulatedHeatLoad: 1350,
-    soilErrorIndex: 0.80,
+    soilErrorIndex: 0.8,
     previousCropId: 'wheat',
     hardpanDetected: false,
     salinityRiskLevel: 'normal',
-  };
+  });
+}
+
+/**
+ * @deprecated Prefer deriveFieldMemoryAssumptionFromCoords so the
+ * sample/assumption label travels with the values. Kept only because
+ * existing callers outside this slice still consume the bare state.
+ */
+export function deriveFieldMemoryFromCoords(lat: number, lon: number): FieldMemoryState {
+  return deriveFieldMemoryAssumptionFromCoords(lat, lon).memory;
 }
