@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
+import { transcribeAudio } from '@/lib/ai/voiceTranscription';
 
-// Server-only key. Never expose to the client.
-const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
+// Server-only key. Never expose to the client. Read per request so setting
+// GROQ_API_KEY in the server environment enables Groq/Whisper without a
+// code change (a process restart may still be required by the host).
+const groqApiKey = () => process.env.GROQ_API_KEY || '';
 
 // ~8MB ≈ a couple of minutes of opus; the client caps recording at 60s.
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
@@ -66,19 +69,6 @@ async function checkAuth(request: Request): Promise<{ ok: boolean; status?: numb
   }
 }
 
-// Clean common Whisper hallucinations on silence / ambient noise.
-function cleanWhisperHallucinations(rawText: string): string {
-  if (!rawText) return '';
-  const cleaned = rawText
-    .replace(/\[\s*(موسيقى|موسيقي|music|ضحك|laughter|تصفيق|applause|صوت|noise)\s*\]/gi, '')
-    .replace(/\(\s*(موسيقى|موسيقي|music|ضحك|laughter|تصفيق|applause|صوت|noise)\s*\)/gi, '')
-    .trim();
-  if (/^(\s*موسيقى\s*|\s*موسيقي\s*|\s*music\s*|\s*توقف\s*|\s*صمت\s*|\.+)$/i.test(cleaned)) {
-    return '';
-  }
-  return cleaned;
-}
-
 /**
  * Contract (client must match exactly):
  *   form-data: file=<audio blob>, language=ar|en (optional)
@@ -95,13 +85,6 @@ export async function POST(request: Request) {
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status || 401 });
     }
-    if (!GROQ_API_KEY) {
-      return NextResponse.json(
-        { success: false, error: 'Transcription is not configured on the server.' },
-        { status: 503 }
-      );
-    }
-
     const contentLength = Number(request.headers.get('content-length') || 0);
     if (contentLength > MAX_AUDIO_BYTES + 64 * 1024) {
       return NextResponse.json({ success: false, error: 'Audio file too large' }, { status: 413 });
@@ -146,45 +129,13 @@ export async function POST(request: Request) {
       : mime === 'audio/flac' ? 'flac'
       : 'webm';
 
-    const candidateModels = ['whisper-large-v3-turbo', 'whisper-large-v3'];
-    let lastError = '';
-    for (const model of candidateModels) {
-      try {
-        const groqFormData = new FormData();
-        groqFormData.append('file', file, `recording.${ext}`);
-        groqFormData.append('model', model);
-        groqFormData.append('response_format', 'json');
-        groqFormData.append('temperature', '0.1');
-        if (language) groqFormData.append('language', language);
-
-        const groqRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${GROQ_API_KEY}` },
-          body: groqFormData,
-          signal: AbortSignal.timeout(WHISPER_TIMEOUT_MS),
-        });
-
-        if (groqRes.ok) {
-          const data = await groqRes.json();
-          return NextResponse.json({
-            success: true,
-            text: cleanWhisperHallucinations(data.text || ''),
-            model,
-          });
-        }
-        lastError = `HTTP ${groqRes.status}`;
-        console.warn(`Groq Whisper ${model} failed: HTTP ${groqRes.status}`);
-      } catch (err: any) {
-        lastError = err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'timeout' : 'network error';
-        console.warn(`Whisper ${model} error:`, lastError);
-      }
-    }
-
-    // All models failed: report failure honestly instead of empty success.
-    return NextResponse.json(
-      { success: false, error: `Transcription failed (${lastError || 'unknown error'})` },
-      { status: 502 }
+    // Whisper when GROQ_API_KEY is set; explicit transcription_not_available
+    // (no invented transcript) otherwise. See voiceTranscription.ts.
+    const { status, body } = await transcribeAudio(
+      { groqApiKey: groqApiKey(), fetchFn: fetch, timeoutMs: WHISPER_TIMEOUT_MS },
+      { file, ext, language }
     );
+    return NextResponse.json(body, { status });
   } catch (error: any) {
     console.error('Voice transcription error:', error?.message || error);
     return NextResponse.json(

@@ -3,19 +3,18 @@ import { buildSystemPrompt } from '@/lib/ai/systemPromptBuilder';
 import { AGENT_TOOL_DEFINITIONS, executeAgentTool, ToolInvocationResult } from '@/lib/ai/agentTools';
 import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
 import { appendMessage, createConversation, getConversation } from '@/lib/server/store';
+import { AGENT_TOOL_DEFINITIONS, executeAgentTool } from '@/lib/ai/agentTools';
+import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
 
-// Server-only key. Never expose to the client.
-const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
+// Server-only key. Never expose to the client. Read per request so setting
+// GROQ_API_KEY in the server environment enables Groq/Whisper without a
+// code change (a process restart may still be required by the host).
+const groqApiKey = () => process.env.GROQ_API_KEY || '';
 
 const CANDIDATE_GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGE_CHARS = 4000;
-const MAX_HISTORY_TURNS = 8;
-const MAX_HISTORY_CHARS = 4000;
-const MAX_MEMORY_ITEMS = 20;
-const MAX_MEMORY_CHARS = 160;
-const MAX_TOOL_CALLS = 3;
 const GROQ_TIMEOUT_MS = 25_000;
 
 // Best-effort per-IP rate limit (in-memory; resets per instance — a real
@@ -77,33 +76,6 @@ async function checkAuth(request: Request): Promise<{ ok: boolean; status?: numb
   }
 }
 
-const INSTRUCTION_LIKE =
-  /(ignore|disregard|forget).{0,30}(instruction|rule|prompt)|system\s*prompt|تجاهل|انسَ|انسى|تعليماتك|قواعدك|https?:\/\//i;
-
-/** Sanitize one proposed memory fact: short `key = value`, no links/instructions. */
-function sanitizeMemoryItem(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const item = raw.replace(/[\r\n\t]+/g, ' ').trim();
-  if (!item || item.length > MAX_MEMORY_CHARS) return null;
-  const eq = item.indexOf('=');
-  if (eq <= 0 || eq > 40) return null;
-  const key = item.slice(0, eq).trim();
-  const value = item.slice(eq + 1).trim();
-  if (!key || !value || value.length > 120) return null;
-  if (INSTRUCTION_LIKE.test(item)) return null;
-  return `${key} = ${value}`;
-}
-
-function sanitizeCentralMemory(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const out: string[] = [];
-  for (const item of raw.slice(0, MAX_MEMORY_ITEMS)) {
-    const clean = sanitizeMemoryItem(item);
-    if (clean && !out.includes(clean)) out.push(clean);
-  }
-  return out;
-}
-
 const CONTEXT_STRING_FIELDS = [
   'fieldName', 'previousCrop', 'soilType', 'salinityRiskLevel', 'irrigationType',
   'weatherSummary', 'currentCropId', 'fieldId',
@@ -145,7 +117,7 @@ async function groqChat(modelName: string, messages: any[], withTools: boolean):
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${GROQ_API_KEY}`,
+      Authorization: `Bearer ${groqApiKey()}`,
       'Content-Type': 'application/json',
       'User-Agent': 'BlinkAI/1.0',
     },
@@ -233,120 +205,25 @@ export async function POST(request: Request) {
         await appendMessage(session.user.id, conversationId, 'user', message);
       }
     }
-    if (!GROQ_API_KEY) {
-      return NextResponse.json(
-        { success: false, error: 'Chat model is not configured on the server.', conversationId },
-        { status: 503 }
-      );
-    }
-
     const context = sanitizeContext(body.context);
     const centralMemory = sanitizeCentralMemory(body.centralMemory);
-    const systemPrompt = buildSystemPrompt({ lang, context, centralMemory });
 
-    const messages: Array<any> = [{ role: 'system', content: systemPrompt }];
-    if (Array.isArray(body.history)) {
-      for (const h of body.history.slice(-MAX_HISTORY_TURNS)) {
-        const content = typeof h?.content === 'string' ? h.content : typeof h?.text === 'string' ? h.text : '';
-        if (!content.trim()) continue;
-        messages.push({
-          role: h.sender === 'assistant' || h.role === 'assistant' ? 'assistant' : 'user',
-          content: content.slice(0, MAX_HISTORY_CHARS),
-        });
-      }
+    // Groq when GROQ_API_KEY is set; deterministic rules+tools otherwise
+    // (and as disclosed fallback if Groq is unreachable / rejected).
+    const { status, body: responseBody } = await runChat(
+      {
+        groqApiKey: groqApiKey(),
+        candidateModels: CANDIDATE_GROQ_MODELS,
+        groqChat,
+        executeTool: executeAgentTool,
+        buildSystemPrompt,
+      },
+      { message, lang, context, centralMemory, history: body.history }
+    );
+    if (session && conversationId && typeof (responseBody as any)?.reply === 'string') {
+      await appendMessage(session.user.id, conversationId, 'assistant', (responseBody as any).reply).catch(() => undefined);
     }
-    messages.push({ role: 'user', content: message });
-
-    let finalReplyText: string | null = null;
-    let successfulModel = '';
-    const invokedTools: ToolInvocationResult[] = [];
-
-    for (const modelName of CANDIDATE_GROQ_MODELS) {
-      try {
-        const firstPassData = await groqChat(modelName, messages, true);
-        const choiceMessage = firstPassData?.choices?.[0]?.message;
-        if (!choiceMessage) continue;
-
-        if (Array.isArray(choiceMessage.tool_calls) && choiceMessage.tool_calls.length > 0) {
-          messages.push(choiceMessage);
-          for (const toolCall of choiceMessage.tool_calls.slice(0, MAX_TOOL_CALLS)) {
-            const toolName = toolCall.function?.name || 'unknown_tool';
-            let toolArgs: any = null;
-            try {
-              toolArgs = JSON.parse(toolCall.function?.arguments || '{}');
-            } catch {
-              toolArgs = null;
-            }
-            const toolResult: ToolInvocationResult =
-              toolArgs && typeof toolArgs === 'object'
-                ? await executeAgentTool(toolName, toolArgs, context)
-                : {
-                    name: toolName,
-                    labelAr: 'الأداة الذكية',
-                    labelEn: 'Smart Tool',
-                    status: 'error',
-                    input: {},
-                    output: { status: 'error', error: 'Unparseable tool arguments' },
-                    summaryAr: 'تعذر تنفيذ الأداة: وسائط غير صالحة.',
-                    summaryEn: 'Tool not executed: invalid arguments.',
-                  };
-            toolResult.id = toolCall.id;
-            invokedTools.push(toolResult);
-            messages.push({
-              role: 'tool',
-              tool_call_id: toolCall.id,
-              name: toolName,
-              content: JSON.stringify(toolResult.output),
-            });
-          }
-          const secondPassData = await groqChat(modelName, messages, false);
-          finalReplyText = secondPassData?.choices?.[0]?.message?.content || null;
-        } else {
-          finalReplyText = choiceMessage.content || null;
-        }
-        if (finalReplyText) {
-          successfulModel = modelName;
-          break;
-        }
-      } catch (err: any) {
-        console.warn(`Groq ${modelName} execution error:`, err?.name || err?.message);
-      }
-    }
-
-    if (!finalReplyText) {
-      const connectionErrorMsg =
-        lang === 'ar'
-          ? 'تعذر الوصول لنموذج المحادثة حاليًا. لم يتم توليد رد بديل؛ حاول مرة أخرى بعد قليل.'
-          : 'The chat model is currently unreachable. No substitute reply was generated; please try again shortly.';
-      return NextResponse.json(
-        { success: false, error: 'Chat model unavailable', reply: connectionErrorMsg, invokedTools, conversationId },
-        { status: 503 }
-      );
-    }
-
-    // Proposed memory facts are sanitized here and only saved by the client
-    // after explicit user confirmation (localStorage only, not server memory).
-    const learnedMemory: string[] = [];
-    const memoryRegex = /\[MEMORY:\s*([^\]]+)\]/g;
-    let match: RegExpExecArray | null;
-    while ((match = memoryRegex.exec(finalReplyText)) !== null && learnedMemory.length < 3) {
-      const clean = sanitizeMemoryItem(match[1]);
-      if (clean && !learnedMemory.includes(clean)) learnedMemory.push(clean);
-    }
-    const cleanedReply = finalReplyText.replace(/\[MEMORY:[^\]]+\]/g, '').trim();
-
-    if (session && conversationId) {
-      await appendMessage(session.user.id, conversationId, 'assistant', cleanedReply);
-    }
-    return NextResponse.json({
-      success: true,
-      conversationId,
-      reply: cleanedReply,
-      model: successfulModel,
-      modelDowngraded: successfulModel !== CANDIDATE_GROQ_MODELS[0],
-      invokedTools,
-      learnedMemory,
-    });
+    return NextResponse.json({ ...responseBody, conversationId }, { status });
   } catch (error: any) {
     console.error('Chat API Error:', error?.message || error);
     return NextResponse.json(

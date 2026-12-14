@@ -26,7 +26,11 @@ system, not autonomous, and not field-validated.
   reports the live backend; `npm run test:flow` in `blinkui/` proves the
   register→onboarding→field→dashboard→plan→chat flow against a running server.
 - **Chat/voice advisor** that uses real field context when provided and says
-  "unavailable" otherwise. Internal guidance tables are labelled estimates,
+  "unavailable" otherwise. Without `GROQ_API_KEY` chat runs deterministic
+  rules+tools over the same field data; Whisper is explicitly unavailable
+  (no invented transcript). With the key, Groq replies pass a numeric-
+  traceability guard or fall back to deterministic mode. Internal guidance
+  tables are labelled estimates,
   not official ministry guidance.
 
 ## What is not implemented or not proven

@@ -29,6 +29,9 @@ jobs:
       - name: Typecheck
         working-directory: blinkui
         run: npx tsc --noEmit
+      - name: Chat/voice tests (deterministic path, no keys, no network)
+        working-directory: blinkui
+        run: npm run test:chat
       - name: Build without fake env (features without keys must degrade, not crash)
         working-directory: blinkui
         run: npm run build
