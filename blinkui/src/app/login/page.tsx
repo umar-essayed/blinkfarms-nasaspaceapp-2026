@@ -5,7 +5,7 @@ import Script from 'next/script';
 import { useRouter } from 'next/navigation';
 import { Language } from '@/lib/types';
 import { UserProfile } from '@/components/AuthGateway';
-import { supabase } from '@/lib/supabaseClient';
+import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
 
 declare global {
   interface Window {
@@ -27,40 +27,26 @@ export default function LoginPage() {
   const [googleLoaded, setGoogleLoaded] = useState(false);
   const googleBtnContainerRef = useRef<HTMLDivElement>(null);
 
-  const GOOGLE_CLIENT_ID =
-    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
-    '986833049857-mfsmjulip5kdbl4bavc645j416unb12a.apps.googleusercontent.com';
+  // No hardcoded fallback: without env config, Google sign-in is disabled.
+  const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
+  const isGoogleConfigured = Boolean(GOOGLE_CLIENT_ID);
 
   useEffect(() => {
     const savedLang = localStorage.getItem('blinkfarms_lang') as Language;
     if (savedLang) setLang(savedLang);
 
-    // Check if user is already logged in
-    const savedUser = localStorage.getItem('blinkfarms_auth_user');
-    if (savedUser) {
-      router.replace('/');
+    // A localStorage profile is display data, not proof of authentication,
+    // so it never auto-redirects. Only a real Supabase session does.
+    if (supabase) {
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session) router.replace('/');
+      });
     }
   }, [router]);
 
-  // Decode Google JWT Credential Response
-  const decodeJwtPayload = (token: string) => {
-    try {
-      const base64Url = token.split('.')[1];
-      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-      const jsonPayload = decodeURIComponent(
-        atob(base64)
-          .split('')
-          .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-          .join('')
-      );
-      return JSON.parse(jsonPayload);
-    } catch (err) {
-      console.error('Failed to parse Google JWT', err);
-      return null;
-    }
-  };
-
-  // Google Sign-In Callback
+  // Google Sign-In Callback: the credential is verified server-side
+  // (signature/iss/aud/exp via Google JWKS). The client never decodes or
+  // trusts the JWT payload itself.
   const handleGoogleCredentialResponse = async (response: any) => {
     if (!response || !response.credential) {
       setAuthError(lang === 'ar' ? 'فشل تسجيل الدخول عبر Google' : 'Google sign-in failed');
@@ -70,41 +56,38 @@ export default function LoginPage() {
     setIsLoading(true);
     setAuthError(null);
 
-    const payload = decodeJwtPayload(response.credential);
-    if (!payload || !payload.email) {
-      setIsLoading(false);
-      setAuthError(lang === 'ar' ? 'تعذر قراءة بيانات حساب Google' : 'Could not decode Google user profile');
-      return;
-    }
-
-    const realUser: UserProfile = {
-      id: `google_${payload.sub}`,
-      name: payload.name || payload.email.split('@')[0],
-      email: payload.email,
-      avatar: payload.picture,
-      role: 'farmer',
-    };
-
-    // Non-blocking sync with backend
     try {
-      await fetch('/api/auth/google', {
+      const res = await fetch('/api/auth/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          credential: response.credential,
-          user: realUser,
-        }),
+        body: JSON.stringify({ credential: response.credential }),
       });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data?.user) {
+        setIsLoading(false);
+        setAuthError(
+          data?.error === 'google_auth_not_configured'
+            ? lang === 'ar'
+              ? 'تسجيل الدخول عبر Google غير مهيأ على الخادم'
+              : 'Google sign-in is not configured on the server'
+            : lang === 'ar'
+              ? 'تعذر التحقق من حساب Google على الخادم'
+              : 'Could not verify the Google account on the server'
+        );
+        return;
+      }
+      handleSuccessfulAuth(data.user as UserProfile);
     } catch (e) {
-      // Non-blocking
+      setIsLoading(false);
+      setAuthError(
+        lang === 'ar' ? 'تعذر الاتصال بخادم التحقق' : 'Could not reach the verification server'
+      );
     }
-
-    handleSuccessfulAuth(realUser);
   };
 
   // Initialize Google Identity Services with Dark / Filled Black Theme
   const initGoogleIdentity = () => {
-    if (typeof window !== 'undefined' && window.google?.accounts?.id) {
+    if (isGoogleConfigured && typeof window !== 'undefined' && window.google?.accounts?.id) {
       setGoogleLoaded(true);
       try {
         window.google.accounts.id.initialize({
@@ -146,24 +129,11 @@ export default function LoginPage() {
   };
 
   const handleSuccessfulAuth = (user: UserProfile) => {
+    // Display profile only. Authentication proof is the server-issued
+    // session cookie (Google) or the Supabase session — never this entry.
     localStorage.setItem('blinkfarms_auth_user', JSON.stringify(user));
     setIsLoading(false);
     router.push('/');
-  };
-
-  // Instant 1-Click Demo Login
-  const handleDemoLogin = () => {
-    const demoUser: UserProfile = {
-      id: 'demo_farmer_2026',
-      name: lang === 'ar' ? 'مزارع تجريبي (توشكى)' : 'Demo Farmer (Toshka)',
-      email: 'demo.farmer@blinkfarms.eg',
-      avatar: '/blink-ai-logo.png',
-      role: 'farmer',
-    };
-    localStorage.setItem('blinkfarms_story_v3', 'true');
-    localStorage.setItem('blinkfarms_selected_preset', 'toshka');
-    localStorage.setItem('blinkfarms_wizard_completed', 'true');
-    handleSuccessfulAuth(demoUser);
   };
 
   // Real Supabase Email/Password Authentication
@@ -171,6 +141,15 @@ export default function LoginPage() {
     e.preventDefault();
     if (!email.trim() || !password.trim()) {
       setAuthError(lang === 'ar' ? 'يرجى إدخال البريد وكلمة المرور' : 'Please provide email and password');
+      return;
+    }
+
+    if (!supabase) {
+      setAuthError(
+        lang === 'ar'
+          ? 'تسجيل الدخول بالبريد غير مهيأ: اضبط متغيرات Supabase أولًا'
+          : 'Email sign-in is not configured: set the Supabase environment variables first'
+      );
       return;
     }
 
@@ -194,11 +173,23 @@ export default function LoginPage() {
 
         if (error) throw error;
 
+        if (!data.session || !data.user) {
+          // Email confirmation pending: no session exists yet, so do not
+          // pretend the user is signed in.
+          setAuthSuccess(
+            lang === 'ar'
+              ? 'تم إنشاء الحساب. أكّد بريدك الإلكتروني ثم سجّل الدخول.'
+              : 'Account created. Confirm your email, then sign in.'
+          );
+          return;
+        }
+
         const newUser: UserProfile = {
-          id: data.user?.id || `u_${Date.now()}`,
-          name: name.trim() || data.user?.user_metadata?.name || email.split('@')[0],
-          email: email.trim(),
+          id: data.user.id,
+          name: name.trim() || data.user.user_metadata?.name || email.split('@')[0],
+          email: data.user.email || email.trim(),
           role: 'farmer',
+          authProvider: 'supabase',
         };
 
         handleSuccessfulAuth(newUser);
@@ -211,14 +202,17 @@ export default function LoginPage() {
 
         if (error) throw error;
 
-        if (data.user) {
+        if (data.user && data.session) {
           const loggedUser: UserProfile = {
             id: data.user.id,
-            name: data.user.user_metadata?.name || data.user.email?.split('@')[0] || (lang === 'ar' ? 'مزارع معتمد' : 'Verified Farmer'),
+            name: data.user.user_metadata?.name || data.user.email?.split('@')[0] || email.split('@')[0],
             email: data.user.email || email.trim(),
             role: 'farmer',
+            authProvider: 'supabase',
           };
           handleSuccessfulAuth(loggedUser);
+        } else {
+          throw new Error('Email not confirmed');
         }
       }
     } catch (err: any) {
@@ -246,11 +240,13 @@ export default function LoginPage() {
       className="h-[100dvh] max-h-[100dvh] w-full bg-[#F8F5EE] text-[#243023] flex flex-col justify-between p-3 sm:p-5 overflow-hidden font-sans select-none"
     >
       {/* Official Google Identity Services Script */}
-      <Script
-        src="https://accounts.google.com/gsi/client"
-        strategy="afterInteractive"
-        onLoad={initGoogleIdentity}
-      />
+      {isGoogleConfigured && (
+        <Script
+          src="https://accounts.google.com/gsi/client"
+          strategy="afterInteractive"
+          onLoad={initGoogleIdentity}
+        />
+      )}
 
       {/* Top Header */}
       <header className="w-full max-w-sm sm:max-w-md lg:max-w-lg mx-auto flex justify-between items-center shrink-0">
@@ -333,15 +329,14 @@ export default function LoginPage() {
           </div>
         )}
 
-        {/* ⚡ Instant Demo 1-Click Login Button */}
-        <button
-          type="button"
-          onClick={handleDemoLogin}
-          className="w-full py-2.5 px-4 rounded-xl bg-[#EDE6D9] hover:bg-[#E3D9C9] border border-[#384536]/15 text-[#384536] text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all active:scale-[0.98] cursor-pointer"
-        >
-          <span className="text-base">⚡</span>
-          <span>{lang === 'ar' ? 'تسجيل حكم ⚡' : 'Demo Sign In ⚡'}</span>
-        </button>
+        {/* No demo login: it must never unlock data or tools. */}
+        {!isGoogleConfigured && !isSupabaseConfigured && (
+          <p className="py-2 px-3 rounded-xl bg-[#A8382B]/10 border border-[#A8382B]/20 text-[#A8382B] text-[11px] font-semibold text-center">
+            {lang === 'ar'
+              ? 'لا توجد طريقة تسجيل دخول مهيأة بعد: اضبط Google أو Supabase في متغيرات البيئة.'
+              : 'No sign-in method is configured yet: set up Google or Supabase in the environment variables.'}
+          </p>
+        )}
 
         {/* Google Sign-In */}
         <div className="space-y-1.5 pt-0.5">
@@ -354,9 +349,13 @@ export default function LoginPage() {
             />
           </div>
           <p className="text-[10px] text-center text-[#7E907C]">
-            {lang === 'ar'
-              ? 'تسجيل سريع ومباشر بحساب Google'
-              : 'Direct one-click sign in with Google'}
+            {isGoogleConfigured
+              ? lang === 'ar'
+                ? 'تسجيل بحساب Google مع تحقق خادمي'
+                : 'Sign in with Google, verified server-side'
+              : lang === 'ar'
+                ? 'تسجيل Google غير مهيأ (NEXT_PUBLIC_GOOGLE_CLIENT_ID غير مضبوط)'
+                : 'Google sign-in is not configured (NEXT_PUBLIC_GOOGLE_CLIENT_ID is unset)'}
           </p>
         </div>
 
@@ -364,7 +363,13 @@ export default function LoginPage() {
         <div className="flex items-center gap-2.5">
           <div className="h-px flex-1 bg-[#384536]/10" />
           <span className="text-[10px] text-[#7E907C] font-bold uppercase tracking-wider">
-            {lang === 'ar' ? 'أو بالبريد عبر Supabase' : 'or with Supabase'}
+            {isSupabaseConfigured
+              ? lang === 'ar'
+                ? 'أو بالبريد عبر Supabase'
+                : 'or with Supabase'
+              : lang === 'ar'
+                ? 'البريد عبر Supabase غير مهيأ'
+                : 'Supabase email is not configured'}
           </span>
           <div className="h-px flex-1 bg-[#384536]/10" />
         </div>
@@ -428,7 +433,7 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={isLoading}
+            disabled={isLoading || !isSupabaseConfigured}
             className="w-full py-2.5 px-4 rounded-xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-md transition-all active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-2"
           >
             {isLoading ? (
