@@ -51,11 +51,55 @@ export default function CropRotationPlanner({
     }
   });
 
+  // Honest empty/error state: no invented crop, profit or soil score.
+  if (!activeStrategy || allSeasons.length === 0) {
+    return (
+      <section aria-label="Crop Rotation" className="w-full font-sans pb-12">
+        <div className="rounded-3xl bg-white border border-[#384536]/10 p-6 text-center space-y-2">
+          <h2 className="text-base font-black text-[#243023]">
+            {lang === 'ar' ? 'نتائج الدورة الزراعية غير متاحة حاليًا' : 'Crop rotation results are currently unavailable'}
+          </h2>
+          <p className="text-xs text-[#7E907C]">
+            {lang === 'ar'
+              ? 'لم يصل أي بديل مقيّم من محرك الدورة، ولا تُعرض أرقام بديلة مخترعة.'
+              : 'No evaluated alternative arrived from the rotation engine, and no substitute numbers are shown.'}
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  const strategyMeta = activeStrategy as typeof activeStrategy & {
+    simulationSource?: string;
+    verdictAr?: string;
+    verdictEn?: string;
+    topsisRank?: number;
+    alternativesEvaluated?: number;
+    baselineLabelAr?: string;
+    baselineLabelEn?: string;
+    warnings?: Array<{ code: string; messageAr: string; messageEn: string }>;
+    assumptions?: Array<{ code: string; messageAr: string; messageEn: string }>;
+    isLoss?: boolean;
+  };
+  const isLocalFallback = strategyMeta.simulationSource === 'local_fallback_simulation';
+
+  // A catalog cultivar name is not a verified certification; absence of a
+  // cultivar must never render as "certified".
+  const cultivarLabel = (season: RotationSeason | undefined): string => {
+    const cultivar = season?.selectedCultivar
+      || season?.crop.egyptianProfile?.certifiedCultivars?.[0];
+    const name = lang === 'ar' ? cultivar?.nameAr : cultivar?.nameEn;
+    if (!name) return lang === 'ar' ? 'لا صنف موثق في البيانات' : 'No verified cultivar in data';
+    const verified = (cultivar as { verificationStatus?: string } | undefined)
+      ?.verificationStatus === 'verified';
+    return verified ? name : `${name} (${lang === 'ar' ? 'غير موثق الاعتماد' : 'certification unverified'})`;
+  };
+
   const nextSeason = allSeasons[0]?.season;
-  const recommendedCropName = lang === 'ar' ? (nextSeason?.crop.nameAr || 'ذرة شامية') : (nextSeason?.crop.nameEn || 'White Maize');
-  const cultivarName = lang === 'ar'
-    ? (nextSeason?.selectedCultivar?.nameAr || nextSeason?.crop.egyptianProfile?.certifiedCultivars?.[0]?.nameAr || 'هجين معتمد')
-    : (nextSeason?.selectedCultivar?.nameEn || nextSeason?.crop.egyptianProfile?.certifiedCultivars?.[0]?.nameEn || 'Certified Hybrid');
+  const recommendedCropName = lang === 'ar'
+    ? (nextSeason?.crop.nameAr || 'غير متاح')
+    : (nextSeason?.crop.nameEn || 'Unavailable');
+  const cultivarName = cultivarLabel(nextSeason);
 
   const cropId = nextSeason?.crop.id?.toLowerCase() || '';
   const cropEmoji =
@@ -70,36 +114,54 @@ export default function CropRotationPlanner({
 
   // Accurate Agronomic Economics: Next Season & 3-Year Cumulative
   const nextSeasonEcon = activeStrategy?.economics?.seasonal_economics?.[0];
+  // No invented defaults: missing economics render as unavailable, and a
+  // loss keeps its negative sign everywhere.
   const nextSeasonProfitFeddan = nextSeasonEcon?.net_profit_per_feddan_egp
-    ?? Math.round((activeStrategy?.seasons?.[0]?.netIncomeUsdHa || 1650) * (49 / 2.38095));
+    ?? (activeStrategy?.seasons?.[0]?.netIncomeUsdHa !== undefined
+      ? Math.round(activeStrategy.seasons[0].netIncomeUsdHa * (49 / 2.38095))
+      : null);
   const cumulativeProfitFeddan = activeStrategy?.economics?.cumulative_net_profit_egp_feddan
-    ?? Math.round((activeStrategy?.totalNetProfitUsdHa || 9800) * (49 / 2.38095));
+    ?? (activeStrategy?.totalNetProfitUsdHa !== undefined
+      ? Math.round(activeStrategy.totalNetProfitUsdHa * (49 / 2.38095))
+      : null);
+  const formatSignedK = (value: number | null): string => {
+    if (value === null || !Number.isFinite(value)) return lang === 'ar' ? 'غير متاح' : 'N/A';
+    const k = Math.round(value / 1000);
+    return `${k > 0 ? '+' : ''}${k}k`;
+  };
+  const seasonProfitK = formatSignedK(nextSeasonProfitFeddan);
+  const totalProfitK = formatSignedK(cumulativeProfitFeddan);
+  const totalFarmK = cumulativeProfitFeddan === null
+    ? (lang === 'ar' ? 'غير متاح' : 'N/A')
+    : formatSignedK(cumulativeProfitFeddan * areaFeddan);
+  const isSeasonLoss = (nextSeasonProfitFeddan ?? 0) < 0;
+  const waterSavedPct = activeStrategy?.totalWaterSavedPercent ?? 0;
+  const soilHealthScore = activeStrategy?.soilHealthIndexScore ?? null;
 
-  const seasonProfitK = Math.max(1, Math.round(nextSeasonProfitFeddan / 1000));
-  const totalProfitK = Math.max(1, Math.round(cumulativeProfitFeddan / 1000));
-  const totalFarmK = Math.round((cumulativeProfitFeddan * areaFeddan) / 1000);
-  const waterSavedPct = Math.min(100, Math.max(0, activeStrategy?.totalWaterSavedPercent || 0));
-  const soilHealthScore = activeStrategy?.soilHealthIndexScore || 88;
-
-  const agronomicVerdict = lang === 'ar'
-    ? selectedStrategyId === 'water_saving'
-      ? 'أفضل خيار للصمود المائي ويوفر 35% من مياه الري بدون إجهاد للمحصول.'
-      : selectedStrategyId === 'current'
-      ? 'تكرار نفس المحصول يستنزف خصوبة الأرض ويرفع تكلفة التسميد 40%.'
-      : 'يعوّض مخزون نيتروجين الأرض، ويفكك الطبقات المنضغطة بأعلى عائد مالي.'
-    : selectedStrategyId === 'water_saving'
-    ? 'Maximizes water resilience, saving 35% irrigation with zero crop stress.'
-    : selectedStrategyId === 'current'
-    ? 'Continuous monoculture depletes soil nutrients and raises fertilizer costs.'
-    : 'Fixes bio-nitrogen, loosens subsoil compaction, and secures top profit.';
+  // Verdict from the actual evaluated result, never fixed per tab.
+  const computedVerdict = (() => {
+    const profit = activeStrategy.totalNetProfitUsdHa;
+    const hasLegume = activeStrategy.seasons?.some((s) => s.crop.family === 'fabaceae');
+    const deepRoot = activeStrategy.seasons?.some((s) => (s.crop.rootDepthMaxM || 0) >= 1.4);
+    if (lang === 'ar') {
+      return `${profit < 0 ? `خسارة تقديرية ${Math.abs(Math.round(profit)).toLocaleString()} دولار/هكتار` : `ربح تقديري ${Math.round(profit).toLocaleString()} دولار/هكتار`} عبر 3 سنوات بأسعار كتالوج غير موثقة؛ `
+        + `${waterSavedPct > 0 ? `توفير مياه ${waterSavedPct}%` : waterSavedPct < 0 ? `مياه أعلى من خط الأساس ${Math.abs(waterSavedPct)}%` : 'مياه مساوية لخط الأساس'}؛ `
+        + `مخاطر فشل نموذجية ${activeStrategy.avgFailureRiskPercent}%`
+        + `${hasLegume ? '؛ تتضمن بقوليات' : ''}${deepRoot ? '؛ تتضمن جذورًا عميقة في الكتالوج' : ''}.`;
+    }
+    return `${profit < 0 ? `Estimated loss ${Math.abs(Math.round(profit)).toLocaleString()} USD/ha` : `Estimated profit ${Math.round(profit).toLocaleString()} USD/ha`} over 3 years at unverified catalog prices; `
+      + `${waterSavedPct > 0 ? `${waterSavedPct}% water saving` : waterSavedPct < 0 ? `${Math.abs(waterSavedPct)}% more water than baseline` : 'water equal to baseline'}; `
+      + `model failure risk ${activeStrategy.avgFailureRiskPercent}%`
+      + `${hasLegume ? '; includes legumes' : ''}${deepRoot ? '; includes deep-rooted catalog crops' : ''}.`;
+  })();
+  const agronomicVerdict = (lang === 'ar' ? strategyMeta.verdictAr : strategyMeta.verdictEn)
+    || computedVerdict;
 
   // Selected season blueprint details
   const currentInspectSeason = allSeasons[selectedSeasonIdx] || allSeasons[0];
   const inspectCrop = currentInspectSeason?.season?.crop;
   const inspectProfile = inspectCrop?.egyptianProfile;
-  const inspectCultivar = lang === 'ar'
-    ? (currentInspectSeason?.season?.selectedCultivar?.nameAr || inspectProfile?.certifiedCultivars?.[0]?.nameAr || 'صنف معتمد')
-    : (currentInspectSeason?.season?.selectedCultivar?.nameEn || inspectProfile?.certifiedCultivars?.[0]?.nameEn || 'Certified Seed');
+  const inspectCultivar = cultivarLabel(currentInspectSeason?.season);
   const inspectCropName = lang === 'ar' ? (inspectCrop?.nameAr || 'محصول الحقل') : (inspectCrop?.nameEn || 'Crop');
 
   const handleAskAgronomist = (customCropName?: string, customCultivar?: string) => {
@@ -131,7 +193,9 @@ export default function CropRotationPlanner({
               </span>
             </div>
             <p className="text-xs text-[#7E907C] mt-0.5">
-              {lang === 'ar' ? 'خطط تعاقب المحاصيل المحسوبة بناءً على أرصاد ناسا وخصائص تربتك' : 'Succession plans modeled from NASA observations & soil state'}
+              {isLocalFallback
+                ? (lang === 'ar' ? 'محاكاة محلية تقريبية في المتصفح — محرك Python غير متاح، والنتائج غير معايرة ميدانيًا' : 'Approximate local browser simulation — Python engine unavailable, results not field-calibrated')
+                : (lang === 'ar' ? 'محاكاة نموذجية بمدخلات كتالوج غير معايرة ميدانيًا؛ ليست قياسًا ولا تحققًا ميدانيًا' : 'Model simulation from uncalibrated catalog inputs; not a measurement or field validation')}
             </p>
           </div>
 
@@ -220,6 +284,25 @@ export default function CropRotationPlanner({
         )}
       </div>
 
+      {(isLocalFallback || (strategyMeta.warnings?.length || 0) > 0 || (strategyMeta.assumptions?.length || 0) > 0) && (
+        <div className="rounded-2xl border border-amber-600/30 bg-amber-50 p-3.5 text-xs leading-relaxed text-[#576855] space-y-1">
+          <p className="font-bold text-[#243023]">
+            {isLocalFallback
+              ? (lang === 'ar' ? 'تنبيه مصدر النتائج: محاكاة محلية تقريبية، ليست مخرجات محرك Python.' : 'Source notice: approximate local simulation, not Python engine output.')
+              : (lang === 'ar' ? 'حدود النتيجة وافتراضاتها:' : 'Result limits and assumptions:')}
+          </p>
+          {(strategyMeta.assumptions || []).slice(0, 3).map((a) => (
+            <p key={a.code}>• {lang === 'ar' ? a.messageAr : a.messageEn}</p>
+          ))}
+          {(strategyMeta.warnings || []).slice(0, 3).map((w, i) => (
+            <p key={`${w.code}-${i}`}>• {lang === 'ar' ? w.messageAr : w.messageEn}</p>
+          ))}
+          {strategyMeta.baselineLabelAr && (
+            <p>• {lang === 'ar' ? `خط أساس المياه: ${strategyMeta.baselineLabelAr}` : `Water baseline: ${strategyMeta.baselineLabelEn}`}</p>
+          )}
+        </div>
+      )}
+
       {/* =========================================================================
           2. HERO RECOMMENDATION CARD: BEAUTIFUL, CLEAN & AIRY
          ========================================================================= */}
@@ -261,41 +344,47 @@ export default function CropRotationPlanner({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 lg:gap-6 pt-2">
           
           <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">
-            <span className="text-xs lg:text-sm font-bold text-[#576855] block">💰 {lang === 'ar' ? 'صافي ربح العروة' : 'Next Season Profit'}</span>
-            <div className="text-2xl sm:text-3xl lg:text-4xl font-black font-mono text-[#2F6E3E]">
-              +{seasonProfitK}k
+            <span className="text-xs lg:text-sm font-bold text-[#576855] block">💰 {lang === 'ar' ? (isSeasonLoss ? 'صافي خسارة العروة (تقديري)' : 'صافي ربح العروة (تقديري)') : (isSeasonLoss ? 'Next Season Loss (est.)' : 'Next Season Profit (est.)')}</span>
+            <div className={`text-2xl sm:text-3xl lg:text-4xl font-black font-mono ${isSeasonLoss ? 'text-[#A8382B]' : 'text-[#2F6E3E]'}`}>
+              {seasonProfitK}
               <span className="text-xs lg:text-sm font-sans font-bold text-[#576855] mr-1.5 rtl:mr-1.5 rtl:ml-0">
                 {lang === 'ar' ? 'ج/فدان' : 'EGP/fed'}
               </span>
             </div>
             <p className="text-[11px] lg:text-xs text-[#7E907C] font-medium">
-              {lang === 'ar' ? `إجمالي ٣ سنوات: ~${totalProfitK}k ج/ف (~${totalFarmK} ألف ج للمزرعة)` : `3-Yr Total: ~${totalProfitK}k/fed (~${totalFarmK}k farm)`}
+              {lang === 'ar' ? `إجمالي ٣ سنوات: ${totalProfitK} ج/ف (${totalFarmK} للمزرعة) بأسعار كتالوج غير موثقة` : `3-Yr Total: ${totalProfitK}/fed (${totalFarmK} farm) at unverified catalog prices`}
             </p>
           </div>
 
           <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">
             <span className="text-xs lg:text-sm font-bold text-[#576855] block">💧 {lang === 'ar' ? 'ترشيد المياه' : 'Water Saved'}</span>
-            <div className="text-2xl sm:text-3xl lg:text-4xl font-black font-mono text-[#384536]">
-              {waterSavedPct > 0 ? (lang === 'ar' ? `وفر ${waterSavedPct}%` : `Save ${waterSavedPct}%`) : (lang === 'ar' ? 'معتاد' : 'Standard')}
+            <div className={`text-2xl sm:text-3xl lg:text-4xl font-black font-mono ${waterSavedPct < 0 ? 'text-[#A8382B]' : 'text-[#384536]'}`}>
+              {waterSavedPct > 0
+                ? (lang === 'ar' ? `وفر ${waterSavedPct}%` : `Save ${waterSavedPct}%`)
+                : waterSavedPct < 0
+                ? (lang === 'ar' ? `أعلى ${Math.abs(waterSavedPct)}%` : `${Math.abs(waterSavedPct)}% more`)
+                : (lang === 'ar' ? 'مساوٍ للأساس' : 'Equal to baseline')}
             </div>
             <p className="text-[11px] lg:text-xs text-[#7E907C] font-medium">
-              {waterSavedPct > 0 ? (lang === 'ar' ? `وفر ${activeStrategy?.totalWaterSavedM3Feddan || 750} م³/فدان` : `Saves ${activeStrategy?.totalWaterSavedM3Feddan || 750} m³/fed`) : (lang === 'ar' ? 'استهلاك طبيعي' : 'Baseline')}
+              {lang === 'ar'
+                ? `${activeStrategy.totalWaterSavedM3Feddan.toLocaleString()} م³/فدان مقابل خط الأساس المعلن`
+                : `${activeStrategy.totalWaterSavedM3Feddan.toLocaleString()} m³/fed vs the declared baseline`}
             </p>
           </div>
 
           <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">
             <span className="text-xs lg:text-sm font-bold text-[#576855] block">🌱 {lang === 'ar' ? 'مؤشر خصوبة التربة' : 'Soil Health'}</span>
             <div className="text-2xl sm:text-3xl lg:text-4xl font-black font-mono text-[#384536]">
-              {soilHealthScore}%
+              {soilHealthScore === null ? (lang === 'ar' ? 'غير متاح' : 'N/A') : `${soilHealthScore}%`}
             </div>
             <p className="text-[11px] lg:text-xs text-[#7E907C] font-medium">
-              {lang === 'ar' ? 'تفكيك الكتمة وزيادة الخصوبة' : 'Soil aeration & bio-N'}
+              {lang === 'ar' ? 'مؤشر نموذجي غير معاير من خصائص الدورة' : 'Uncalibrated model index from rotation properties'}
             </p>
           </div>
 
         </div>
 
-        {/* CTAs: Consult Advisor + NASA Math */}
+        {/* CTAs: Consult Advisor + TOPSIS */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
           <button
             onClick={() => handleAskAgronomist()}
@@ -310,10 +399,10 @@ export default function CropRotationPlanner({
             <button
               onClick={() => onOpenScienceModal('topsis')}
               className="py-3.5 px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E3D9C9] text-[#384536] text-xs font-bold transition-all flex items-center justify-center gap-1.5 active:scale-95 shadow-xs"
-              title={lang === 'ar' ? 'النموذج الرياضي TOPSIS' : 'TOPSIS Model'}
+              title={lang === 'ar' ? 'ترتيب TOPSIS للبدائل المقيمة' : 'TOPSIS ranking of evaluated alternatives'}
             >
               <span>🔬</span>
-              <span>{lang === 'ar' ? 'نموذج ناسا' : 'NASA Math'}</span>
+              <span>{lang === 'ar' ? 'ترتيب TOPSIS' : 'TOPSIS Rank'}</span>
             </button>
           )}
         </div>
@@ -335,7 +424,11 @@ export default function CropRotationPlanner({
             </p>
           </div>
           <span className="text-[11px] lg:text-xs font-bold text-[#384536] bg-[#EDE6D9] px-3 py-1 rounded-full self-start sm:self-auto">
-            {lang === 'ar' ? 'مبني على خوارزمية TOPSIS' : 'TOPSIS Engine'}
+            {strategyMeta.topsisRank && strategyMeta.alternativesEvaluated
+              ? (lang === 'ar'
+                ? `ترتيب TOPSIS: ${strategyMeta.topsisRank} من ${strategyMeta.alternativesEvaluated} بديلًا مقيّمًا`
+                : `TOPSIS rank ${strategyMeta.topsisRank} of ${strategyMeta.alternativesEvaluated} evaluated alternatives`)
+              : (lang === 'ar' ? 'ترتيب TOPSIS للبدائل المقيمة' : 'TOPSIS ranking of evaluated alternatives')}
           </span>
         </div>
 
@@ -362,8 +455,8 @@ export default function CropRotationPlanner({
                   <span className="px-2.5 py-0.5 rounded-lg text-[10px] lg:text-xs bg-[#384536] text-[#FAF7F2]">
                     {lang === 'ar' ? `السنة ${yr.year}` : `Year ${yr.year}`}
                   </span>
-                  <span className="font-mono text-[#2F6E3E] text-xs lg:text-sm font-black">
-                    +{Math.round((yr.netIncomeUsdHa || 1600) * (49 / 2.38095) / 1000)}k {lang === 'ar' ? 'ج/ف/سنة' : 'EGP/fed/yr'}
+                  <span className={`font-mono text-xs lg:text-sm font-black ${yr.netIncomeUsdHa < 0 ? 'text-[#A8382B]' : 'text-[#2F6E3E]'}`}>
+                    {formatSignedK(Math.round(yr.netIncomeUsdHa * (49 / 2.38095)))} {lang === 'ar' ? 'ج/ف/سنة تقديري' : 'EGP/fed/yr est.'}
                   </span>
                 </div>
 
@@ -442,12 +535,12 @@ export default function CropRotationPlanner({
               <div className="p-3.5 lg:p-4 rounded-xl lg:rounded-2xl bg-white border border-[#384536]/10 space-y-1 lg:space-y-1.5">
                 <span className="text-[10px] lg:text-xs font-bold text-[#7E907C] block">📅 {lang === 'ar' ? 'ميعاد الزراعة' : 'Sowing Window'}</span>
                 <span className="font-bold text-[#243023] block leading-tight text-xs lg:text-sm">
-                  {lang === 'ar' ? (inspectProfile?.sowingWindows?.deltaAr || 'منتصف الموسم') : (inspectProfile?.sowingWindows?.optimalRangeEn || 'Mid Season')}
+                  {lang === 'ar' ? (inspectProfile?.sowingWindows?.deltaAr || 'غير متوفر في البيانات') : (inspectProfile?.sowingWindows?.optimalRangeEn || 'Not in data')}
                 </span>
               </div>
 
               <div className="p-3.5 lg:p-4 rounded-xl lg:rounded-2xl bg-white border border-[#384536]/10 space-y-1 lg:space-y-1.5">
-                <span className="text-[10px] lg:text-xs font-bold text-[#7E907C] block">🌾 {lang === 'ar' ? 'أفضل صنف معتمد' : 'Certified Seeds'}</span>
+                <span className="text-[10px] lg:text-xs font-bold text-[#7E907C] block">🌾 {lang === 'ar' ? 'الصنف في الكتالوج' : 'Catalog Cultivar'}</span>
                 <span className="font-bold text-[#384536] block leading-tight text-xs lg:text-sm">
                   {inspectCultivar}
                 </span>
@@ -456,7 +549,7 @@ export default function CropRotationPlanner({
               <div className="p-3.5 lg:p-4 rounded-xl lg:rounded-2xl bg-white border border-[#384536]/10 space-y-1 lg:space-y-1.5">
                 <span className="text-[10px] lg:text-xs font-bold text-[#7E907C] block">💧 {lang === 'ar' ? 'المقنن المائي' : 'Water Need'}</span>
                 <span className="font-bold text-[#243023] block leading-tight text-xs lg:text-sm">
-                  ~{currentInspectSeason.season ? Math.round(currentInspectSeason.season.seasonalWaterNeedM3Ha / 2.38) : 2400} {lang === 'ar' ? 'م³/فدان' : 'm³/fed'}
+                  {currentInspectSeason.season ? `~${Math.round(currentInspectSeason.season.seasonalWaterNeedM3Ha / 2.38).toLocaleString()} ${lang === 'ar' ? 'م³/فدان (كتالوج)' : 'm³/fed (catalog)'}` : (lang === 'ar' ? 'غير متاح' : 'Unavailable')}
                 </span>
               </div>
 
@@ -467,10 +560,23 @@ export default function CropRotationPlanner({
                     ? `+${currentInspectSeason.season.soilNitrogenDeltaKgHa} ${lang === 'ar' ? 'كجم N/هكتار' : 'kg N/ha'}`
                     : currentInspectSeason.season?.ureaBagsSavedPerFeddan && currentInspectSeason.season.ureaBagsSavedPerFeddan > 0
                     ? (lang === 'ar' ? `وفر ${currentInspectSeason.season.ureaBagsSavedPerFeddan} شيكارة يوريا` : `Saves ${currentInspectSeason.season.ureaBagsSavedPerFeddan} urea bags`)
-                    : (lang === 'ar' ? 'وفر تسميدي متوازن' : 'Balanced Fertility')}
+                    : (lang === 'ar' ? 'لا رصيد نيتروجين محسوب' : 'No N credit computed')}
                 </span>
               </div>
             </div>
+
+            {(() => {
+              const guidance = (currentInspectSeason.season as unknown as {
+                fertilizerGuidance?: { noteAr?: string; noteEn?: string; requiresSoilAnalysis?: boolean };
+              })?.fertilizerGuidance;
+              if (!guidance) return null;
+              return (
+                <p className="text-xs text-[#576855] bg-amber-50 p-2.5 rounded-xl border border-amber-600/20 leading-relaxed">
+                  <span className="font-bold text-[#243023]">🧪 {lang === 'ar' ? 'الأسمدة (إرشادي):' : 'Fertilizer (advisory):'}</span>{' '}
+                  {lang === 'ar' ? guidance.noteAr : guidance.noteEn}
+                </p>
+              );
+            })()}
 
             {/* Transition Reason callout */}
             {currentInspectSeason.season?.transitionReasonAr && (
