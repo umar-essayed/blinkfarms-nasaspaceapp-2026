@@ -119,35 +119,33 @@ export default function SettingsPage() {
     router.push('/');
   };
 
-  const section = 'bf-card p-4 sm:p-5 space-y-3';
-  const h2 = 'font-black text-ink text-base';
+  const section = 'border-t border-ink/10 pt-6 space-y-3';
+  const h2 = 'font-bold text-base';
 
   return (
-    <div dir={ar ? 'rtl' : 'ltr'} className="bf-ledger-bg min-h-dvh pb-24 md:pb-10">
+    <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-paper text-ink pb-24 md:pb-10">
       <AppHeader active="settings" lang={lang} onToggleLang={toggleLang} />
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 space-y-4">
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
         <div>
-          <h1 className="text-2xl font-black text-ink">{ar ? 'الإعدادات' : 'Settings'}</h1>
+          <h1 className="text-2xl font-bold">{ar ? 'الإعدادات' : 'Settings'}</h1>
           <p className="mt-1 text-sm text-muted">
-            {ar
-              ? 'التفضيلات وبيانات الحقل محفوظة على الجهاز ده حاليًا، مش متزامنة على خادم.'
-              : 'Preferences and field data are stored on this device for now, not synced to a server.'}
+            {ar ? 'كل حاجة هنا محفوظة على الجهاز ده حاليًا.' : 'Everything here is stored on this device for now.'}
           </p>
         </div>
 
-        {notice && <p className="bf-card px-4 py-3 text-sm font-bold text-leaf" role="status">{notice}</p>}
+        {notice && <p className="text-sm font-bold text-leaf" role="status">{notice}</p>}
 
         <section className={section} aria-labelledby="acc">
           <h2 id="acc" className={h2}>{ar ? 'الحساب' : 'Account'}</h2>
-          <dl className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+          <dl className="divide-y divide-ink/10 text-sm">
             {[
               [ar ? 'الاسم' : 'Name', profile?.name || (ar ? 'غير مسجل' : 'Not recorded')],
               [ar ? 'البريد' : 'Email', profile?.email || (ar ? 'غير مسجل' : 'Not recorded')],
               [ar ? 'طريقة الدخول' : 'Sign-in method', profile?.authProvider === 'google' ? 'Google' : 'Supabase'],
             ].map(([k, v]) => (
-              <div key={k} className="bf-panel px-3 py-2">
-                <dt className="bf-label">{k}</dt>
-                <dd className="font-bold text-ink mt-0.5 break-all">{v}</dd>
+              <div key={k} className="py-2.5 flex items-baseline justify-between gap-3">
+                <dt className="text-muted shrink-0">{k}</dt>
+                <dd className="font-bold break-all text-end">{v}</dd>
               </div>
             ))}
           </dl>
@@ -159,7 +157,7 @@ export default function SettingsPage() {
         <section className={section} aria-labelledby="pref">
           <h2 id="pref" className={h2}>{ar ? 'التفضيلات والإعداد' : 'Preferences & setup'}</h2>
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-sm font-bold text-ink">{ar ? 'اللغة' : 'Language'}</span>
+            <span className="text-sm font-bold">{ar ? 'اللغة' : 'Language'}</span>
             <div className="flex gap-1.5" role="group" aria-label={ar ? 'اللغة' : 'Language'}>
               {(['ar', 'en'] as const).map((l) => (
                 <button
@@ -176,7 +174,7 @@ export default function SettingsPage() {
             </div>
           </div>
           <div>
-            <span className="text-sm font-bold text-ink block mb-2">{ar ? 'هدفك الأساسي' : 'Your main goal'}</span>
+            <span className="text-sm font-bold block mb-2">{ar ? 'هدفك الأساسي' : 'Your main goal'}</span>
             <div className="flex gap-1.5 flex-wrap" role="radiogroup" aria-label={ar ? 'هدفك الأساسي' : 'Your main goal'}>
               {(Object.keys(GOAL_LABELS) as UserGoal[]).map((g) => (
                 <button
@@ -197,7 +195,7 @@ export default function SettingsPage() {
           </div>
           <div className="flex items-center justify-between gap-3 flex-wrap border-t border-ink/10 pt-3">
             <div>
-              <span className="text-sm font-bold text-ink block">{ar ? 'التعريف الأولي' : 'Onboarding'}</span>
+              <span className="text-sm font-bold block">{ar ? 'التعريف الأولي' : 'Onboarding'}</span>
               <span className="text-xs text-muted">{onboardingLabel}</span>
             </div>
             <Link href="/onboarding" className="bf-btn bf-btn-ghost text-xs !py-2">
@@ -212,14 +210,14 @@ export default function SettingsPage() {
           <h2 id="src" className={h2}>{ar ? 'مصادر البيانات وحالتها' : 'Data sources & state'}</h2>
           <ul className="divide-y divide-ink/10 text-sm">
             <li className="py-2.5 flex items-center justify-between gap-3 flex-wrap">
-              <span className="font-bold text-ink">{ar ? 'محرك الحساب' : 'Calculation engine'}</span>
+              <span className="font-bold">{ar ? 'محرك الحساب' : 'Calculation engine'}</span>
               {engine.kind === 'checking' ? (
-                <span className="bf-chip" role="status">{ar ? 'جاري الفحص…' : 'Checking…'}</span>
+                <span className="text-xs font-bold text-muted" role="status">{ar ? 'جاري الفحص…' : 'Checking…'}</span>
               ) : engine.kind === 'ok' ? (
-                <span className="bf-chip bf-chip-ok">{ar ? `بيرد — اتفحص ${engine.at}` : `Responding — checked ${engine.at}`}</span>
+                <span className="text-xs font-bold text-leaf">{ar ? `بيرد — اتفحص ${engine.at}` : `Responding — checked ${engine.at}`}</span>
               ) : (
                 <span className="flex items-center gap-2">
-                  <span className="bf-chip bf-chip-danger">{ar ? `مش بيرد — اتفحص ${engine.at}` : `Not responding — checked ${engine.at}`}</span>
+                  <span className="text-xs font-bold text-clay">{ar ? `مش بيرد — اتفحص ${engine.at}` : `Not responding — checked ${engine.at}`}</span>
                   <button type="button" className="bf-btn bf-btn-ghost !py-1 !px-3 text-xs" onClick={() => void checkEngine()}>
                     {ar ? 'افحص تاني' : 'Check again'}
                   </button>
@@ -231,27 +229,25 @@ export default function SettingsPage() {
               [ar ? 'دخول Google' : 'Google sign-in', googleConfigured],
             ].map(([label, ok]) => (
               <li key={label as string} className="py-2.5 flex items-center justify-between gap-3">
-                <span className="font-bold text-ink">{label as string}</span>
-                <span className={`bf-chip ${ok ? 'bf-chip-ok' : 'bf-chip-warn'}`}>
+                <span className="font-bold">{label as string}</span>
+                <span className={`text-xs font-bold ${ok ? 'text-leaf' : 'text-wheat'}`}>
                   {ok ? (ar ? 'مهيأ' : 'Configured') : ar ? 'غير مهيأ' : 'Not configured'}
                 </span>
               </li>
             ))}
             {[
-              ['NASA POWER', ar ? 'طقس يومي متأخر أيام' : 'Daily weather, days late', 'bf-chip-info'],
-              ['Esri World Imagery', ar ? 'تاريخ الصورة غير معروف' : 'Imagery date unknown', 'bf-chip-warn'],
-              ['SMAP / ECOSTRESS', ar ? 'غير مهيأة — لا أرقام منها' : 'Not configured — no numbers', 'bf-chip-danger'],
-            ].map(([name, state, chip]) => (
+              ['NASA POWER', ar ? 'طقس يومي متأخر أيام' : 'Daily weather, days late'],
+              ['Esri World Imagery', ar ? 'تاريخ الصورة غير معروف' : 'Imagery date unknown'],
+              ['SMAP / ECOSTRESS', ar ? 'غير مهيأة — لا أرقام منها' : 'Not configured — no numbers'],
+            ].map(([name, state]) => (
               <li key={name} className="py-2.5 flex items-center justify-between gap-3">
-                <span className="font-bold text-ink" dir="auto">{name}</span>
-                <span className={`bf-chip ${chip}`}>{state}</span>
+                <span className="font-bold" dir="auto">{name}</span>
+                <span className="text-xs font-bold text-muted text-end">{state}</span>
               </li>
             ))}
           </ul>
-          <p className="text-[11px] text-muted leading-relaxed">
-            {ar
-              ? '«مهيأ» معناها متغيرات الواجهة مضبوطة، مش إثبات إن الخدمة شغالة — فحص المحرك فوق هو الفحص الحي الوحيد هنا.'
-              : '“Configured” means the UI variables are set, not proof the service works — the engine check above is the only live check here.'}
+          <p className="bf-caption">
+            {ar ? '«مهيأ» يعني المتغيرات مضبوطة، مش إثبات إن الخدمة شغالة.' : '\u201cConfigured\u201d means variables are set, not proof the service works.'}
           </p>
         </section>
 
@@ -265,7 +261,7 @@ export default function SettingsPage() {
             ] as [string, string, string, boolean][]
           ).map(([id, label, value, has]) => (
             <div key={id} className="flex items-center justify-between gap-3 flex-wrap border-b border-ink/10 pb-3 last:border-0 last:pb-0">
-              <span className="text-sm font-bold text-ink">
+              <span className="text-sm font-bold">
                 {label} <span className="text-muted font-bold">· {value}</span>
               </span>
               {confirmClear === id ? (
@@ -289,16 +285,14 @@ export default function SettingsPage() {
               )}
             </div>
           ))}
-          <p className="text-[11px] text-muted">
-            {ar ? 'المسح نهائي على الجهاز ده؛ مفيش نسخة خادم ترجع منها.' : 'Clearing is final on this device; there is no server copy.'}
+          <p className="bf-caption">
+            {ar ? 'المسح نهائي؛ مفيش نسخة خادم.' : 'Clearing is final; there is no server copy.'}
           </p>
         </section>
 
-        <p className="text-[11px] text-muted leading-relaxed pb-2">
-          {ar
-            ? 'BlinkFarms نموذج أولي لدعم القرار. حدود المنتج ومصادره موثقة في الصفحة الرئيسية.'
-            : 'BlinkFarms is a prototype decision-support tool. Its limits and sources are documented on the home page.'}{' '}
-          <Link href="/#limits" className="font-black text-canal underline">
+        <p className="bf-caption pb-2">
+          {ar ? 'BlinkFarms نموذج أولي لدعم القرار.' : 'BlinkFarms is a prototype decision-support tool.'}{' '}
+          <Link href="/#limits" className="font-bold underline underline-offset-4">
             {ar ? 'حدود المنتج' : 'Product limits'}
           </Link>
         </p>

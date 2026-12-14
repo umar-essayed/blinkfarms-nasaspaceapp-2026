@@ -38,12 +38,9 @@ import { supabase } from '@/lib/supabaseClient';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
 import ProfileModal from '@/components/ProfileModal';
-import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import { UserProfile } from '@/components/AuthGateway';
-import FarmerMorningVitals from '@/components/FarmerMorningVitals';
-import NasaWeatherCard from '@/components/NasaWeatherCard';
-import DroughtThreatGauge from '@/components/DroughtThreatGauge';
 import CropRotationPlanner from '@/components/CropRotationPlanner';
+import LiveDataList from '@/components/LiveDataList';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
 import {
   LightningIcon,
@@ -57,7 +54,7 @@ const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   ssr: false,
   loading: () => (
     <div
-      className="bf-card w-full aspect-[16/10] min-h-[240px] max-h-[520px] flex flex-col items-center justify-center gap-2 p-4"
+      className="w-full aspect-[16/10] min-h-[240px] max-h-[520px] flex flex-col items-center justify-center gap-2 border-y border-[var(--bf-border)]"
       role="status"
       aria-busy="true"
     >
@@ -125,7 +122,7 @@ export default function BlinkFarmsApp() {
   }>({ isOpen: false, tab: 'diagnostic', targetMetric: 'health' });
 
   // ---- Field data state: null means unavailable, never a default number.
-  const [weatherObs, setWeatherObs] = useState<DailyWeatherObservation | null>(null);
+  const [weatherObs] = useState<DailyWeatherObservation | null>(null);
   const [liveTelemetry, setLiveTelemetry] = useState<FlashDroughtTelemetry | null>(null);
   const [serverVitals, setServerVitals] = useState<UnifiedFarmVitals | null>(null);
   const [liveStrategies, setLiveStrategies] = useState<RotationStrategy[] | null>(null);
@@ -139,7 +136,6 @@ export default function BlinkFarmsApp() {
     setLiveTelemetry(null);
     setServerVitals(null);
     setLiveStrategies(null);
-    setWeatherObs(null);
     setTelemetryStatus('loading');
     setSimulationStatus('loading');
     setScienceModalConfig((prev) => ({ ...prev, isOpen: false }));
@@ -219,7 +215,9 @@ export default function BlinkFarmsApp() {
 
     const savedPresetId = localStorage.getItem('blinkfarms_selected_preset');
     if (!savedPresetId) {
-      setAppStep('farm_setup');
+      // No setup modal on entry: land on the dashboard (labelled sample
+      // field); farm setup opens only when the user asks for it.
+      setAppStep('dashboard');
     } else {
       setSelectedPresetId(savedPresetId);
       const matched = DEMO_FIELDS.find((p) => p.id === savedPresetId);
@@ -607,10 +605,10 @@ export default function BlinkFarmsApp() {
       type="button"
       onClick={() => setActiveTab(tab)}
       aria-current={activeTab === tab ? 'page' : undefined}
-      className={`px-3 py-1.5 rounded-[10px] flex items-center gap-1.5 text-xs font-black border ${
+      className={`px-2 py-2 flex items-center gap-1.5 text-sm font-black border-b-2 ${
         activeTab === tab
-          ? 'bg-ink text-paper border-ink'
-          : 'text-muted border-transparent hover:text-ink'
+          ? 'text-[var(--bf-primary)] border-[var(--bf-primary)]'
+          : 'text-[var(--bf-text-2)] border-transparent hover:text-[var(--bf-text)]'
       }`}
     >
       {icon}
@@ -625,12 +623,54 @@ export default function BlinkFarmsApp() {
     onboarding: readOnboarding(),
     hasCustomField: readCustomField().kind === 'ok',
   });
+  const missingSetup = checklist.items.filter((item) => !item.done);
+  const setupLabel = (id: string) =>
+    id === 'account'
+      ? lang === 'ar' ? 'الحساب' : 'Account'
+      : id === 'onboarding'
+        ? lang === 'ar' ? 'التعريف الأولي' : 'Onboarding'
+        : lang === 'ar' ? 'رسم حدود الحقل' : 'Draw field boundary';
+
+  // The one decision, first. Derived only from real vitals; when the engine
+  // has no honest data the decision says so and offers one action: retry.
+  const ar = lang === 'ar';
+  const urgency = unifiedVitals?.irrigationPrescription.urgencyLevel;
+  const decisionTitle =
+    telemetryStatus === 'loading'
+      ? ar ? 'بنقرأ بيانات الحقل…' : 'Reading field data…'
+      : !unifiedVitals
+        ? ar ? 'مفيش قرار النهاردة' : 'No decision today'
+        : urgency === 'emergency_quenching'
+          ? ar ? 'اسقِ دلوقتي' : 'Irrigate now'
+          : urgency === 'early_deficit_replenish'
+            ? ar ? 'قرّب معاد الري' : 'Bring irrigation forward'
+            : ar ? 'الري على معاده' : 'Irrigation is on schedule';
+  const decisionLine =
+    telemetryStatus === 'loading'
+      ? displayFieldName
+      : !unifiedVitals
+        ? telemetryStatus === 'degraded'
+          ? ar ? 'البيانات اللي وصلت ناقصة، فمش هنخترع رقم.' : 'The data that arrived is incomplete, so no invented number.'
+          : ar ? 'المحرك مش بيرد، فمش هنخترع رقم.' : 'The engine is not responding, so no invented number.'
+        : `${displayFieldName}${selectedPresetId !== 'custom' ? (ar ? ' · حقل عينة' : ' · sample field') : ''} · ${currentAreaFeddan} ${ar ? 'فدان' : 'feddan'}`;
+  const statusPill =
+    telemetryStatus === 'ready'
+      ? ar ? 'بيانات حقيقية' : 'Real data'
+      : telemetryStatus === 'loading'
+        ? ar ? 'بيتحمّل' : 'Loading'
+        : telemetryStatus === 'degraded'
+          ? ar ? 'بيانات ناقصة' : 'Incomplete data'
+          : ar ? 'المحرك مش بيرد' : 'Engine down';
 
   return (
-    <div dir={dirFor(lang)} className="bf-ledger-bg min-h-screen w-full max-w-full overflow-x-hidden pb-24 md:pb-10">
+    <div
+      dir={dirFor(lang)}
+      className="min-h-screen w-full max-w-full overflow-x-hidden bg-[var(--bf-surface)] text-[var(--bf-text)] pb-24 md:pb-10"
+      style={{ fontFamily: "'Cairo', 'IBM Plex Sans Arabic', Tajawal, sans-serif" }}
+    >
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[6000] focus:bg-ink focus:text-paper focus:px-3 focus:py-2 focus:rounded-lg text-sm font-bold"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[6000] focus:bg-[var(--bf-primary)] focus:text-white focus:px-3 focus:py-2 text-sm font-bold"
       >
         {d.skipToContent}
       </a>
@@ -661,251 +701,205 @@ export default function BlinkFarmsApp() {
         onOpenFarmSetup={() => setAppStep('farm_setup')}
       />
 
-      <header className="sticky top-0 z-40 bg-paper/95 border-b-2 border-ink/15 w-full">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <header className="sticky top-0 z-40 bg-[var(--bf-surface)]/95 border-b border-[var(--bf-border)] w-full">
+        <div className="max-w-3xl mx-auto px-4 flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab('radar')}
-            className="flex items-center gap-2 shrink-0"
+            className="flex items-center gap-2 shrink-0 py-2"
             aria-label="BlinkFarms"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.svg" alt="" className="w-9 h-9 rounded-[10px]" />
-            <span className="text-start leading-none">
-              <span className="block text-base font-black tracking-tight text-ink">
-                BlinkFarms
-              </span>
-              <span className="hidden lg:block text-[10px] font-bold text-muted mt-0.5">
-                {d.tagline}
-              </span>
+            <img src="/logo.png" alt="" className="w-8 h-8 shrink-0" />
+            <span className="hidden sm:block text-base font-black tracking-tight">
+              BlinkFarms
             </span>
           </button>
 
-          <div className="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 lg:max-w-md flex items-center gap-1.5 bg-paper-2 border-[1.5px] border-ink/20 rounded-[12px] p-1">
-            <label htmlFor="field-picker" className="sr-only">
-              {d.fieldLabel}
-            </label>
-            <select
-              id="field-picker"
-              value={selectedPresetId}
-              onChange={(e) => {
-                if (e.target.value === 'open_setup') {
-                  setAppStep('farm_setup');
-                } else {
-                  const p = DEMO_FIELDS.find((f) => f.id === e.target.value);
-                  if (p) handleSelectPreset(p);
-                }
-              }}
-              className="bg-transparent text-[13px] font-black text-ink px-2 py-1.5 cursor-pointer truncate min-w-0 flex-1"
-            >
-              {selectedPresetId === 'custom' && (
-                <option value="custom">{displayFieldName}</option>
-              )}
-              {DEMO_FIELDS.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {(lang === 'ar' ? f.nameAr : f.nameEn) +
-                    (lang === 'ar' ? ' · عينة' : ' · sample')}
-                </option>
-              ))}
-              <option value="open_setup">+ {d.changeField}</option>
-            </select>
-            <button
-              type="button"
-              onClick={handleLocateMe}
-              aria-label={d.gpsLocate}
-              title={d.gpsLocate}
-              className="shrink-0 w-8 h-8 rounded-[9px] bg-paper-card border border-ink/20 text-canal flex items-center justify-center"
-            >
-              <MapPinIcon className="w-4 h-4" />
-            </button>
-          </div>
-
-          <nav
-            aria-label={d.mainNav}
-            className="order-2 lg:order-3 hidden md:flex items-center gap-1 bg-paper-2 border-[1.5px] border-ink/15 rounded-[12px] p-1 shrink-0 ms-auto lg:ms-0"
+          <label htmlFor="field-picker" className="sr-only">
+            {d.fieldLabel}
+          </label>
+          <select
+            id="field-picker"
+            value={selectedPresetId}
+            onChange={(e) => {
+              if (e.target.value === 'open_setup') {
+                setAppStep('farm_setup');
+              } else {
+                const p = DEMO_FIELDS.find((f) => f.id === e.target.value);
+                if (p) handleSelectPreset(p);
+              }
+            }}
+            className="bg-transparent text-[13px] font-black px-1 py-2 cursor-pointer truncate min-w-0 flex-1"
           >
-            {navButton('radar', d.tabRadar, <LightningIcon className="w-4 h-4" />)}
-            {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
-            <Link
-              href="/chat"
-              className="px-3 py-1.5 rounded-[10px] flex items-center gap-1.5 text-xs font-black text-muted hover:text-ink"
-            >
-              <MessageCircleIcon className="w-4 h-4" />
-              <span>{d.tabChat}</span>
-            </Link>
-            <Link href="/fields" className="px-3 py-1.5 rounded-[10px] text-xs font-black text-muted hover:text-ink">
-              {lang === 'ar' ? 'حقولي' : 'Fields'}
-            </Link>
-            <Link href="/settings" className="px-3 py-1.5 rounded-[10px] text-xs font-black text-muted hover:text-ink">
-              {lang === 'ar' ? 'الإعدادات' : 'Settings'}
-            </Link>
-          </nav>
+            {selectedPresetId === 'custom' && (
+              <option value="custom">{displayFieldName}</option>
+            )}
+            {DEMO_FIELDS.map((f) => (
+              <option key={f.id} value={f.id}>
+                {(lang === 'ar' ? f.nameAr : f.nameEn) +
+                  (lang === 'ar' ? ' · عينة' : ' · sample')}
+              </option>
+            ))}
+            <option value="open_setup">+ {d.changeField}</option>
+          </select>
 
-          <div className="order-2 lg:order-4 flex items-center gap-2 shrink-0 ms-auto md:ms-0">
-            <button
-              type="button"
-              onClick={() => setIsProfileModalOpen(true)}
-              aria-label={d.profile}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-paper-2 border-[1.5px] border-ink/15 text-xs font-black text-ink"
-            >
-              <UserIcon className="w-4 h-4" size={16} />
-              <span className="hidden sm:inline max-w-[90px] truncate">
-                {currentUser?.name ? currentUser.name.split(' ')[0] : d.profile}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleLang}
-              className="px-3 py-1.5 rounded-[10px] bg-ink text-paper text-xs font-black shadow-stamp-sm"
-            >
-              {d.languageToggle}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleLocateMe}
+            aria-label={d.gpsLocate}
+            title={d.gpsLocate}
+            className="shrink-0 w-9 h-9 text-[var(--bf-primary)] flex items-center justify-center"
+          >
+            <MapPinIcon className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsProfileModalOpen(true)}
+            aria-label={d.profile}
+            className="shrink-0 w-9 h-9 flex items-center justify-center"
+          >
+            <UserIcon className="w-5 h-5" size={20} />
+          </button>
+          <button
+            type="button"
+            onClick={toggleLang}
+            className="shrink-0 px-2 py-2 text-[13px] font-black text-[var(--bf-primary)]"
+          >
+            {d.languageToggle}
+          </button>
         </div>
+
+        <nav
+          aria-label={d.mainNav}
+          className="max-w-3xl mx-auto px-4 hidden md:flex items-center gap-3"
+        >
+          {navButton('radar', d.tabRadar, <LightningIcon className="w-4 h-4" />)}
+          {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
+          <Link
+            href="/chat"
+            className="px-2 py-2 flex items-center gap-1.5 text-sm font-black text-[var(--bf-text-2)] hover:text-[var(--bf-text)] border-b-2 border-transparent"
+          >
+            <MessageCircleIcon className="w-4 h-4" />
+            <span>{d.tabChat}</span>
+          </Link>
+          <Link href="/fields" className="px-2 py-2 text-sm font-black text-[var(--bf-text-2)] hover:text-[var(--bf-text)] border-b-2 border-transparent">
+            {lang === 'ar' ? 'حقولي' : 'Fields'}
+          </Link>
+          <Link href="/settings" className="px-2 py-2 text-sm font-black text-[var(--bf-text-2)] hover:text-[var(--bf-text)] border-b-2 border-transparent">
+            {lang === 'ar' ? 'الإعدادات' : 'Settings'}
+          </Link>
+        </nav>
+
         {gpsError && (
-          <p role="alert" className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pb-2 text-xs font-bold text-clay">
+          <p role="alert" className="max-w-3xl mx-auto px-4 pb-2 text-xs font-bold text-[var(--bf-danger)]">
             {gpsError}
           </p>
         )}
       </header>
 
-      <main id="main" className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 w-full min-w-0">
-        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
-          <p className="text-[13px] font-bold text-muted">
-            {d.fieldLabel}:{' '}
-            <span className="text-ink font-black">{displayFieldName}</span>
-            {selectedPresetId !== 'custom' && (
-              <span className="ms-2 px-2 py-0.5 rounded-full bg-wheat-soft border border-wheat-fill/60 text-wheat text-[11px] font-black">
-                {lang === 'ar' ? 'حقل عينة' : 'Sample field'}
-              </span>
-            )}
-          </p>
-          <PwaInstallPrompt lang={lang} />
-        </div>
-
-        {!checklist.complete && !checklistDismissed && (
-          <section className="bf-card p-4 mb-4" aria-label={lang === 'ar' ? 'تقدم الإعداد' : 'Setup progress'}>
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <p className="text-sm font-black text-ink">
-                {lang === 'ar'
-                  ? `إعداد حقلّك: ${checklist.doneCount} من ${checklist.total}`
-                  : `Field setup: ${checklist.doneCount} of ${checklist.total}`}
-              </p>
-              <button
-                type="button"
-                className="text-xs font-black text-muted underline min-h-11 px-2"
-                onClick={() => setChecklistDismissed(true)}
-              >
-                {lang === 'ar' ? 'إخفاء دلوقتي' : 'Hide for now'}
-              </button>
-            </div>
-            <div className="bf-progress mt-2" role="progressbar" aria-valuemin={0} aria-valuemax={checklist.total} aria-valuenow={checklist.doneCount} aria-label={lang === 'ar' ? 'تقدم الإعداد' : 'Setup progress'}>
-              <div style={{ width: `${(checklist.doneCount / checklist.total) * 100}%` }} />
-            </div>
-            <ul className="mt-3 flex flex-wrap gap-2">
-              {checklist.items.map((item) => {
-                const label =
-                  item.id === 'account'
-                    ? lang === 'ar' ? 'الحساب' : 'Account'
-                    : item.id === 'onboarding'
-                      ? lang === 'ar' ? 'التعريف الأولي' : 'Onboarding'
-                      : lang === 'ar' ? 'رسم حدود الحقل' : 'Draw field boundary';
-                return item.done ? (
-                  <li key={item.id} className="bf-chip bf-chip-ok">{label} ✓</li>
-                ) : (
-                  <li key={item.id}>
-                    <Link href={item.href} className="bf-chip bf-chip-warn min-h-11 !py-2">
-                      {label} ←
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-            {selectedPresetId !== 'custom' && (
-              <p className="mt-2.5 text-xs font-bold text-wheat">
-                {lang === 'ar'
-                  ? 'المعروض دلوقتي حقل عينة توضيحية، مش أرضك.'
-                  : 'What you see now is an illustrative sample field, not your land.'}
-              </p>
-            )}
-          </section>
-        )}
-
+      <main id="main" className="max-w-3xl mx-auto px-4 pt-6 w-full min-w-0">
         {activeTab === 'radar' && (
-          <div className="space-y-4 animate-fadeIn">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-              <div className="w-full min-w-0 lg:col-span-7">
-                <SplitFieldMap
-                  lat={currentLat}
-                  lon={currentLon}
-                  fieldName={displayFieldName}
-                  lang={lang}
-                  onLocationChange={handleLocationChange}
-                  onCustomPolygonChange={handleCustomPolygonChange}
-                  isShockActive={liveTelemetry?.isFlashDroughtAlert ?? false}
-                  polygonBoundary={activePolygonBoundary}
-                  boundaryProvenance={selectedPresetId === 'custom' ? 'user_drawn' : 'illustrative_sample'}
-                  onBoundaryClear={() => {
-                    clearFieldData();
-                    setCustomPolygon(null);
-                    localStorage.removeItem('blinkfarms_custom_polygon');
-                    localStorage.removeItem('blinkfarms_custom_saved_at');
-                  }}
-                  subParcels={
-                    selectedPresetId === 'custom'
-                      ? undefined
-                      : activePreset?.internalSubParcels
-                  }
-                />
+          <div className="animate-fadeIn">
+            <section aria-label={ar ? 'قرار النهاردة' : "Today's decision"}>
+              <div className="flex items-center gap-3 flex-wrap">
+                <h1 className="text-3xl sm:text-4xl font-black leading-tight text-[var(--bf-primary)]">
+                  {decisionTitle}
+                </h1>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-black ${
+                    telemetryStatus === 'ready'
+                      ? 'bg-[var(--bf-primary-soft)] text-[var(--bf-primary)]'
+                      : 'bg-[var(--bf-warning-soft)] text-[var(--bf-warning)]'
+                  }`}
+                >
+                  {statusPill}
+                </span>
               </div>
-              <div className="w-full min-w-0 lg:col-span-5">
-                <FarmerMorningVitals
-                  telemetry={liveTelemetry}
-                  vitals={unifiedVitals}
-                  status={telemetryStatus}
-                  areaFeddan={currentAreaFeddan}
-                  lang={lang}
-                  mode="side_decisions"
-                  onOpenScienceModal={openScience}
-                  onRetry={retryTelemetry}
-                />
-              </div>
+              <p className="mt-2 text-sm font-bold text-[var(--bf-text-2)]">{decisionLine}</p>
+
+              {unifiedVitals ? (
+                <p className="mt-4">
+                  <span dir="ltr" className="text-5xl font-black tabular-nums">
+                    {Math.round(unifiedVitals.irrigationPrescription.volumeTotalFieldM3).toLocaleString('en-US')}
+                  </span>{' '}
+                  <span className="text-base font-black text-[var(--bf-text-2)]">
+                    {ar ? 'م³ مية للرية' : 'm³ of water this irrigation'}
+                  </span>
+                </p>
+              ) : telemetryStatus !== 'loading' ? (
+                <button
+                  type="button"
+                  onClick={retryTelemetry}
+                  className="mt-4 min-h-11 px-5 bg-[var(--bf-primary)] text-white text-sm font-black"
+                >
+                  {ar ? 'حاول تاني' : 'Retry'}
+                </button>
+              ) : null}
+            </section>
+
+            {!checklist.complete && !checklistDismissed && missingSetup.length > 0 && (
+              <p className="mt-5 text-[13px] font-bold text-[var(--bf-text-2)]">
+                {ar ? 'ناقصك: ' : 'Still missing: '}
+                {missingSetup.map((item, i) => (
+                  <span key={item.id}>
+                    {i > 0 && ' · '}
+                    <Link href={item.href} className="font-black text-[var(--bf-primary)] underline underline-offset-4">
+                      {setupLabel(item.id)}
+                    </Link>
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  className="ms-3 font-black text-[var(--bf-text-3)] underline underline-offset-4 min-h-11"
+                  onClick={() => setChecklistDismissed(true)}
+                >
+                  {ar ? 'إخفاء' : 'Hide'}
+                </button>
+              </p>
+            )}
+
+            <div className="mt-8">
+              <LiveDataList lat={currentLat} lon={currentLon} lang={lang} />
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              <div className="w-full min-w-0 lg:col-span-7">
-                <NasaWeatherCard
-                  lat={currentLat}
-                  lon={currentLon}
-                  lang={lang}
-                  onObsLoaded={setWeatherObs}
-                />
-              </div>
-              <div className="w-full min-w-0 lg:col-span-5">
-                <DroughtThreatGauge
-                  telemetry={liveTelemetry}
-                  vitals={unifiedVitals}
-                  status={telemetryStatus}
-                  lang={lang}
-                />
-              </div>
+            <div className="mt-8 w-full min-w-0">
+              <SplitFieldMap
+                lat={currentLat}
+                lon={currentLon}
+                fieldName={displayFieldName}
+                lang={lang}
+                onLocationChange={handleLocationChange}
+                onCustomPolygonChange={handleCustomPolygonChange}
+                isShockActive={liveTelemetry?.isFlashDroughtAlert ?? false}
+                polygonBoundary={activePolygonBoundary}
+                boundaryProvenance={selectedPresetId === 'custom' ? 'user_drawn' : 'illustrative_sample'}
+                onBoundaryClear={() => {
+                  clearFieldData();
+                  setCustomPolygon(null);
+                  localStorage.removeItem('blinkfarms_custom_polygon');
+                  localStorage.removeItem('blinkfarms_custom_saved_at');
+                }}
+                subParcels={
+                  selectedPresetId === 'custom'
+                    ? undefined
+                    : activePreset?.internalSubParcels
+                }
+              />
             </div>
 
-            <FarmerMorningVitals
-              telemetry={liveTelemetry}
-              vitals={unifiedVitals}
-              status={telemetryStatus}
-              areaFeddan={currentAreaFeddan}
-              lang={lang}
-              mode="bottom_gauges"
-              onOpenScienceModal={openScience}
-              onRetry={retryTelemetry}
-            />
+            <button
+              type="button"
+              onClick={() => openScience('diagnostic')}
+              className="mt-6 min-h-11 text-[13px] font-black text-[var(--bf-text-2)] underline underline-offset-4"
+            >
+              {ar ? 'ليه القرار ده؟ التفاصيل العلمية' : 'Why this decision? Science details'}
+            </button>
           </div>
         )}
 
         {activeTab === 'rotation' && (
-          <div className="space-y-4 animate-fadeIn">
+          <div className="animate-fadeIn">
             {!isWizardCompleted ? (
               <AgronomicWizard
                 lang={lang}
@@ -917,18 +911,15 @@ export default function BlinkFarmsApp() {
                 polygonBoundary={activePolygonBoundary}
               />
             ) : simulationStatus === 'loading' ? (
-              <div className="bf-card p-5" role="status" aria-busy="true">
-                <p className="text-sm font-black text-ink">{d.rotationLoading}</p>
+              <div role="status" aria-busy="true">
+                <p className="text-sm font-black">{d.rotationLoading}</p>
                 <div className="bf-skeleton h-10 w-full mt-3" />
                 <div className="bf-skeleton h-10 w-4/5 mt-2" />
               </div>
             ) : (
-              <div className="space-y-3">
+              <div>
                 {simulationStatus === 'local' && (
-                  <p
-                    role="status"
-                    className="bf-card border-wheat-fill px-4 py-3 text-[13px] font-bold text-wheat leading-relaxed"
-                  >
+                  <p role="status" className="mb-4 text-[13px] font-bold text-[var(--bf-warning)] leading-relaxed">
                     {d.rotationLocalSim}
                   </p>
                 )}
@@ -954,10 +945,10 @@ export default function BlinkFarmsApp() {
           </div>
         )}
 
-        <footer className="mt-8 pt-4 border-t-2 border-ink/10 flex items-start gap-2">
+        <footer className="mt-10 pt-4 border-t border-[var(--bf-border)] flex items-start gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.svg" alt="" className="w-5 h-5 rounded shrink-0 mt-0.5" />
-          <p className="text-[11px] text-muted leading-relaxed">{d.disclaimer}</p>
+          <img src="/logo.png" alt="" className="w-5 h-5 shrink-0 mt-0.5" />
+          <p className="text-[11px] text-[var(--bf-text-3)] leading-relaxed">{d.disclaimer}</p>
         </footer>
       </main>
 

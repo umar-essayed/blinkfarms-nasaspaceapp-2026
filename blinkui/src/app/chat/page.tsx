@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import ToolExecutionBadge from '@/components/ToolExecutionBadge';
 import { SendIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
@@ -394,10 +393,10 @@ export default function DedicatedChatPage() {
   const QUICK_PROMPTS =
     lang === 'ar'
       ? [
-          'أروي النهاردة ولا لأ؟ وإيه البيانات اللي هتحتاجها عشان تجاوب؟',
-          'إيه بدائل الدورة بعد محصولي الحالي، وعلى أي أساس؟',
-          'طقس حقلّي مناسب للرش؟ اذكر المصدر والتاريخ',
-          'إزاي أعالج كتمة وانضغاط باطن التربة بيولوجياً؟',
+          'أروي النهاردة ولا لأ؟',
+          'إيه بدائل الدورة بعد محصولي؟',
+          'طقس حقلّي مناسب للرش؟',
+          'إزاي أعالج انضغاط باطن التربة؟',
         ]
       : [
           'Should I irrigate today? What data do you need to answer?',
@@ -634,7 +633,7 @@ export default function DedicatedChatPage() {
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="fixed inset-0 w-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-paper text-ink font-sans select-none flex"
+      className="fixed inset-0 w-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-paper text-ink flex"
     >
       {/* =========================================================================
           1. CHATGPT-LIKE COLLAPSIBLE SIDEBAR
@@ -650,7 +649,7 @@ export default function DedicatedChatPage() {
       <aside
         className={`fixed md:relative inset-y-0 ${
           lang === 'ar' ? 'right-0' : 'left-0'
-        } z-50 flex flex-col justify-between bg-paper-card border-x border-ink/15 transition-all duration-300 ease-in-out shrink-0 overflow-hidden ${
+        } z-50 flex flex-col justify-between bg-paper border-x border-ink/10 transition-all duration-300 ease-in-out shrink-0 overflow-hidden ${
           isSidebarOpen
             ? 'w-72 translate-x-0'
             : lang === 'ar'
@@ -663,14 +662,15 @@ export default function DedicatedChatPage() {
           <div className="space-y-3 pb-3 border-b border-ink/15 shrink-0">
             <div className="flex items-center justify-between">
               <Link href="/dashboard" className="flex items-center gap-2">
-                <img src="/blink-ai-logo.png" alt="BlinkAI" className="w-8 h-8 rounded-full object-cover border border-ink/30 shadow-sm" />
-                <span className="font-black text-sm text-ink">BlinkAI</span>
+                <img src="/logo.png" alt="" className="w-8 h-8 rounded-[8px] shrink-0" />
+                <span className="font-bold text-sm">BlinkAI</span>
               </Link>
               <button
                 onClick={() => setIsSidebarOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-paper-2 text-muted text-xs font-bold"
+                aria-label={lang === 'ar' ? 'إغلاق المحادثات' : 'Close chats'}
+                className="bf-btn bf-btn-ghost !px-3 text-xs"
               >
-                ✕
+                {lang === 'ar' ? 'إغلاق' : 'Close'}
               </button>
             </div>
 
@@ -680,15 +680,14 @@ export default function DedicatedChatPage() {
                 createNewSession();
                 if (window.innerWidth < 768) setIsSidebarOpen(false);
               }}
-              className="w-full py-2.5 px-4 rounded-2xl bg-ink hover:bg-ink-2 text-paper text-xs font-bold shadow-sm flex items-center justify-center gap-2 active:scale-95 transition-all"
+              className="bf-btn bf-btn-primary bf-btn-block text-xs"
             >
-              <span className="text-base font-bold">+</span>
               <span>{lang === 'ar' ? 'محادثة جديدة' : 'New Chat'}</span>
             </button>
           </div>
 
           {/* Sessions List */}
-          <div className="flex-1 overflow-y-auto py-2.5 space-y-1.5 scrollbar-none">
+          <div className="flex-1 overflow-y-auto py-2.5 scrollbar-none">
             <span className="text-[10px] font-bold text-muted px-2 block mb-1">
               {lang === 'ar' ? 'المحادثات السابقة' : 'Past Chats'}
             </span>
@@ -705,10 +704,8 @@ export default function DedicatedChatPage() {
                   setActiveSessionId(s.id);
                   if (window.innerWidth < 768) setIsSidebarOpen(false);
                 }}
-                className={`group flex items-center justify-between p-2.5 rounded-xl cursor-pointer text-xs font-semibold transition-all ${
-                  activeSessionId === s.id
-                    ? 'bg-paper-2 text-ink-2 border border-ink/20 font-bold shadow-xs'
-                    : 'hover:bg-paper-2/50 text-muted'
+                className={`group flex items-center justify-between gap-2 px-2 py-1 rounded-[8px] cursor-pointer text-xs ${
+                  activeSessionId === s.id ? 'bg-paper-2 font-bold text-ink' : 'text-muted'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -718,10 +715,9 @@ export default function DedicatedChatPage() {
 
                 <button
                   onClick={(e) => handleDeleteSession(s.id, e)}
-                  title={lang === 'ar' ? 'حذف' : 'Delete'}
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded text-clay hover:bg-clay/10 text-xs transition-opacity"
+                  className="shrink-0 min-h-[44px] px-2 text-xs font-bold text-clay opacity-0 group-hover:opacity-100 focus:opacity-100"
                 >
-                  🗑️
+                  {lang === 'ar' ? 'حذف' : 'Delete'}
                 </button>
               </div>
             ))}
@@ -729,7 +725,7 @@ export default function DedicatedChatPage() {
 
           {/* Sidebar Bottom: Cross-Session Central Memory Box */}
           <div className="pt-3 border-t border-ink/15 space-y-2.5 shrink-0">
-            <div className="p-3 rounded-2xl bg-paper-2/60 space-y-1.5 border border-ink/15">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-bold text-ink">
                 <div className="flex items-center gap-1.5">
                   
@@ -750,8 +746,8 @@ export default function DedicatedChatPage() {
               </div>
               <div className="space-y-1 max-h-24 overflow-y-auto">
                 {centralMemory.length === 0 ? (
-                  <p className="text-[10px] text-muted italic">
-                    {lang === 'ar' ? 'لا ملاحظات محفوظة. تُحفظ فقط ما تؤكده بنفسك، على هذا الجهاز فقط.' : 'No saved notes. Only facts you confirm are saved, on this device only.'}
+                  <p className="bf-caption">
+                    {lang === 'ar' ? 'لا ملاحظات محفوظة على الجهاز ده.' : 'No notes saved on this device.'}
                   </p>
                 ) : (
                   centralMemory.map((mem, idx) => (
@@ -766,7 +762,7 @@ export default function DedicatedChatPage() {
 
             <Link
               href="/dashboard"
-              className="w-full py-2 px-3 rounded-xl bg-paper-card hover:bg-paper-2 text-ink text-xs font-bold flex items-center justify-center gap-2 transition-all border border-ink/15 shadow-xs"
+              className="bf-btn bf-btn-ghost bf-btn-block text-xs"
             >
               
               <span>{lang === 'ar' ? 'رجوع للحقل' : 'Back to field'}</span>
@@ -780,20 +776,19 @@ export default function DedicatedChatPage() {
          ========================================================================= */}
       <main className="flex-1 flex flex-col h-full min-h-0 overflow-hidden min-w-0 bg-paper">
         {/* Top Header Bar */}
-        <header className="h-14 sm:h-16 px-4 sm:px-6 bg-paper-card border-b border-ink/15 flex items-center justify-between shrink-0 shadow-xs">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="px-3 sm:px-6 py-2 bg-paper border-b border-ink/10 flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              className="p-2 rounded-xl bg-paper-2 hover:bg-ink hover:text-paper text-ink text-xs font-bold transition-all active:scale-95 shadow-xs"
-              title={lang === 'ar' ? 'المحادثات والذاكرة' : 'Toggle Sidebar'}
+              className="bf-btn bf-btn-ghost !px-3 text-xs shrink-0"
             >
-              ☰
+              {lang === 'ar' ? 'المحادثات' : 'Chats'}
             </button>
 
             <div className="flex items-center gap-2.5 min-w-0">
-              <img src="/blink-ai-logo.png" alt="BlinkAI" className="w-8 h-8 rounded-full object-cover border border-ink/30 shrink-0 shadow-sm" />
+              <img src="/logo.png" alt="" className="w-8 h-8 rounded-[8px] shrink-0" />
               <div className="truncate">
-                <span className="text-sm font-black text-ink block truncate">
+                <span className="text-sm font-bold block truncate">
                   BlinkAI — {activeSession?.title || (lang === 'ar' ? 'مساعدك الزراعي' : 'Advisor')}
                 </span>
                 <span className="text-[10px] text-muted font-semibold block truncate">
@@ -813,17 +808,11 @@ export default function DedicatedChatPage() {
           <div className="flex items-center gap-2">
             <button
               onClick={toggleLang}
-              className="text-xs font-bold px-3 py-1.5 rounded-full bg-paper-2 hover:bg-ink hover:text-white text-ink active:scale-95 transition-all"
+              className="bf-btn bf-btn-ghost !px-3 text-xs hidden sm:inline-flex"
             >
               {lang === 'ar' ? 'English' : 'عربي'}
             </button>
-            <Link
-              href="/dashboard"
-              className="text-xs font-bold p-2 rounded-full bg-paper-2 text-muted hover:bg-ink hover:text-white active:scale-95 transition-all flex items-center justify-center w-8 h-8"
-              title={lang === 'ar' ? 'رجوع للحقل' : 'Back to field'}
-            >
-              <span>✕</span>
-            </Link>
+
           </div>
         </header>
 
@@ -835,34 +824,31 @@ export default function DedicatedChatPage() {
                 key={m.id}
                 className={`flex gap-2.5 lg:gap-3.5 ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
               >
-                {m.sender === 'assistant' && (
-                  <img
-                    src="/blink-ai-logo.png"
-                    alt="BlinkAI"
-                    className="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-full object-cover border border-ink/30 shadow-sm shrink-0"
-                  />
-                )}
-
                 <div
-                  className={`relative group max-w-[85%] sm:max-w-[78%] lg:max-w-[75%] rounded-2xl lg:rounded-3xl px-3.5 sm:px-6 py-2.5 sm:py-4 text-xs sm:text-sm lg:text-[16px] leading-relaxed shadow-sm ${
+                  className={`relative group text-sm leading-relaxed ${
                     m.sender === 'user'
-                      ? 'bg-ink text-paper rounded-br-xs'
-                      : 'bg-paper-card text-ink border border-ink/15 rounded-bl-xs'
+                      ? 'max-w-[85%] sm:max-w-[75%] bg-paper-2 rounded-[14px] px-4 py-3'
+                      : 'w-full max-w-3xl py-1'
                   }`}
                 >
-                  {/* Tool Execution Badges (If internal engines were invoked) */}
                   {m.sender === 'assistant' && m.toolsUsed && m.toolsUsed.length > 0 && (
-                    <div className="mb-2 pb-2 border-b border-ink/10 space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[10px] font-bold text-muted">
-                        
-                        <span>{lang === 'ar' ? 'الأدوات المستدعاة وحالتها:' : 'Invoked tools & their status:'}</span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {m.toolsUsed.map((tool, idx) => (
-                          <ToolExecutionBadge key={idx} tool={tool} lang={lang} />
-                        ))}
-                      </div>
-                    </div>
+                    <p className="bf-caption mb-2">
+                      {m.toolsUsed
+                        .map((tool) => {
+                          const status = (tool as any).status as string | undefined;
+                          const statusText =
+                            status === 'success'
+                              ? lang === 'ar' ? 'تم' : 'done'
+                              : status === 'not_available'
+                                ? lang === 'ar' ? 'غير متاح' : 'unavailable'
+                                : status === 'error'
+                                  ? lang === 'ar' ? 'فشل' : 'failed'
+                                  : '';
+                          const label = lang === 'ar' ? tool.labelAr : tool.labelEn;
+                          return statusText ? `${label}: ${statusText}` : label;
+                        })
+                        .join(' · ')}
+                    </p>
                   )}
 
                   {m.sender === 'assistant' ? (
@@ -897,13 +883,13 @@ export default function DedicatedChatPage() {
                                 </span>
                                 <button
                                   onClick={() => handleMemoryDecision(item, 'confirmed')}
-                                  className="px-2 py-0.5 rounded-full bg-ink text-paper active:scale-95"
+                                  className="min-h-[44px] px-2 font-bold underline underline-offset-4"
                                 >
                                   {lang === 'ar' ? 'احفظ' : 'Save'}
                                 </button>
                                 <button
                                   onClick={() => handleMemoryDecision(item, 'rejected')}
-                                  className="px-2 py-0.5 rounded-full bg-paper-2 text-muted active:scale-95"
+                                  className="min-h-[44px] px-2 font-bold text-muted underline underline-offset-4"
                                 >
                                   {lang === 'ar' ? 'لا' : 'No'}
                                 </button>
@@ -919,11 +905,10 @@ export default function DedicatedChatPage() {
                     {m.sender === 'assistant' ? (
                       <button
                         onClick={() => handleSpeakMessage(m.id, m.content || m.text || '')}
-                        className="text-[11px] p-1 rounded-lg hover:bg-paper-card text-muted hover:text-ink-2 transition-all flex items-center gap-1 font-medium"
+                        className="min-h-[44px] px-2 -ms-2 text-muted flex items-center"
                         title={speakingMessageId === m.id ? 'إيقاف الصوت' : 'استمع للإجابة بصوت المرشد'}
                       >
-                        <span>{speakingMessageId === m.id ? '⏹️' : '🔊'}</span>
-                        <span className="text-[10px] hidden sm:inline">
+                        <span className="text-xs font-bold">
                           {speakingMessageId === m.id
                             ? (lang === 'ar' ? 'إيقاف' : 'Stop')
                             : (lang === 'ar' ? 'استمع' : 'Listen')}
@@ -931,11 +916,7 @@ export default function DedicatedChatPage() {
                       </button>
                     ) : <div />}
 
-                    <span
-                      className={`text-[9px] ${
-                        m.sender === 'user' ? 'text-paper/80' : 'text-muted'
-                      }`}
-                    >
+                    <span className="bf-caption">
                       {m.timestamp}
                     </span>
                   </div>
@@ -945,23 +926,10 @@ export default function DedicatedChatPage() {
 
             {/* Clean typing loader with dynamic Tool Calling status */}
             {isChatLoading && (
-              <div className="flex gap-2.5 items-center justify-start">
-                <img
-                  src="/blink-ai-logo.png"
-                  alt="BlinkAI"
-                  className="w-7 h-7 rounded-full object-cover border border-ink/30 shadow-sm shrink-0 animate-pulse"
-                />
-                <div className="bg-paper-card border border-ink/15 rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center gap-2">
-                  <div className="flex items-center gap-1">
-                    <div className="w-1.5 h-1.5 rounded-full bg-ink animate-bounce" style={{ animationDelay: '0ms' }} />
-                    <div className="w-1.5 h-1.5 rounded-full bg-ink animate-bounce" style={{ animationDelay: '150ms' }} />
-                    <div className="w-1.5 h-1.5 rounded-full bg-ink animate-bounce" style={{ animationDelay: '300ms' }} />
-                  </div>
-                  <span className="text-[11px] font-semibold text-muted animate-pulse">
-                    {lang === 'ar' ? 'جاري تجهيز الرد...' : 'Preparing a reply...'}
-                  </span>
-                </div>
-              </div>
+              <p className="flex items-center gap-2 text-sm text-muted" role="status">
+                <span className="bf-spinner" aria-hidden="true" />
+                {lang === 'ar' ? 'جاري تجهيز الرد…' : 'Preparing a reply…'}
+              </p>
             )}
 
             <div ref={chatEndRef} />
@@ -975,7 +943,7 @@ export default function DedicatedChatPage() {
               <button
                 key={idx}
                 onClick={() => handleSendMessage(p)}
-                className="text-[10px] sm:text-xs lg:text-sm font-semibold px-3 lg:px-4 py-1.5 lg:py-2 rounded-full bg-paper-card hover:bg-paper-2 border border-ink/15 text-muted whitespace-nowrap active:scale-95 transition-all shrink-0 shadow-xs"
+                className="bf-btn bf-btn-ghost text-xs whitespace-nowrap shrink-0"
               >
                 {p}
               </button>
@@ -984,9 +952,9 @@ export default function DedicatedChatPage() {
         )}
 
         {/* Fixed Bottom Input Bar */}
-        <div className="shrink-0 bg-paper-card border-t border-ink/20 p-3 sm:p-4 lg:p-5 shadow-lg z-20">
+        <div className="shrink-0 bg-paper border-t border-ink/10 p-3 sm:p-4 z-20">
           {lastFailed && !isChatLoading && (
-            <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 px-3 py-2 rounded-[10px] bg-clay-soft border border-clay/40 text-xs font-bold text-clay flex items-center justify-between gap-2 flex-wrap" role="alert">
+            <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 text-sm font-bold text-clay flex items-center justify-between gap-2 flex-wrap" role="alert">
               <span>{lang === 'ar' ? 'آخر سؤال ما وصلوش رد.' : 'Your last question got no reply.'}</span>
               <button
                 type="button"
@@ -1002,7 +970,7 @@ export default function DedicatedChatPage() {
             </div>
           )}
           {dictationError && (
-            <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 px-3 py-1.5 rounded-xl bg-clay/10 border border-clay/40 text-[11px] font-bold text-clay">
+            <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 text-sm font-bold text-clay">
               {dictationError}
             </div>
           )}
@@ -1017,7 +985,7 @@ export default function DedicatedChatPage() {
             <button
               type="button"
               onClick={() => setIsVoiceOverlayOpen(true)}
-              className="h-10 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-paper-2 hover:bg-ink hover:text-paper text-ink border border-ink/20 text-xs lg:text-sm font-black flex items-center gap-1.5 lg:gap-2 shadow-xs transition-all active:scale-95 shrink-0"
+              className="bf-btn bf-btn-ghost text-xs shrink-0"
               title={lang === 'ar' ? 'محادثة صوتية بالضغط والتحدث (تسجيل دفعة واحدة)' : 'Push-to-talk voice chat (batch recording)'}
             >
               
@@ -1028,14 +996,10 @@ export default function DedicatedChatPage() {
             <button
               type="button"
               onClick={handleToggleDictation}
-              className={`h-10 w-10 lg:h-12 lg:w-12 rounded-2xl border text-sm lg:text-base transition-all active:scale-95 shrink-0 flex items-center justify-center ${
-                isDictating
-                  ? 'bg-clay text-white animate-pulse border-[#A8382B] shadow-md ring-2 ring-clay/30'
-                  : 'bg-paper-2 text-ink-2 border-ink/20 hover:bg-paper-2 shadow-xs'
-              }`}
+              className={`bf-btn text-xs shrink-0 ${isDictating ? 'bf-btn-danger' : 'bf-btn-ghost'}`}
               title={isDictating ? (lang === 'ar' ? 'إيقاف التسجيل' : 'Stop Dictation') : (lang === 'ar' ? 'إملاء صوتي بالميكروفون' : 'Voice Dictation')}
             >
-              <span>{isDictating ? '⏹️' : '🎙️'}</span>
+              <span>{isDictating ? (lang === 'ar' ? 'إيقاف' : 'Stop') : lang === 'ar' ? 'إملاء' : 'Dictate'}</span>
             </button>
 
             {/* 3. Text Input Box */}
@@ -1043,16 +1007,16 @@ export default function DedicatedChatPage() {
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder={isDictating ? (lang === 'ar' ? 'جاري الاستماع لصوتك...' : 'Listening...') : (lang === 'ar' ? 'اسأل عن ري أرضك، الطقس، أو الدورة الزراعية...' : 'Ask about irrigation, weather, or crops...')}
+              placeholder={isDictating ? (lang === 'ar' ? 'جاري الاستماع…' : 'Listening…') : lang === 'ar' ? 'اسأل عن الري أو الطقس أو الدورة…' : 'Ask about irrigation, weather, or rotation…'}
               disabled={isChatLoading}
-              className="flex-1 h-10 lg:h-12 px-4 lg:px-5 rounded-2xl bg-paper-card text-xs sm:text-sm lg:text-base font-medium text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-canal border border-ink/20 shadow-sm min-w-0"
+              className="bf-input flex-1 min-w-0"
             />
 
             {/* 4. Send Message Button */}
             <button
               type="submit"
               disabled={isChatLoading || !inputText.trim()}
-              className="h-10 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-ink hover:bg-ink-2 disabled:opacity-40 text-paper shadow-sm active:scale-95 transition-all shrink-0 flex items-center justify-center font-bold text-xs lg:text-sm"
+              className="bf-btn bf-btn-primary shrink-0"
               title={lang === 'ar' ? 'إرسال' : 'Send'}
             >
               <SendIcon className="w-4 h-4 lg:w-5 lg:h-5 rtl:rotate-180" />
