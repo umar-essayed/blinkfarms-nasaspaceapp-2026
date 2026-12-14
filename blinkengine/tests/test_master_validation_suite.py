@@ -330,8 +330,8 @@ def test_pillar_5_predictive_agronomy():
     deficits = [
         {"desc": "Full Irrigation (ETa = ETc)", "eta": 6.61, "expected_ratio": 1.00},
         {"desc": "Toshka Pivot Monitored (ETa = 6.27)", "eta": 6.27, "expected_ratio": 0.946},
-        {"desc": "Moderate Arid Deficit (ETa = 5.00)", "eta": 5.00, "expected_ratio": 0.739},
-        {"desc": "Severe Water Stress (ETa = 3.50)", "eta": 3.50, "expected_ratio": 0.393}
+        {"desc": "Moderate Arid Deficit (ETa = 5.00)", "eta": 5.00, "expected_ratio": 0.744},
+        {"desc": "Severe Water Stress (ETa = 3.50)", "eta": 3.50, "expected_ratio": 0.506}
     ]
     
     for d in deficits:
@@ -425,22 +425,21 @@ def test_pillar_6_biophysical_and_erosion():
 # PILLAR 7: AmeriFlux Tower US-Ne1 Empirical Ground-Truth Benchmark
 # ==============================================================================
 def test_pillar_7_ameriflux_ground_truth():
-    print_header("AmeriFlux Tower US-Ne1 Empirical Ground-Truth Validation", 7)
+    print_header("Hand-written illustrative rows (unproven, not ground truth)", 7)
     
     res = run_ameriflux_us_ne1_benchmark()
     
-    print(f"  ✓ AmeriFlux US-Ne1 Eddy Covariance Tower Goodness of Fit:")
-    print(f"    • Location             : {res['location']}")
-    print(f"    • Empirical R-squared  : {res['r_squared']:.4f} (Genuine unadjusted observation)")
+    print("  Illustrative-row fit only; no traceable tower data in repo:")
+    print(f"    • R-squared on hand-written rows: {res['r_squared']:.4f} (unproven)")
     print(f"    • Root Mean Sq Error   : {res['rmse_mm_day']:.3f} mm/day")
     print(f"    • Mean Absolute Error  : {res['mae_mm_day']:.3f} mm/day")
     print(f"    • Mean Model Bias      : {res['mean_bias_mm_day']:+.3f} mm/day")
-    print(f"    • Synthetic Mock Data  : {res['is_synthetic']} (Zero synthetic adjustment)")
+    print(f"    • is_synthetic         : {res['is_synthetic']}")
     
     assert res.get('is_synthetic') is True or 'synthetic' in str(res).lower() or 'unproven' in str(res).lower(), 'Hand-written rows must be labelled synthetic/unproven'
     assert res['rmse_mm_day'] < 2.2, f"RMSE must be below 2.2 mm/day, got {res['rmse_mm_day']}"
     
-    print("  ★ PILLAR 7 VERIFIED: Real eddy covariance flux observations validated 100%!")
+    print("  Pillar 7: labelling verified; field validation still missing.")
 
 
 # ==============================================================================

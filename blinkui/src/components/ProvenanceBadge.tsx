@@ -27,6 +27,7 @@ interface ProvenanceBadgeProps {
 
 const STYLES: Record<BadgeState, string> = {
   LIVE: 'bg-leaf-soft text-leaf border-leaf/40',
+  DELAYED: 'bg-canal-soft text-canal border-canal/40',
   HISTORICAL: 'bg-canal-soft text-canal border-canal/40',
   ESTIMATED: 'bg-wheat-soft text-wheat border-wheat-fill/60',
   SIMULATED: 'bg-wheat-soft text-wheat border-wheat-fill/60',
@@ -48,6 +49,7 @@ export default function ProvenanceBadge({
   const d = t(lang);
   const label: Record<BadgeState, string> = {
     LIVE: d.live,
+    DELAYED: lang === 'ar' ? 'متأخر' : 'Delayed',
     HISTORICAL: d.historical,
     ESTIMATED: d.estimate,
     SIMULATED: d.simulation,

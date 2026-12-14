@@ -163,9 +163,19 @@ export default function BlinkFarmsApp() {
       return;
     }
     try {
-      setCurrentUser(JSON.parse(savedUser));
+      const parsedUser = JSON.parse(savedUser);
+      // A localStorage profile alone is not a session: only profiles recorded
+      // after real Supabase/Google verification may open the dashboard.
+      if (parsedUser?.authProvider !== 'supabase' && parsedUser?.authProvider !== 'google') {
+        localStorage.removeItem('blinkfarms_auth_user');
+        router.replace('/login');
+        return;
+      }
+      setCurrentUser(parsedUser);
     } catch {
-      setCurrentUser(null);
+      localStorage.removeItem('blinkfarms_auth_user');
+      router.replace('/login');
+      return;
     }
 
     const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
@@ -474,13 +484,10 @@ export default function BlinkFarmsApp() {
     setCurrentLon(lon);
     setCurrentFieldName(name);
     if (areaFeddan > 0) setCurrentAreaFeddan(areaFeddan);
-    const delta = 0.003;
-    setCustomPolygon([
-      [lat - delta, lon - delta],
-      [lat - delta, lon + delta],
-      [lat + delta, lon + delta],
-      [lat + delta, lon - delta],
-    ]);
+    // A point is not a boundary: no invented square around the location.
+    // Boundaries exist only when the user draws them on the map.
+    setCustomPolygon(null);
+    localStorage.removeItem('blinkfarms_custom_polygon');
     setAppStep('dashboard');
   };
 
@@ -490,15 +497,9 @@ export default function BlinkFarmsApp() {
     setSelectedPresetId('custom');
     setCurrentLat(newLat);
     setCurrentLon(newLon);
-    if (!customPolygon || customPolygon.length < 3) {
-      const delta = 0.0028;
-      setCustomPolygon([
-        [newLat - delta, newLon - delta],
-        [newLat - delta, newLon + delta],
-        [newLat + delta, newLon + delta],
-        [newLat + delta, newLon - delta],
-      ]);
-    }
+    // Moving the point invalidates any previously drawn boundary.
+    setCustomPolygon(null);
+    localStorage.removeItem('blinkfarms_custom_polygon');
     setCurrentFieldName(
       customName ||
         (lang === 'ar'

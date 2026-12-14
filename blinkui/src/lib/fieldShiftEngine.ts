@@ -308,12 +308,12 @@ export function calcDualSoilErosionIndex(params: {
 
 const SEASON_SLOT_DAYS = { winter: 182, summer: 183 } as const;
 // Catalog duration approximation: gddRequired was built as stage_days * 12.
-export function cropDurationDaysApprox(crop: { gddRequired?: number }): number | null {
+export function cropDurationDaysApprox(crop: { gddRequired?: number | null }): number | null {
   return crop.gddRequired ? crop.gddRequired / 12 : null;
 }
 
 export function isAgronomicallyValidTransition(
-  crop: { id: string; family: string; season: string; salinityToleranceDsM: number; isPerennial?: boolean; nematodeSusceptibility?: string; gddRequired?: number },
+  crop: { id: string; family: string; season: string; salinityToleranceDsM: number; isPerennial?: boolean; nematodeSusceptibility?: string; gddRequired?: number | null },
   prevCrop: { id: string; family: string; season: string; salinityToleranceDsM: number; isPerennial?: boolean; nematodeSusceptibility?: string } | null,
   seasonType: 'winter' | 'summer',
   soilEcE: number,
@@ -445,7 +445,7 @@ function evaluateLocalSequence(
     const meanTemp = (seasonType === 'winter' ? 18 : 33) + whatIfHeatwaveC;
     const fTemp = crop.c3_c4pathway === 'C4'
       ? (meanTemp >= 22 ? 1 : Math.max(0, 1 - (22 - meanTemp) * 0.05))
-      : (meanTemp > crop.tOpt + 4 ? Math.max(0, 1 - (meanTemp - (crop.tOpt + 4)) * 0.04) : 1);
+      : (crop.tMaxOptimalC != null && meanTemp > crop.tMaxOptimalC + 4 ? Math.max(0, 1 - (meanTemp - (crop.tMaxOptimalC + 4)) * 0.04) : 1);
     const fSal = salinityFactor(crop, ecDsM);
     const sameFamily = Boolean(prevFamily) && crop.family === prevFamily && !crop.isPerennial;
     const stress = Math.min(1, fWater * fTemp * fSal * (sameFamily ? 0.82 : 1) * prorate);

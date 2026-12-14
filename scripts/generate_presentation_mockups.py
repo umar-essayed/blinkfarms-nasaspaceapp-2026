@@ -112,45 +112,33 @@ RICH_CHAT_SESSIONS = [
             {
                 "id": "msg_bot_01",
                 "sender": "assistant",
-                "content": """### 🛰️ Autonomous Space Intelligence & Agronomic Recommendation
-
-Based on real-time **NASA SMAP L4 (30m downscaled)** and **ECOSTRESS thermal skin temperature**, your field is experiencing elevated vapor pressure deficit (+3.8°C thermal anomaly). 
-
-#### 🔄 Recommended 3-Year (6-Season) Rotation Archetype:
-1. **Year 1 (Winter):** *Berseem Clover (Trifolium alexandrinum)* — Fixes ~140 kg N/ha, recharges structural soil organic carbon.
-2. **Year 1 (Summer):** *Grain Sorghum (Sorghum bicolor)* — High heat and moisture stress resilience, saving **38% water** vs. traditional maize.
-3. **Year 2 (Winter):** *Durum Wheat (Triticum durum)* — Maximizes cash margin under biological N residual.
-4. **Year 2 (Summer):** *Soybeans / Cowpeas* — Low water deficit coefficient ($K_y = 0.85$).
-5. **Year 3 (Winter / Summer):** *Faba Beans $\\to$ Sunflowers*.
-
-#### 📊 Guaranteed Farm Economics:
-* 💧 **Water Conserved:** $4,850\\text{ m}^3/\\text{feddan}$ ($-41.2\\%$ total pumping).
-* 💰 **Net Profit Increase:** $+153,149\\text{ EGP}$ over 3 years ($+41.1\\%$ ROI).
+                "content": """### Demo conversation (illustrative only — not measured data)
+This seeded chat is demo content for screenshots. It contains no satellite readings, savings, or profit results.
 * 🌱 **Fertilizer Saved:** $18$ bags of urea per feddan through biological nitrogen fixation.""",
                 "toolsUsed": [
                     {
                         "name": "fetch_nasa_drought_telemetry",
-                        "labelAr": "رادار ناسا SMAP و ECOSTRESS",
-                        "labelEn": "NASA SMAP 30m & ECOSTRESS Ingestion",
+                        "labelAr": "أداة تجريبية (بيانات توضيحية)",
+                        "labelEn": "Demo tool (illustrative data)",
                         "status": "success",
-                        "summaryAr": "تم سحب بيانات SMAP بدقة 30 متر مع رصد الحمى الحرارية لمحصول الدلتا",
-                        "summaryEn": "NASA SMAP 30m soil moisture & ECOSTRESS +3.8°C canopy thermal anomaly active."
+                        "summaryAr": "محتوى تجريبي للعرض فقط، ليس رصدًا حقيقيًا",
+                        "summaryEn": "Demo content for screenshots only, not a real observation."
                     },
                     {
                         "name": "simulate_crop_scenario",
                         "labelAr": "محاكاة الفاو FAO-56 والعجز المائي",
                         "labelEn": "FAO-56 Soil Water Balance Simulation",
                         "status": "success",
-                        "summaryAr": "محاكاة الإجهاد المائي لـ 48 محصولاً مصرياً تحت عجز 30%",
-                        "summaryEn": "Simulated FAO-56 water stress coefficient (Ks=0.68) for 48 Egyptian crops."
+                        "summaryAr": "محتوى تجريبي للعرض فقط، ليس رصدًا حقيقيًا",
+                        "summaryEn": "Demo content for screenshots only, not a real observation."
                     },
                     {
                         "name": "run_topsis_rotation_optimizer",
                         "labelAr": "محسن الدورة الزراعية TOPSIS",
                         "labelEn": "Dynamic TOPSIS 6-Season Solver",
                         "status": "success",
-                        "summaryAr": "تقييم 5,120 تركيبة دورة زراعية في 18ms واختيار المسار الأمثل",
-                        "summaryEn": "Ranked 5,120 multi-season permutations in 18ms. Optimal archetype: Legume-Cereal Resilience."
+                        "summaryAr": "محتوى تجريبي للعرض فقط، ليس رصدًا حقيقيًا",
+                        "summaryEn": "Demo content for screenshots only, not a real observation."
                     }
                 ],
                 "learnedMemory": [
@@ -187,7 +175,6 @@ async def capture_presentation_mockups():
         await page.evaluate("""(sessions) => {
             localStorage.setItem('blinkfarms_lang', 'en');
             localStorage.setItem('blinkfarms_story_v3', 'true');
-            localStorage.setItem('blinkfarms_auth_user', JSON.stringify({ name: 'Omar', email: 'farmer@blinkfarms.eg' }));
             localStorage.setItem('blinkfarms_selected_preset', 'nile_delta');
             localStorage.setItem('blinkfarms_wizard_completed', 'true');
             localStorage.setItem('blinkfarms_wizard_answers', JSON.stringify({
@@ -256,7 +243,7 @@ async def capture_presentation_mockups():
         # PART 2: THE SCIENTIFIC & VISUAL PLATFORM
         # =====================================================================
 
-        # 5. Satellite Parcel Map & Spaceborne Layers (SMAP 30m, HLS)
+        # 5. Parcel Map (Esri imagery, demo state)
         print("📸 Capturing: 05_satellite_field_map...")
         await page.goto(f"{BASE_URL}/?tab=radar", wait_until="domcontentloaded")
         await asyncio.sleep(2.0)

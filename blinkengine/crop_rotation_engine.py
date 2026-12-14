@@ -390,7 +390,12 @@ def _mean_temps(field_memory: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 def _temp_factor(crop: Dict[str, Any], mean_temp_c: float) -> float:
     if crop.get("c3_c4pathway") == "C4":
         return 1.0 if mean_temp_c >= 22.0 else max(0.0, 1.0 - (22.0 - mean_temp_c) * 0.05)
-    t_opt = float(crop.get("tOpt", 25.0))
+    # tOpt is unknown in the unified catalog (null); use the catalogued
+    # maximum-optimal temperature when present, else no invented penalty.
+    t_opt = crop.get("tMaxOptimalC") or crop.get("tOpt")
+    if t_opt is None:
+        return 1.0
+    t_opt = float(t_opt)
     if mean_temp_c > t_opt + 4.0:
         return max(0.0, 1.0 - (mean_temp_c - (t_opt + 4.0)) * 0.04)
     return 1.0
@@ -845,6 +850,7 @@ def simulate_single_season(
 
     sum_eta = seasonal_water_need / 10.0 * f_water
     sum_etc = seasonal_water_need / 10.0
+    # Stewart second value is modelled yield-loss %, not a failure probability.
     _stewart_ratio, failure_risk = calc_stewart_yield(
         sum_eta, sum_etc, ky=float(crop.get("ky", 1.0)))
     failure_risk_pct = int(round(failure_risk

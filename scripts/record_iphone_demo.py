@@ -71,7 +71,6 @@ async def record_demo():
         await page.evaluate("""() => {
             localStorage.setItem('blinkfarms_lang', 'en');
             localStorage.setItem('blinkfarms_story_v3', 'true');
-            localStorage.setItem('blinkfarms_auth_user', JSON.stringify({ name: 'Omar', email: 'farmer@blinkfarms.eg' }));
             localStorage.setItem('blinkfarms_selected_preset', 'nile_delta');
             localStorage.setItem('blinkfarms_wizard_completed', 'true');
             localStorage.setItem('blinkfarms_wizard_answers', JSON.stringify({

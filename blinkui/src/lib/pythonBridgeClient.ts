@@ -228,7 +228,7 @@ export async function fetchSimulationFromPython(
     field_memory: params.fieldMemory,
     what_if_water_cut_percent: params.whatIfWaterCutPercent ?? 0.0,
     what_if_heatwave_c: params.whatIfHeatwaveC ?? 0.0,
-    area_feddan: params.areaFeddan ?? 15.0,
+    area_feddan: params.areaFeddan,
     polygon_boundary: params.polygonBoundary,
     sub_parcels: params.subParcels,
     lang: params.lang || 'ar',
@@ -280,13 +280,13 @@ export async function fetchWhatIfSimulationFromPython(params: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      lat: params.lat ?? 30.85,
-      lon: params.lon ?? 31.05,
+      lat: params.lat,
+      lon: params.lon,
       base_crop_id: params.baseCropId || 'wheat',
       alternate_crop_id: params.alternateCropId,
       water_cut_percent: params.waterCutPercent ?? 0.0,
       heatwave_c: params.heatwaveC ?? 0.0,
-      area_feddan: params.areaFeddan ?? 15.0,
+      area_feddan: params.areaFeddan,
       soil_type: params.soilType || 'alluvial_clay',
     }),
   });
@@ -310,13 +310,13 @@ export async function fetchSmartIrrigationFromPython(params: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      theta_fc: params.thetaFc ?? 0.32,
-      theta_current: params.thetaCurrent ?? 0.22,
-      theta_wp: params.thetaWp ?? 0.14,
-      z_r_m: params.zrM ?? 1.2,
-      area_feddan: params.areaFeddan ?? 15.0,
+      theta_fc: params.thetaFc,
+      theta_current: params.thetaCurrent,
+      theta_wp: params.thetaWp,
+      z_r_m: params.zrM,
+      area_feddan: params.areaFeddan,
       irrigation_system: params.irrigationSystem || 'drip',
-      pumping_cost_egp_m3: params.pumpingCostEgpM3 ?? 2.50,
+      pumping_cost_egp_m3: params.pumpingCostEgpM3,
     }),
   });
   if (!res.ok) throw new Error(`Irrigation optimization failed: ${res.statusText}`);
@@ -332,19 +332,19 @@ export async function fetchFieldIntelligenceFromPython(params?: any): Promise<an
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      ndvi: p.ndvi ?? 0.76,
-      savi: p.savi ?? 0.60,
-      fc: p.fc ?? 0.72,
-      esi: p.esi ?? 0.68,
-      canopy_fever_c: p.canopyFeverC ?? 1.2,
-      theta_root_m3_m3: p.thetaRoot ?? 0.24,
-      theta_fc: p.thetaFc ?? 0.32,
-      theta_wp: p.thetaWp ?? 0.14,
-      ec_salinity_dsm: p.ecSalinity ?? 1.8,
-      hardpan_detected: p.hardpanDetected ?? false,
-      soc_g_kg: p.socGKg ?? 8.0,
-      flash_drought_count_3yr: p.flashDroughtCount ?? 1,
-      mean_temp_anomaly_c: p.tempAnomaly ?? 0.8,
+      ndvi: p.ndvi,
+      savi: p.savi,
+      fc: p.fc,
+      esi: p.esi,
+      canopy_fever_c: p.canopyFeverC,
+      theta_root_m3_m3: p.thetaRoot,
+      theta_fc: p.thetaFc,
+      theta_wp: p.thetaWp,
+      ec_salinity_dsm: p.ecSalinity,
+      hardpan_detected: p.hardpanDetected,
+      soc_g_kg: p.socGKg,
+      flash_drought_count_3yr: p.flashDroughtCount,
+      mean_temp_anomaly_c: p.tempAnomaly,
     }),
   });
   if (!res.ok) throw new Error(`Field intelligence score failed: ${res.statusText}`);
@@ -355,15 +355,16 @@ export async function fetchFieldIntelligenceFromPython(params?: any): Promise<an
  * Fetches Explainable AI decision rationale for a crop
  */
 export async function fetchCropRationaleFromPython(cropId: string, soil?: string, ec?: number): Promise<any> {
-  const s = soil || 'alluvial_clay';
-  const e = ec ?? 1.8;
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/xai/rationale/${cropId}?soil=${s}&ec=${e}`);
+  const q = new URLSearchParams();
+  if (soil) q.set('soil', soil);
+  if (ec != null) q.set('ec', String(ec));
+  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/xai/rationale/${cropId}?${q}`);
   if (!res.ok) throw new Error(`Crop rationale failed: ${res.statusText}`);
   return res.json();
 }
 
 /**
- * Ingests 5 years (10 seasons) of historical NASA telemetry and builds the 16D Field Memory Dataset
+ * Requests field-history ingestion; engine reports unavailable unless a real sourced provider is configured
  */
 export async function ingest5YearFieldHistoryFromPython(params: {
   fieldId: string;
@@ -384,7 +385,7 @@ export async function ingest5YearFieldHistoryFromPython(params: {
       lat: params.lat,
       lon: params.lon,
       polygon_boundary: params.polygonBoundary,
-      area_feddan: params.areaFeddan ?? 15.0,
+      area_feddan: params.areaFeddan,
       soil_type: params.soilType || 'clay_loam',
       irrigation_system: params.irrigationSystem || 'drip',
       crop_category_preference: params.cropCategoryPreference || 'all',

@@ -51,3 +51,6 @@ yarn-error.log*
 # Deliberately NOT ignored (the old file hid these and lost work):
 # docs/, *.md, screenshots/, assets/, *.png/*.jpg/*.mp4 media,
 # blinkui/package-lock.json, .env.example templates.
+
+!blinkui/public/*.png
+!public/*.png

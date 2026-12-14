@@ -86,7 +86,7 @@ export interface EgyptianCultivar {
   registrationCode: string;
   suitableRegions: ('delta' | 'middle_egypt' | 'upper_egypt' | 'reclaimed_desert')[];
   maturityDays: number;
-  salinityToleranceDsM: number;
+  salinityToleranceDsM: number | null;
   featuresAr: string;
   featuresEn: string;
 }
@@ -136,7 +136,7 @@ export interface EgyptianCropProfile {
     marketPricePerUnit: number;
     grossRevenuePerFeddan: number;
     netProfitPerFeddan: number;
-  };
+  } | null;
   soilSynergyNoteAr: string;
   soilSynergyNoteEn: string;
   optimalSowingWindowAr?: string;
@@ -161,10 +161,10 @@ export interface Crop {
   harvestIndexBase: number;      // Reference Harvest Index HI_0 [0.15 - 0.70]
   tBaseC: number;                // Base temperature for GDD (°C)
   tCritFloweringC: number;       // Critical anthesis temperature threshold (°C)
-  gddRequired: number;           // Total Growing Degree Days to physiological maturity
+  gddRequired: number | null;           // Total Growing Degree Days to physiological maturity
   nFixationKgHa: number;         // Biological N fixation credit left for next crop (kg N/ha)
-  nDemandKgHa: number;           // Total required seasonal N fertilizer input (kg N/ha)
-  residueOrganicMatterScore: number; // Crop residue score (1 to 10)
+  nDemandKgHa: number | null;           // Total required seasonal N fertilizer input (kg N/ha)
+  residueOrganicMatterScore: number | null; // Crop residue score (1 to 10)
 
   // FAO-56 Water & Biophysical Parameters
   kcIni: number;
@@ -176,22 +176,23 @@ export interface Crop {
   
   // EcoCrop & Climate Envelope
   tBase: number;
-  tOpt: number;
-  tMax: number;
-  gddMaturity: number;           // Growing degree days needed to mature
+  tOpt: number | null;
+  tMax: number | null;
+  tMaxOptimalC?: number;
+  gddMaturity: number | null;           // Growing degree days needed to mature
   waterRequirementMm: number;    // Seasonal water requirement (mm)
   
   // Soil & Resilience Characteristics
   salinityToleranceDsM: number;  // EC threshold (dS/m)
   nitrogenFixationKgHa: number;  // Biological N fixation (positive for legumes)
   residueBiomassTonHa: number;   // Crop residue left on field
-  waterloggingTolerance: 'low' | 'medium' | 'high';
+  waterloggingTolerance: 'low' | 'medium' | 'high' | 'unknown';
   nematodeSusceptibility?: 'low' | 'medium' | 'high';
   
   // Economic / Market Profile
   avgCostPerHa: number;          // In USD
   avgRevenuePerHa: number;       // In USD
-  marketLiquidity: 'high' | 'medium' | 'low';
+  marketLiquidity: 'high' | 'medium' | 'low' | 'unknown';
 
   // Agro-Ecological Region Envelope
   suitableRegions?: ('mena_arid' | 'mediterranean' | 'temperate_us')[];

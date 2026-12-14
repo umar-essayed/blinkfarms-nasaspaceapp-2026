@@ -492,7 +492,7 @@ export default function LiveVoiceOverlay({
               <span className="text-[#EFDFC8] font-bold block text-[10px] mb-0.5">
                 {lang === 'ar' ? 'كلامك:' : 'You said:'}
               </span>
-              "{userTranscript}"
+              &quot;{userTranscript}&quot;
             </div>
           )}
 

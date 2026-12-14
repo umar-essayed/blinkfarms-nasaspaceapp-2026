@@ -21,7 +21,7 @@ Meet BlinkFarms: adapting agriculture with NASA data for the Field Shift challen
 
 2
 00:00:05,200 --> 00:00:11,500
-We fuse NASA SMAP, HLS, and ECOSTRESS at 30-meter precision, predicting flash drought 14 days early.
+Satellite ingestion is configurable but not live; missing data is shown as unavailable, never invented.
 
 3
 00:00:11,500 --> 00:00:18,200
@@ -33,7 +33,7 @@ While Blink AI agronomist executes live space tools to optimize farmer decisions
 
 5
 00:00:24,800 --> 00:00:28,600
-Saving 40% water and increasing farmer profits by 41%. BlinkFarms: Cairo 2026.
+BlinkFarms: honest numbers first. Cairo 2026.
 """
 
 with open(SRT_FILE, "w", encoding="utf-8") as f:
@@ -88,13 +88,12 @@ async def record_screen():
         
         page = await context.new_page()
         
-        # Seed localStorage on target origin
+        # Seed DEMO localStorage (labelled demo state, no fake auth user) on target origin
         print("⚙️ Initializing local storage & presets...")
         await page.goto(f"{BASE_URL}", wait_until="domcontentloaded")
         await page.evaluate("""() => {
             localStorage.setItem('blinkfarms_lang', 'en');
             localStorage.setItem('blinkfarms_story_v3', 'true');
-            localStorage.setItem('blinkfarms_auth_user', JSON.stringify({ name: 'Omar', email: 'farmer@blinkfarms.eg' }));
             localStorage.setItem('blinkfarms_selected_preset', 'nile_delta');
             localStorage.setItem('blinkfarms_wizard_completed', 'true');
             localStorage.setItem('blinkfarms_wizard_answers', JSON.stringify({
@@ -169,9 +168,9 @@ async def record_screen():
             pass
             
         # ---------------------------------------------------------------------
-        # SCENE 4: BlinkAI Autonomous Agronomist Chatbot (18.0s - 25.0s)
+        # SCENE 4: BlinkAI Advisor Chatbot (demo) (18.0s - 25.0s)
         # ---------------------------------------------------------------------
-        print("📱 [18.0s] Scene 4: Blink AI Autonomous Agronomist & Tools...")
+        print("📱 [18.0s] Scene 4: Blink AI Advisor & Tools (demo)...")
         chat_prompt = "Optimize 3-year crop rotation under 30% water deficit"
         await page.evaluate("""(prompt) => {
             window.location.href = '/chat?prompt=' + encodeURIComponent(prompt);
