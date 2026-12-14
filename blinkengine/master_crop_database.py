@@ -1,88 +1,131 @@
 # ==============================================================================
-# BlinkFarms — Master Agronomic Crop Database (v3.6)
-# Unified FAO-56 / AquaCrop / ARC 48-Crop Database across 8 Standard Categories
-# Single Source of Truth for Python Biophysical Core & Next.js API
+# BlinkFarms — Crop catalog (single source of truth, estimates only)
+#
+# Canonical source: blinkengine/fao_categorized_crops.json
+# blinkui/src/lib/fao_categorized_crops.json is a generated copy that must stay
+# byte-identical; edit only the canonical file and regenerate the copy.
+#
+# Every agronomic/economic value in the catalog is an editable, unverified
+# estimate (provenance: source=unknown, quality=unverified_estimate,
+# as_of=null, official=False). Nothing here is certified, official, or
+# attributed to any ministry, research center, bulletin, or registry.
 # ==============================================================================
 
-import os
+import copy
 import json
-from typing import Dict, List, Any, Optional
+import os
+from typing import Any, Dict, List, Optional
 
 _JSON_PATH = os.path.join(os.path.dirname(__file__), "fao_categorized_crops.json")
 
 with open(_JSON_PATH, "r", encoding="utf-8") as f:
     _RAW_DB = json.load(f)
 
+CATALOG_METADATA: Dict[str, Any] = _RAW_DB.get("catalog_metadata", {})
 CATEGORIES: List[Dict[str, Any]] = _RAW_DB.get("categories", [])
 CATEGORIES_BY_ID: Dict[str, Dict[str, Any]] = {c["id"]: c for c in CATEGORIES}
-
 ALL_CROPS_RAW: List[Dict[str, Any]] = _RAW_DB.get("crops", [])
 CROPS_BY_ID: Dict[str, Dict[str, Any]] = _RAW_DB.get("crops_by_id", {})
 
-# ------------------------------------------------------------------------------
-# High-Performance Helper Functions
-# ------------------------------------------------------------------------------
+# Only true synonyms alias to a catalog crop. durum_wheat / winter_wheat /
+# spring_wheat / paddy_rice deliberately have NO alias: they have no catalog
+# entry and must fail explicitly instead of silently taking wheat/rice.
+CROP_ALIASES: Dict[str, str] = {
+    "corn": "maize",
+    "groundnut": "peanut",
+    "faba": "faba_bean",
+    "potatoes": "potato",
+    "beet": "sugar_beet",
+    "berseem": "clover_berseem",
+    "berseem_clover": "clover_berseem",
+    "lucerne": "alfalfa",
+}
+
+
+class UnknownCropError(KeyError):
+    """Raised when a crop id has no catalog entry (never falls back)."""
+
+
+def validate_catalog_consistency() -> None:
+    """Reject internal contradictions instead of silently serving them."""
+    ids = [c["id"] for c in ALL_CROPS_RAW]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Catalog contains duplicate crop ids")
+    if set(ids) != set(CROPS_BY_ID):
+        raise ValueError("Catalog crops and crops_by_id disagree on crop ids")
+    for crop in ALL_CROPS_RAW:
+        if CROPS_BY_ID[crop["id"]] != crop:
+            raise ValueError(f"Catalog crops/crops_by_id mismatch for {crop['id']}")
+        prov = crop.get("provenance") or {}
+        if prov.get("quality") != "unverified_estimate" or prov.get("as_of") is not None:
+            raise ValueError(f"Crop {crop['id']} is missing estimate provenance")
+        if "certified_variety_ar" in crop or "price_usd_ton" in crop:
+            raise ValueError(f"Crop {crop['id']} carries a removed unverified field")
+
+
+validate_catalog_consistency()
+
+
+def resolve_crop_id(crop_id: str) -> Optional[str]:
+    if not isinstance(crop_id, str):
+        return None
+    cid = crop_id.strip().lower()
+    if cid in CROPS_BY_ID:
+        return cid
+    return CROP_ALIASES.get(cid)
+
+
 def get_crop(crop_id: str) -> Optional[Dict[str, Any]]:
-    """O(1) lookup of crop by ID, with alias resolution."""
-    if crop_id in CROPS_BY_ID:
-        return CROPS_BY_ID[crop_id]
-    # Common aliases
-    aliases = {
-        "wheat_giza171": "wheat",
-        "durum_wheat": "wheat",
-        "corn": "maize",
-        "groundnut": "peanut",
-        "faba": "faba_bean",
-        "potatoes": "potato",
-        "beet": "sugar_beet",
-        "berseem": "clover_berseem",
-        "lucerne": "alfalfa"
-    }
-    target = aliases.get(crop_id, crop_id)
-    return CROPS_BY_ID.get(target)
+    """Lookup by id or true-synonym alias. Unknown ids return None.
+
+    Returns a deep copy so callers cannot mutate the shared catalog and
+    create contradictions for other consumers.
+    """
+    resolved = resolve_crop_id(crop_id)
+    if resolved is None:
+        return None
+    return copy.deepcopy(CROPS_BY_ID[resolved])
+
+
+def get_crop_or_raise(crop_id: str) -> Dict[str, Any]:
+    crop = get_crop(crop_id)
+    if crop is None:
+        raise UnknownCropError(
+            f"Unknown crop id {crop_id!r}: no catalog entry and no synonym alias. "
+            "Refusing to substitute another crop (e.g. wheat)."
+        )
+    return crop
+
 
 def get_all_master_crops() -> Dict[str, Dict[str, Any]]:
-    """Returns all 48 crops mapped by ID."""
-    return CROPS_BY_ID
+    return copy.deepcopy(CROPS_BY_ID)
+
 
 def get_master_crop_by_id(crop_id: str) -> Optional[Dict[str, Any]]:
-    """O(1) lookup of crop by ID."""
     return get_crop(crop_id)
 
-def get_agronomic_categories() -> List[Dict[str, Any]]:
-    """Returns the 8 standard agronomic categories."""
-    return CATEGORIES
 
-def filter_crops_by_soil_and_climate(
-    category: Optional[str] = None,
-    season: Optional[str] = None,
-    max_salinity_ec: Optional[float] = None,
-    nematode_safe_only: bool = False,
-    annual_only: bool = False
-) -> List[Dict[str, Any]]:
-    """Sub-millisecond filtering of crops by agronomic constraints."""
-    return filter_crops(
-        category=category,
-        season=season,
-        max_salinity_ec=max_salinity_ec,
-        nematode_safe_only=nematode_safe_only,
-        annual_only=annual_only
-    )
+def get_agronomic_categories() -> List[Dict[str, Any]]:
+    return copy.deepcopy(CATEGORIES)
 
 
 def get_crops_by_category(category_id: str) -> List[Dict[str, Any]]:
-    """Returns all crops under a specific category (e.g. 'cereals', 'legumes')."""
-    return [c for c in ALL_CROPS_RAW if c.get("category") == category_id]
+    return [copy.deepcopy(c) for c in ALL_CROPS_RAW if c.get("category") == category_id]
+
 
 def filter_crops(
     category: Optional[str] = None,
     season: Optional[str] = None,
     max_salinity_ec: Optional[float] = None,
     nematode_safe_only: bool = False,
-    annual_only: bool = False
+    annual_only: bool = False,
 ) -> List[Dict[str, Any]]:
-    """
-    Sub-millisecond filtering of crops by agronomic constraints.
+    """Filter by catalog estimates.
+
+    Salinity gate: a crop passes when soil EC <= its (unverified) threshold
+    estimate. Yield decline beyond the threshold is estimated separately by
+    salinity_yield_factor() using the catalog slope — the same threshold and
+    slope everywhere, no second salinity model in this layer.
     """
     results = []
     for c in ALL_CROPS_RAW:
@@ -96,78 +139,169 @@ def filter_crops(
             continue
         if annual_only and c.get("growth_habit") != "annual":
             continue
-        results.append(c)
+        results.append(copy.deepcopy(c))
     return results
 
+
+def filter_crops_by_soil_and_climate(
+    category: Optional[str] = None,
+    season: Optional[str] = None,
+    max_salinity_ec: Optional[float] = None,
+    nematode_safe_only: bool = False,
+    annual_only: bool = False,
+) -> List[Dict[str, Any]]:
+    return filter_crops(
+        category=category,
+        season=season,
+        max_salinity_ec=max_salinity_ec,
+        nematode_safe_only=nematode_safe_only,
+        annual_only=annual_only,
+    )
+
+
 # ------------------------------------------------------------------------------
-# Backward Compatibility Adapter for Legacy ROTATION_CROPS
+# Declared-assumption helpers (no invented facts)
 # ------------------------------------------------------------------------------
+def estimate_gdd(crop: Dict[str, Any], assumed_mean_temp_c: Optional[float] = None) -> Optional[float]:
+    """GDD estimate only under a caller-declared mean-temperature assumption.
+
+    gdd = sum(stage_days) * max(0, assumed_mean_temp_c - t_base).
+    Without an explicit assumption this returns None — there is no stored
+    GDD requirement and no days*constant shortcut.
+    """
+    if assumed_mean_temp_c is None:
+        return None
+    return float(sum(crop["stage_days"]) * max(0.0, assumed_mean_temp_c - crop["t_base"]))
+
+
+def salinity_yield_factor(crop: Dict[str, Any], soil_ec_ds_m: float) -> float:
+    """Maas-Hoffman style relative-yield estimate using threshold AND slope.
+
+    factor = max(0, 1 - (slope_pct/100) * max(0, EC - threshold)).
+    Both parameters are unverified catalog estimates.
+    """
+    if soil_ec_ds_m < 0:
+        raise ValueError("soil_ec_ds_m must be >= 0")
+    excess = max(0.0, soil_ec_ds_m - crop["salinity_threshold_dsm"])
+    return float(max(0.0, 1.0 - (crop["salinity_slope_pct"] / 100.0) * excess))
+
+
+def estimate_seasonal_etc_mm(
+    crop: Dict[str, Any], et0_mm_day_by_stage: List[float]
+) -> float:
+    """Stage-Kc ETc estimate; Kc is used only here, with caller-supplied ET0.
+
+    et0_mm_day_by_stage must have one mean ET0 (mm/day) per growth stage.
+    This is not a daily water balance and is not used by the economic engine.
+    """
+    kc = [crop["kc_ini"], crop["kc_mid"], crop["kc_mid"], crop["kc_end"]]
+    if len(et0_mm_day_by_stage) != len(crop["stage_days"]):
+        raise ValueError("et0_mm_day_by_stage must have one value per growth stage")
+    return float(
+        sum(days * k * et0 for days, k, et0 in zip(crop["stage_days"], kc, et0_mm_day_by_stage))
+    )
+
+
+# Declared editable FX assumption used only to express legacy per-ha USD
+# fields. It is an unverified estimate (as_of=null), not a market rate.
+LEGACY_EGP_PER_USD_ASSUMPTION = 48.0
+FEDDAN_TO_HA = 0.42
+
+
 def _build_legacy_compatible_crop(raw: Dict[str, Any]) -> Dict[str, Any]:
-    c = dict(raw)
-    c3_c4 = "C4" if raw["id"] in ["maize", "sorghum", "panicum", "silage_corn", "sudangrass", "sugarcane"] else "C3"
-    c["c3_c4pathway"] = c3_c4
-    # Legacy camelCase keys
+    """Compatibility view generated from the single catalog source.
+
+    Unknowns stay unknown: tOpt/tMax/gdd/nDemand/marketLiquidity are
+    None/'unknown' rather than fixed-offset or water-derived inventions.
+    Consumers must handle the nulls instead of treating estimates as facts.
+    """
+    c = copy.deepcopy(raw)
+    c["c3_c4pathway"] = (
+        "C4"
+        if raw["id"] in ["maize", "sorghum", "panicum", "silage_corn", "sudangrass", "sugarcane"]
+        else "C3"
+    )
     c["nameAr"] = raw["name_ar"]
     c["nameEn"] = raw["name_en"]
     c["family"] = raw["botanical_family"]
-    c["isPerennial"] = (raw["growth_habit"] in ["perennial_forage", "permanent_orchard"])
+    c["isPerennial"] = raw["growth_habit"] in ["perennial_forage", "permanent_orchard"]
     c["growthHabit"] = raw["growth_habit"]
     c["nematodeSusceptibility"] = raw["nematode_susceptibility"]
     c["salinityToleranceDsM"] = raw["salinity_threshold_dsm"]
+    c["salinitySlopePct"] = raw["salinity_slope_pct"]
     c["rootDepthMaxM"] = raw["root_depth_m"]
     c["waterRequirementMm"] = raw["water_need_mm"]
     c["nitrogenFixationKgHa"] = raw["n_fixation_kg_ha"]
     c["nFixationKgHa"] = raw["n_fixation_kg_ha"]
+    # Nitrogen demand is NOT derived from water need; unknown until a sourced,
+    # soil-test based recommendation exists.
+    c["nDemandKgHa"] = None
+    c["nDemandQuality"] = "unknown_not_derived_from_water"
     c["residueBiomassTonHa"] = raw["residue_ton_ha"]
+    c["residueUsage"] = "catalog_estimate_only_not_used_by_economics_or_soil_health_in_this_layer"
+    c["residueOrganicMatterScore"] = None
     c["kcIni"] = raw["kc_ini"]
     c["kcMid"] = raw["kc_mid"]
     c["kcEnd"] = raw["kc_end"]
+    c["kcUsage"] = "used_only_by_estimate_seasonal_etc_mm_with_caller_supplied_et0"
     c["ky"] = raw["ky"]
     c["depletionP"] = raw["depletion_p"]
     c["tBaseC"] = raw["t_base"]
     c["tBase"] = raw["t_base"]
-    c["tOpt"] = float(raw["t_max_optimal"] - 4.0)
-    c["tMax"] = float(raw["t_crit_flowering"] + 4.0)
+    # No fixed-offset tOpt/tMax inventions.
+    c["tOpt"] = None
+    c["tMax"] = None
+    c["tOptQuality"] = "unknown_not_derived_by_fixed_offset"
+    c["tMaxQuality"] = "unknown_not_derived_by_fixed_offset"
+    c["tMaxOptimalC"] = raw["t_max_optimal"]
     c["tCritFloweringC"] = raw["t_crit_flowering"]
-    c["wpNormalizedGm2"] = raw["wp_star"]
-    c["harvestIndexBase"] = raw["hi_base"]
-    c["gddRequired"] = sum(raw["stage_days"]) * 12.0
-    c["gddMaturity"] = sum(raw["stage_days"]) * 12.0
-    c["waterloggingTolerance"] = "high" if raw["id"] in ["rice", "sugarcane"] else ("medium" if raw["id"] in ["wheat", "clover_berseem"] else "low")
-    c["avgCostPerHa"] = raw["baseline_cost_egp_feddan"] * 2.38095 / 48.0
-    c["avgRevenuePerHa"] = (raw["potential_yield_ton_feddan"] * raw["price_egp_ton"]) * 2.38095 / 48.0
-    c["marketLiquidity"] = "high" if raw["market_suitability"] >= 0.90 else "medium"
+    # GDD only via estimate_gdd() with a declared mean-temperature assumption.
+    c["gddRequired"] = None
+    c["gddMaturity"] = None
+    c["gddQuality"] = "unknown_without_declared_mean_temperature_assumption"
+    c["waterloggingTolerance"] = "unknown"
+    # Legacy USD/ha fields: derived from catalog EGP estimates with the
+    # declared editable FX assumption above; revenue is at potential yield.
+    c["avgCostEgpPerFeddan"] = raw["baseline_cost_egp_feddan"]
+    c["avgRevenueEgpPerFeddanAtPotentialYield"] = (
+        raw["potential_yield_ton_feddan"] * raw["price_egp_ton"]
+    )
+    c["avgCostPerHa"] = raw["baseline_cost_egp_feddan"] / FEDDAN_TO_HA / LEGACY_EGP_PER_USD_ASSUMPTION
+    c["avgRevenuePerHa"] = (
+        raw["potential_yield_ton_feddan"] * raw["price_egp_ton"]
+    ) / FEDDAN_TO_HA / LEGACY_EGP_PER_USD_ASSUMPTION
+    c["avgCostRevenueQuality"] = "unverified_estimate_usd_via_declared_fx_assumption"
+    c["marketLiquidity"] = "unknown"
+    c["marketSuitabilityEstimate"] = raw["market_suitability"]
+    c["marketSuitabilityQuality"] = "unverified_subjective_estimate_not_market_data"
     c["egyptianProfile"] = {
         "cropId": raw["id"],
+        "catalogCropId": raw["id"],
+        "provenance": copy.deepcopy(raw["provenance"]),
         "traditionalUnitAr": "طن",
         "traditionalUnitEn": "Metric Ton",
         "unitWeightKg": 1000.0,
         "expectedYieldPerFeddan": {
-            "min": float(round(raw["potential_yield_ton_feddan"] * 0.8, 1)),
-            "max": float(round(raw["potential_yield_ton_feddan"] * 1.2, 1)),
-            "average": float(round(raw["potential_yield_ton_feddan"], 1)),
+            # Declared scenario range around the unverified potential-yield
+            # estimate, not a measured min/max.
+            "min": float(round(raw["potential_yield_ton_feddan"] * 0.8, 2)),
+            "max": float(round(raw["potential_yield_ton_feddan"] * 1.2, 2)),
+            "average": float(raw["potential_yield_ton_feddan"]),
+            "rangeBasis": "declared_scenario_80_to_120_percent_of_unverified_potential_yield_estimate",
             "traditionalUnitAr": "طن/فدان",
             "traditionalUnitEn": "Ton/Feddan",
-            "metricTonsAverage": float(round(raw["potential_yield_ton_feddan"], 1))
+            "metricTonsAverage": float(raw["potential_yield_ton_feddan"]),
         },
-        "certifiedCultivars": [{
-            "nameAr": raw["certified_variety_ar"],
-            "nameEn": raw["name_en"],
-            "registrationCode": f"ARC-EGY-{raw['id'][:3].upper()}",
-            "suitableRegions": ["delta", "middle_egypt", "upper_egypt", "reclaimed_desert"],
-            "maturityDays": sum(raw["stage_days"]),
-            "salinityToleranceDsM": raw["salinity_threshold_dsm"],
-            "featuresAr": f"صنف معتمد رسمي بإنتاجية {raw['potential_yield_ton_feddan']} طن/فدان واحتياج مائي {raw['water_need_mm']} مم",
-            "featuresEn": f"Official ARC certified cultivar ({raw['potential_yield_ton_feddan']} ton/fed)"
-        }]
+        # Names only: no registration codes, no certification, no regions.
+        "exampleVarietyNamesAr": raw["example_variety_names_ar"],
+        "exampleVarietyNamesStatus": "unverified_names_only_not_certified",
+        "certifiedCultivars": [],
     }
     return c
+
 
 ROTATION_CROPS_48: Dict[str, Dict[str, Any]] = {
     c_id: _build_legacy_compatible_crop(c_data)
     for c_id, c_data in CROPS_BY_ID.items()
 }
-
-# Add legacy aliases to prevent any key mismatch in legacy tests
-ROTATION_CROPS_48["durum_wheat"] = ROTATION_CROPS_48["wheat"]
-ROTATION_CROPS_48["wheat_giza171"] = ROTATION_CROPS_48["wheat"]
+# No durum_wheat/wheat_giza171 aliases: unknown ids must fail explicitly.
