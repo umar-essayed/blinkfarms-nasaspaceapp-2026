@@ -19,6 +19,7 @@ import { DEFAULT_PRIORITIES } from './fieldPresets';
 export const PYTHON_ENGINE_URL =
   process.env.NEXT_PUBLIC_PYTHON_ENGINE_URL ||
   process.env.PYTHON_ENGINE_URL ||
+  process.env.ENGINE_API_URL ||
   'http://127.0.0.1:8000';
 
 export interface PythonTelemetryParams {
@@ -180,7 +181,8 @@ export async function fetchTelemetryFromPython(
   };
 
   try {
-    const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/telemetry`, {
+    const endpoint = typeof window !== 'undefined' ? '/api/telemetry' : `${PYTHON_ENGINE_URL}/api/v1/telemetry`;
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -129,7 +129,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
             onClick={(e) => e.stopPropagation()}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.svg" alt="" className="w-14 h-14 mx-auto rounded-[14px]" />
+            <img src="/logo.png" alt="" className="w-14 h-14 mx-auto rounded-[14px]" />
             <div>
               <h3 className="text-base font-bold text-ink">
                 {ar ? 'تثبيت BlinkFarms على الشاشة الرئيسية' : 'Install BlinkFarms on your home screen'}

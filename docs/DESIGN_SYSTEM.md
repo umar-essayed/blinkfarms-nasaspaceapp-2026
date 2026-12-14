@@ -1,3 +1,16 @@
+# BlinkFarms design system (round 3)
+
+Round 2 was rejected by the owner (beige, capsules, boxes-in-boxes, clutter).
+Round 3 rules: white canvas `#FFFFFF`, surface `#F4F7F4`, ink `#14201A`,
+one deep-green primary `#14532D`, one amber accent `#B45309` (focus/active
+nav only), hairlines `#E3E8E4`, secondary text `#54655B`, semantic state
+colors only (`#166534`/`#92400E`/`#B91C1C`). No gradients, no beige.
+One font everywhere: Cairo 400/600/800, tabular numbers. Logo: the original
+`/logo.png`. One card level per screen; everything else is lists, hairline
+dividers and whitespace. No capsules/badges except one real state. Short
+copy: title + one line + content. Mobile header: logo + name + one button,
+bottom nav; desktop sidebar.
+
 # BlinkFarms design system
 
 One system for every surface. Identity: a field instrument — neutral canvas,

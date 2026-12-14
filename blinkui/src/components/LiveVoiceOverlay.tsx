@@ -387,7 +387,7 @@ export default function LiveVoiceOverlay({
       <div className="w-full max-w-xl flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5">
           <img
-            src="/blink-ai-logo.png"
+            src="/logo.png"
             alt="BlinkAI"
             className="w-9 h-9 rounded-full object-cover border border-[#FBF0D3]/40 shadow-md shrink-0"
           />
@@ -466,7 +466,7 @@ export default function LiveVoiceOverlay({
             }`}
           >
             <img
-              src="/blink-ai-logo.png"
+              src="/logo.png"
               alt="BlinkAI"
               className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-white/30 shadow-2xl mb-1.5 transition-transform duration-200"
               style={{

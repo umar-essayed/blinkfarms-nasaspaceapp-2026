@@ -9,7 +9,7 @@ import type { Config } from 'tailwindcss';
  *
  * Rules encoded here:
  * - Spacing: Tailwind's 4pt scale (1=4px …); layout rhythm on 8pt steps.
- * - Type: IBM Plex Sans Arabic (400/500/600/700), 12/14/16/20/24/32 scale,
+ * - Type: Cairo (400/600/800), 12/14/16/20/24/32 scale,
  *   generous Arabic line-height. Hierarchy = size + weight, never 900.
  * - Radius: 6 / 10 / 14 / 18 / full. Shadow: three soft elevations only.
  * - Touch: `min-h-touch` / `min-w-touch` = 44px for every interactive target.
@@ -31,9 +31,7 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: [
-          "'IBM Plex Sans Arabic'",
-          'Tajawal',
-          'Cairo',
+          "'Cairo'",
           '-apple-system',
           'BlinkMacSystemFont',
           "'Segoe UI'",
@@ -51,42 +49,42 @@ const config: Config = {
         '3xl': ['2rem', { lineHeight: '2.625rem' }],
       },
       colors: {
-        bg: '#F5F6F3',
-        surface: { DEFAULT: '#FFFFFF', 2: '#EEF1EA', 3: '#E3E8DE' },
+        bg: '#FFFFFF',
+        surface: { DEFAULT: '#FFFFFF', 2: '#F4F7F4', 3: '#E3E8E4' },
         text: {
-          DEFAULT: '#1A241C',
-          2: '#435144',
-          3: '#5A6B5C',
+          DEFAULT: '#14201A',
+          2: '#54655B',
+          3: '#54655B',
           inverse: '#FFFFFF',
         },
-        border: { DEFAULT: '#D8DED3', strong: '#B9C4B4' },
+        border: { DEFAULT: '#E3E8E4', strong: '#C9D4CC' },
         primary: {
-          DEFAULT: '#1F5C36',
-          hover: '#184A2B',
-          active: '#123A21',
-          soft: '#E2EFE3',
+          DEFAULT: '#14532D',
+          hover: '#0F4022',
+          active: '#0B331B',
+          soft: '#E7F0E9',
         },
-        info: { DEFAULT: '#0F5E63', soft: '#E0EFEF' },
-        warning: { DEFAULT: '#7A4E00', fill: '#D9A441', soft: '#FBF0D3' },
-        danger: { DEFAULT: '#B3261E', hover: '#8F1D17', soft: '#FBE9E7' },
-        success: { DEFAULT: '#1F6B3A', soft: '#E2EFE3' },
+        info: { DEFAULT: '#14532D', soft: '#E7F0E9' },
+        warning: { DEFAULT: '#92400E', fill: '#B45309', soft: '#FBF3E4' },
+        danger: { DEFAULT: '#B91C1C', hover: '#991B1B', soft: '#FDECEC' },
+        success: { DEFAULT: '#166534', soft: '#E7F0E9' },
         // Legacy aliases -> same tokens (do not add new usages)
-        ink: { DEFAULT: '#1A241C', 2: '#243428', 3: '#435144' },
-        paper: { DEFAULT: '#F5F6F3', 2: '#EEF1EA', card: '#FFFFFF' },
-        leaf: { DEFAULT: '#1F5C36', soft: '#E2EFE3' },
-        canal: { DEFAULT: '#0F5E63', soft: '#E0EFEF' },
-        wheat: { DEFAULT: '#7A4E00', fill: '#D9A441', soft: '#FBF0D3' },
-        clay: { DEFAULT: '#B3261E', soft: '#FBE9E7' },
-        muted: '#435144',
+        ink: { DEFAULT: '#14201A', 2: '#14201A', 3: '#54655B' },
+        paper: { DEFAULT: '#FFFFFF', 2: '#F4F7F4', card: '#FFFFFF' },
+        leaf: { DEFAULT: '#14532D', soft: '#E7F0E9' },
+        canal: { DEFAULT: '#14532D', soft: '#E7F0E9' },
+        wheat: { DEFAULT: '#92400E', fill: '#B45309', soft: '#FBF3E4' },
+        clay: { DEFAULT: '#B91C1C', soft: '#FDECEC' },
+        muted: '#54655B',
         forest: {
-          50: '#EEF1EA', 100: '#E2EFE3', 200: '#C9DCC9', 300: '#9DBFA3',
-          400: '#5E8A68', 500: '#356B45', 600: '#1F5C36', 700: '#184A2B',
-          800: '#123A21', 900: '#1A241C', 950: '#101812',
+          50: '#F4F7F4', 100: '#E7F0E9', 200: '#CFE0D4', 300: '#9DBFA8',
+          400: '#5E8A68', 500: '#2F6B45', 600: '#14532D', 700: '#0F4022',
+          800: '#0B331B', 900: '#14201A', 950: '#14201A',
         },
         cream: {
-          50: '#FFFFFF', 100: '#F5F6F3', 200: '#EEF1EA', 300: '#E3E8DE',
-          400: '#B9C4B4', 500: '#5A6B5C', 600: '#435144', 700: '#33402F',
-          800: '#243428', 900: '#1A241C', 950: '#101812',
+          50: '#FFFFFF', 100: '#FFFFFF', 200: '#F4F7F4', 300: '#E3E8E4',
+          400: '#C9D4CC', 500: '#54655B', 600: '#54655B', 700: '#54655B',
+          800: '#14201A', 900: '#14201A', 950: '#14201A',
         },
       },
       borderRadius: {

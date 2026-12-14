@@ -666,7 +666,7 @@ export default function BlinkFarmsApp() {
     <div
       dir={dirFor(lang)}
       className="min-h-screen w-full max-w-full overflow-x-hidden bg-[var(--bf-surface)] text-[var(--bf-text)] pb-24 md:pb-10"
-      style={{ fontFamily: "'Cairo', 'IBM Plex Sans Arabic', Tajawal, sans-serif" }}
+      style={{ fontFamily: "'Cairo', sans-serif" }}
     >
       <a
         href="#main"

@@ -101,7 +101,7 @@ export default function ProfileModal({
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/logo.svg"
+              src="/logo.png"
               alt=""
               className="w-7 h-7 absolute -bottom-1 -end-1 rounded-md"
             />
@@ -162,7 +162,7 @@ export default function ProfileModal({
 
         <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-muted font-bold">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.svg" alt="" className="w-4 h-4 rounded" />
+          <img src="/logo.png" alt="" className="w-4 h-4 rounded" />
           <span>BlinkFarms — {d.tagline}</span>
         </div>
       </div>
