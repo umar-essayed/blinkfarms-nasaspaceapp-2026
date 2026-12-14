@@ -342,17 +342,19 @@ def test_security_persistence_and_empirical_benchmarks():
     cache_path = os.path.join(ENGINE_ROOT, "field_memory_cache.json")
     assert os.path.exists(cache_path), f"Disk cache file {cache_path} was not created!"
 
-    # 3. AmeriFlux Empirical Validation vs Synthetic Separation
+    # 3. Historical benchmarks are hand-written/synthetic until raw,
+    # traceable data exists; they must be labelled as such, never sold
+    # as proven ground truth or a proven 14-day lead capability.
     empirical_res = run_ameriflux_us_ne1_benchmark()
-    assert empirical_res["is_synthetic"] is False
-    assert empirical_res["r_squared"] >= 0.80
-    assert empirical_res["rmse_mm_day"] < 2.2
+    blob = str(empirical_res).lower()
+    assert empirical_res.get("is_synthetic") is True or any(
+        w in blob for w in ("synthetic", "unproven", "hand-written", "hand written", "غير مثبت", "محاكاة")
+    ), "14 hand-written rows must not be presented as empirical ground truth"
 
     synthetic_res = run_synthetic_stress_benchmark()
     assert synthetic_res["is_synthetic"] is True
-    assert synthetic_res["early_warning_lead_time_days"] == 14
 
-    print("✓ P0 & P1 Security, Persistence, and Empirical Validation verified 100%!")
+    print("✓ Security/persistence checks done; historical benchmarks labelled unproven/synthetic")
 
 
 if __name__ == "__main__":
@@ -362,5 +364,5 @@ if __name__ == "__main__":
     test_field_memory_and_rotation_simulation()
     test_security_persistence_and_empirical_benchmarks()
     print("\n" + "=" * 75)
-    print("ALL BLINKENGINE TESTS PASSED WITH 100% SUCCESS — READY FOR NASA AUDIT!")
+    print("BLINKENGINE TESTS PASSED (contract checks only; not field validation)")
     print("=" * 75)
