@@ -1,208 +1,345 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Language } from '@/lib/types';
-import { DEMO_FIELDS, FieldPreset } from '@/lib/fieldPresets';
+import type { Language } from '@/lib/types';
+import {
+  DEMO_FIELDS,
+  DEMO_FIELD_PROVENANCE,
+  calculatePolygonAreaFeddan,
+  validateAreaFeddan,
+  validateCoordinates,
+  type FieldPreset,
+} from '@/lib/fieldPresets';
+
+export interface CustomFieldSetup {
+  lat: number;
+  lon: number;
+  name: string;
+  /** Area the user declares. It is not a boundary and not a measurement. */
+  declaredAreaFeddan: number;
+  currentCropId: string;
+  /** GPS/click supplies a point only; boundary stays undrawn until the map step. */
+  boundary: null;
+}
 
 interface FarmSetupGatewayProps {
   lang: Language;
   onSelectPreset: (preset: FieldPreset) => void;
-  onSelectCustom: (lat: number, lon: number, name: string, areaFeddan: number) => void;
+  onSelectCustom: (
+    lat: number,
+    lon: number,
+    name: string,
+    areaFeddan: number,
+    currentCropId?: string,
+  ) => void;
 }
 
-export default function FarmSetupGateway({
-  lang,
-  onSelectPreset,
-  onSelectCustom,
-}: FarmSetupGatewayProps) {
-  const [tab, setTab] = useState<'presets' | 'custom'>('presets');
+const CROP_OPTIONS = [
+  { id: '', ar: 'اختر المحصول الحالي أو السابق', en: 'Select current or previous crop' },
+  { id: 'wheat', ar: 'قمح', en: 'Wheat' },
+  { id: 'maize', ar: 'ذرة شامية', en: 'Maize' },
+  { id: 'berseem', ar: 'برسيم', en: 'Berseem clover' },
+  { id: 'rice', ar: 'أرز', en: 'Rice' },
+  { id: 'cotton', ar: 'قطن', en: 'Cotton' },
+  { id: 'vegetables', ar: 'خضروات', en: 'Vegetables' },
+  { id: 'fallow', ar: 'بور / راحة', en: 'Fallow / rest' },
+  { id: 'other', ar: 'محصول آخر', en: 'Other crop' },
+  { id: 'unknown', ar: 'لا أعرف بعد', en: 'Not sure yet' },
+];
+
+export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom }: FarmSetupGatewayProps) {
+  const ar = lang === 'ar';
+  // The user's own field is the primary path; samples are for trying the UI.
+  const [tab, setTab] = useState<'custom' | 'presets'>('custom');
   const [customName, setCustomName] = useState('');
-  const [customLat, setCustomLat] = useState('30.850');
-  const [customLon, setCustomLon] = useState('31.050');
-  const [customArea, setCustomArea] = useState(25);
+  const [customLat, setCustomLat] = useState('');
+  const [customLon, setCustomLon] = useState('');
+  const [customArea, setCustomArea] = useState('');
+  const [currentCropId, setCurrentCropId] = useState('');
   const [isGpsLocating, setIsGpsLocating] = useState(false);
+  const [gpsNote, setGpsNote] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const handleGps = () => {
-    if (navigator.geolocation) {
-      setIsGpsLocating(true);
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setIsGpsLocating(false);
-          setCustomLat(pos.coords.latitude.toFixed(4));
-          setCustomLon(pos.coords.longitude.toFixed(4));
-          if (!customName) {
-            setCustomName(lang === 'ar' ? 'مزرعتي الحالية (GPS)' : 'My Field (GPS)');
-          }
-        },
-        () => setIsGpsLocating(false),
-        { timeout: 8000 }
-      );
+    if (!navigator.geolocation) {
+      setFormError(ar ? 'المتصفح لا يدعم تحديد الموقع. أدخل الإحداثيات يدويًا.' : 'Geolocation is not supported. Enter coordinates manually.');
+      return;
     }
+    setIsGpsLocating(true);
+    setFormError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsGpsLocating(false);
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lon = Number(pos.coords.longitude.toFixed(6));
+        if (!validateCoordinates(lat, lon).valid) {
+          setFormError(ar ? 'رجع الـ GPS بإحداثيات غير صالحة.' : 'GPS returned invalid coordinates.');
+          return;
+        }
+        setCustomLat(String(lat));
+        setCustomLon(String(lon));
+        const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+        setGpsNote(
+          ar
+            ? `تم ملء نقطة الموقع فقط${accuracy ? ` (دقة تقريبية ±${accuracy} م)` : ''}. لم يتم إنشاء حدود أو مساحة — ارسم الحدود على الخريطة بعد الحفظ.`
+            : `Point filled only${accuracy ? ` (approx. ±${accuracy} m)` : ''}. No boundary or area was created — draw the boundary on the map after saving.`,
+        );
+      },
+      (geoError) => {
+        setIsGpsLocating(false);
+        setFormError(
+          ar
+            ? `فشل تحديد الموقع: ${geoError.message || 'تم رفض الإذن أو انتهت المهلة'}. أدخل الإحداثيات يدويًا.`
+            : `Location failed: ${geoError.message || 'permission denied or timed out'}. Enter coordinates manually.`,
+        );
+      },
+      { timeout: 10_000, maximumAge: 60_000 },
+    );
   };
 
   const handleCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const latNum = parseFloat(customLat) || 30.85;
-    const lonNum = parseFloat(customLon) || 31.05;
-    const nameStr = customName || (lang === 'ar' ? `حقل (${latNum}°, ${lonNum}°)` : `Field (${latNum}°, ${lonNum}°)`);
-    onSelectCustom(latNum, lonNum, nameStr, customArea);
+    const name = customName.trim();
+    if (!name) {
+      setFormError(ar ? 'اكتب اسمًا للحقل عشان تقدر تميّزه بعدين.' : 'Give the field a name so you can recognise it later.');
+      return;
+    }
+    // No silent fallback to a default city: bad input is an error, full stop.
+    const coords = validateCoordinates(
+      customLat.trim() === '' ? NaN : Number(customLat),
+      customLon.trim() === '' ? NaN : Number(customLon),
+    );
+    if (!coords.valid) {
+      setFormError(
+        ar
+          ? 'إحداثيات غير صالحة: خط العرض رقم بين -90 و90، وخط الطول رقم بين -180 و180.'
+          : 'Invalid coordinates: latitude must be -90..90 and longitude -180..180.',
+      );
+      return;
+    }
+    const area = validateAreaFeddan(customArea.trim() === '' ? NaN : Number(customArea));
+    if (!area.valid) {
+      setFormError(
+        ar
+          ? 'مساحة غير صالحة: اكتب مساحة الحقل المعلنة بالفدان (أكبر من صفر). دي مساحة بتعلنها بنفسك، وهنقارنها بمساحة المضلع لما ترسم الحدود.'
+          : 'Invalid area: enter your declared field area in feddan (greater than zero). It will be compared with the polygon area once you draw the boundary.',
+      );
+      return;
+    }
+    if (!currentCropId) {
+      setFormError(ar ? 'اختر المحصول الحالي أو السابق (أو «لا أعرف بعد»).' : 'Select the current or previous crop (or “Not sure yet”).');
+      return;
+    }
+    setFormError(null);
+    onSelectCustom(coords.lat, coords.lon, name, area.areaFeddan, currentCropId);
   };
 
   return (
-    <div className="fixed inset-0 z-[3200] bg-black/40 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-fadeIn">
-      <div className="w-full max-w-xl bg-white/95 rounded-3xl p-5 sm:p-8 shadow-[0_16px_50px_rgba(56,69,54,0.12)] border border-[#384536]/15 flex flex-col max-h-[90dvh] overflow-hidden text-[#243023]">
-        {/* Header */}
-        <div className="text-center space-y-1.5 pb-4 border-b border-[#384536]/10 shrink-0">
-          <img
-            src="/logo.png"
-            alt="BlinkFarms"
-            className="w-12 h-12 mx-auto object-contain drop-shadow-sm"
-          />
-          <h2 className="text-lg sm:text-2xl font-black text-[#243023] tracking-tight">
-            {lang === 'ar' ? 'حدد موقع حقلك للبدء' : 'Select or Pin Your Field'}
+    <div className="fixed inset-0 z-[3200] flex items-end justify-center bg-black/40 p-0 backdrop-blur-md sm:items-center sm:p-6">
+      <div className="flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-[#384536]/15 bg-white/95 text-[#243023] shadow-[0_16px_50px_rgba(56,69,54,0.12)] sm:rounded-3xl">
+        <div className="shrink-0 space-y-2 border-b border-[#384536]/10 px-5 pb-4 pt-5 text-center sm:px-8">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[#384536] text-lg font-black text-[#FAF7F2]">
+            B
+          </div>
+          <h2 className="text-lg font-black tracking-tight sm:text-2xl">
+            {ar ? 'إعداد حقلك' : 'Set up your field'}
           </h2>
-          <p className="text-xs text-[#576855] max-w-md mx-auto">
-            {lang === 'ar'
-              ? 'اختر من المشاريع الزراعية القومية الكبرى أو حدد موقع مزرعتك الخاصة بالـ GPS'
-              : 'Choose a national benchmark parcel or pin your custom farmland with GPS'}
+          <p className="mx-auto max-w-md text-xs leading-relaxed text-[#576855] sm:text-sm">
+            {ar
+              ? 'ابدأ بنقطة موقع ومساحة تعلنها بنفسك، وبعدها ارسم حدود الأرض على الخريطة. أو جرّب عينة توضيحية الأول.'
+              : 'Start with a location point and an area you declare, then draw the boundary on the map. Or try an illustrative sample first.'}
           </p>
-
-          {/* Mode Switcher */}
-          <div className="flex items-center justify-center pt-2">
-            <div className="flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold border border-[#384536]/10">
+          <div className="flex items-center justify-center pt-1">
+            <div className="flex items-center rounded-2xl border border-[#384536]/10 bg-[#EDE6D9] p-1 text-xs font-bold">
               <button
-                onClick={() => setTab('presets')}
-                className={`px-4 py-1.5 rounded-xl transition-all ${
-                  tab === 'presets'
-                    ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
-                    : 'text-[#576855] hover:text-[#243023]'
-                }`}
+                type="button"
+                onClick={() => setTab('custom')}
+                aria-pressed={tab === 'custom'}
+                className={`min-h-11 rounded-xl px-4 transition ${tab === 'custom' ? 'bg-[#384536] text-[#FAF7F2] shadow-sm' : 'text-[#576855]'}`}
               >
-                {lang === 'ar' ? 'المشاريع القومية (6)' : 'National Projects (6)'}
+                {ar ? 'حقلي' : 'My field'}
               </button>
               <button
-                onClick={() => setTab('custom')}
-                className={`px-4 py-1.5 rounded-xl transition-all ${
-                  tab === 'custom'
-                    ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
-                    : 'text-[#576855] hover:text-[#243023]'
-                }`}
+                type="button"
+                onClick={() => setTab('presets')}
+                aria-pressed={tab === 'presets'}
+                className={`min-h-11 rounded-xl px-4 transition ${tab === 'presets' ? 'bg-[#384536] text-[#FAF7F2] shadow-sm' : 'text-[#576855]'}`}
               >
-                {lang === 'ar' ? 'مزرعتي الخاصة (GPS)' : 'Custom Field (GPS)'}
+                {ar ? `عينات توضيحية (${DEMO_FIELDS.length})` : `Illustrative samples (${DEMO_FIELDS.length})`}
               </button>
             </div>
           </div>
         </div>
 
-        {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto py-4">
+        <div className="flex-1 overflow-y-auto px-5 py-4 sm:px-8">
           {tab === 'presets' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {DEMO_FIELDS.map((preset) => (
-                <button
-                  key={preset.id}
-                  onClick={() => onSelectPreset(preset)}
-                  className="p-3.5 rounded-2xl border border-[#384536]/10 hover:border-[#384536] bg-[#FAF7F2] hover:bg-[#F3ECE1] text-start transition-all active:scale-95 flex items-center justify-between gap-2 shadow-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs sm:text-sm font-bold text-[#243023] truncate block">
-                        {lang === 'ar' ? preset.nameAr : preset.nameEn}
-                      </span>
-                      {preset.polygonBoundary && (
-                        <span className="text-[9px] px-2 py-0.5 rounded-full bg-[#EDE6D9] text-[#384536] font-mono font-bold">
-                          {lang === 'ar' ? 'حدود GeoJSON رسمية 🗺️' : 'Official Polygon 🗺️'}
+            <div className="space-y-3">
+              <p className="rounded-2xl bg-amber-50 px-3 py-2 text-xs font-bold leading-relaxed text-amber-900">
+                {ar
+                  ? `${DEMO_FIELD_PROVENANCE.labelAr}. المضلعات مرسومة يدويًا للتجربة قرب المناطق المذكورة، و${DEMO_FIELD_PROVENANCE.memoryLabelAr}. المساحة المعروضة محسوبة من مضلع العينة نفسه.`
+                  : `${DEMO_FIELD_PROVENANCE.labelEn}. Polygons are hand-drawn examples near the named regions, and sample memory is assumed, not measured. Shown area is computed from the sample polygon itself.`}
+              </p>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {DEMO_FIELDS.map((preset) => {
+                  const feddan = calculatePolygonAreaFeddan(preset.polygonBoundary);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSelectPreset(preset)}
+                      className="flex min-h-11 items-center justify-between gap-2 rounded-2xl border border-[#384536]/10 bg-[#FAF7F2] p-3.5 text-start shadow-xs transition hover:border-[#384536] active:scale-[0.98]"
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold sm:text-sm">{ar ? preset.nameAr : preset.nameEn}</span>
+                        <span className="mt-0.5 block text-[11px] text-[#7E907C]">{ar ? preset.locationAr : preset.locationEn}</span>
+                        <span className="mt-1 block text-[11px] font-bold text-[#2F6E3E]">
+                          {ar ? preset.cropNameAr : preset.cropNameEn}
                         </span>
-                      )}
-                    </div>
-                    <span className="text-[11px] text-[#7E907C] truncate block mt-0.5">
-                      {lang === 'ar' ? preset.locationAr : preset.locationEn}
-                    </span>
-                    <span className="text-[10px] text-[#2F6E3E] font-bold block mt-1">
-                      {lang === 'ar' ? preset.cropNameAr : preset.cropNameEn}
-                    </span>
-                  </div>
-                  <span className="text-xs font-bold text-[#384536] shrink-0">➔</span>
-                </button>
-              ))}
+                        <span className="mt-1 block text-[11px] font-semibold text-[#576855]">
+                          {ar
+                            ? `مساحة مضلع العينة: ${feddan.toFixed(2)} فدان (${preset.areaHa.toFixed(2)} هكتار)`
+                            : `Sample polygon area: ${feddan.toFixed(2)} feddan (${preset.areaHa.toFixed(2)} ha)`}
+                        </span>
+                      </span>
+                      <span aria-hidden className="shrink-0 text-xs font-bold text-[#384536]">➔</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : (
-            <form onSubmit={handleCustomSubmit} className="space-y-4">
+            <form onSubmit={handleCustomSubmit} className="space-y-4" noValidate>
               <button
                 type="button"
                 onClick={handleGps}
                 disabled={isGpsLocating}
-                className="w-full py-3 px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E3D9C9] border border-[#384536]/15 text-[#384536] text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-95 shadow-xs"
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[#384536]/15 bg-[#EDE6D9] px-4 py-3 text-sm font-bold text-[#384536] shadow-xs transition active:scale-[0.98] disabled:opacity-60"
               >
-                <span>📍</span>
-                <span>
-                  {isGpsLocating
-                    ? (lang === 'ar' ? 'جارٍ تحديد الموقع عبر الأقمار الصناعية...' : 'Locating with GPS...')
-                    : (lang === 'ar' ? 'اضغط لتحديد موقعي الحالي تلقائياً عبر الـ GPS' : 'Auto-Detect My Coordinates via GPS')}
-                </span>
+                <span aria-hidden>📍</span>
+                {isGpsLocating
+                  ? ar
+                    ? 'جارٍ تحديد نقطة موقعك…'
+                    : 'Locating your point…'
+                  : ar
+                    ? 'استخدم موقعي الحالي (نقطة فقط)'
+                    : 'Use my current location (point only)'}
               </button>
+              {gpsNote && (
+                <p role="status" className="rounded-2xl bg-emerald-50 px-3 py-2 text-xs font-bold leading-relaxed text-emerald-900">
+                  {gpsNote}
+                </p>
+              )}
 
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-[#576855] block">
-                  {lang === 'ar' ? 'اسم الحقل أو المزرعة:' : 'Farm Name:'}
+              <div className="space-y-1.5">
+                <label htmlFor="farm-name" className="block text-xs font-bold text-[#576855]">
+                  {ar ? 'اسم الحقل *' : 'Field name *'}
                 </label>
                 <input
+                  id="farm-name"
                   type="text"
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
-                  placeholder={lang === 'ar' ? 'مثال: مزرعة الوادي الأخضر' : 'e.g. Green Valley Parcel 4'}
-                  className="w-full px-4 py-2.5 rounded-2xl border border-[#384536]/15 bg-[#FAF7F2] text-xs sm:text-sm text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
+                  placeholder={ar ? 'مثال: أرض الترعة الشمالية' : 'e.g. North canal field'}
+                  autoComplete="off"
+                  className="min-h-11 w-full rounded-2xl border border-[#384536]/15 bg-[#FAF7F2] px-4 py-2.5 text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-[#576855] block">
-                    {lang === 'ar' ? 'دائرة العرض (Lat):' : 'Latitude:'}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label htmlFor="farm-lat" className="block text-xs font-bold text-[#576855]">
+                    {ar ? 'خط العرض (Lat) *' : 'Latitude *'}
                   </label>
                   <input
+                    id="farm-lat"
                     type="number"
-                    step="0.001"
+                    inputMode="decimal"
+                    step="any"
+                    min="-90"
+                    max="90"
                     value={customLat}
                     onChange={(e) => setCustomLat(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#384536]/15 bg-[#FAF7F2] text-xs font-mono text-[#243023]"
+                    placeholder="30.850000"
+                    className="min-h-11 w-full rounded-xl border border-[#384536]/15 bg-[#FAF7F2] px-3 py-2 font-mono text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-[#576855] block">
-                    {lang === 'ar' ? 'خط الطول (Lon):' : 'Longitude:'}
+                <div className="space-y-1.5">
+                  <label htmlFor="farm-lon" className="block text-xs font-bold text-[#576855]">
+                    {ar ? 'خط الطول (Lon) *' : 'Longitude *'}
                   </label>
                   <input
+                    id="farm-lon"
                     type="number"
-                    step="0.001"
+                    inputMode="decimal"
+                    step="any"
+                    min="-180"
+                    max="180"
                     value={customLon}
                     onChange={(e) => setCustomLon(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#384536]/15 bg-[#FAF7F2] text-xs font-mono text-[#243023]"
+                    placeholder="31.050000"
+                    className="min-h-11 w-full rounded-xl border border-[#384536]/15 bg-[#FAF7F2] px-3 py-2 font-mono text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-bold text-[#243023]">
-                  <span>{lang === 'ar' ? 'المساحة التقريبية:' : 'Approximate Area:'}</span>
-                  <span className="text-[#384536] font-mono">{customArea} {lang === 'ar' ? 'فدان' : 'feddans'}</span>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label htmlFor="farm-area" className="block text-xs font-bold text-[#576855]">
+                    {ar ? 'المساحة المعلنة (فدان) *' : 'Declared area (feddan) *'}
+                  </label>
+                  <input
+                    id="farm-area"
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min="0.01"
+                    value={customArea}
+                    onChange={(e) => setCustomArea(e.target.value)}
+                    placeholder={ar ? 'مثال: 12.5' : 'e.g. 12.5'}
+                    className="min-h-11 w-full rounded-xl border border-[#384536]/15 bg-[#FAF7F2] px-3 py-2 font-mono text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
+                  />
+                  <p className="text-[11px] leading-relaxed text-[#7E907C]">
+                    {ar
+                      ? 'مساحة بتعلنها بنفسك، مش قياس. بعد رسم الحدود هنقارنها بمساحة المضلع.'
+                      : 'Your declared area, not a measurement. It will be compared with the drawn polygon area.'}
+                  </p>
                 </div>
-                <input
-                  type="range"
-                  min="1"
-                  max="500"
-                  value={customArea}
-                  onChange={(e) => setCustomArea(parseInt(e.target.value))}
-                  className="w-full accent-[#384536] h-2"
-                />
+                <div className="space-y-1.5">
+                  <label htmlFor="farm-crop" className="block text-xs font-bold text-[#576855]">
+                    {ar ? 'المحصول الحالي أو السابق *' : 'Current or previous crop *'}
+                  </label>
+                  <select
+                    id="farm-crop"
+                    value={currentCropId}
+                    onChange={(e) => setCurrentCropId(e.target.value)}
+                    className="min-h-11 w-full rounded-xl border border-[#384536]/15 bg-[#FAF7F2] px-3 py-2 text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
+                  >
+                    {CROP_OPTIONS.map((crop) => (
+                      <option key={crop.id || 'empty'} value={crop.id}>
+                        {ar ? crop.ar : crop.en}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+
+              {formError && (
+                <p role="alert" className="rounded-2xl bg-red-50 px-3 py-2 text-xs font-bold leading-relaxed text-red-800">
+                  {formError}
+                </p>
+              )}
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] font-bold text-xs sm:text-sm shadow-md transition-all active:scale-95"
+                className="min-h-11 w-full rounded-2xl bg-[#384536] px-4 py-3 text-sm font-bold text-[#FAF7F2] shadow-md transition hover:bg-[#253024] active:scale-[0.98]"
               >
-                {lang === 'ar' ? 'تأكيد والانطلاق للوحة التحكم ➔' : 'Confirm & Launch Dashboard ➔'}
+                {ar ? 'حفظ النقطة والمتابعة لرسم الحدود ➔' : 'Save point and continue to draw the boundary ➔'}
               </button>
+              <p className="text-center text-[11px] leading-relaxed text-[#7E907C]">
+                {ar
+                  ? 'الخطوة الجاية على الخريطة: ارسم حدود أرضك بنفسك (3 نقاط على الأقل). من غير رسم، مفيش حدود.'
+                  : 'Next step on the map: draw your own boundary (at least 3 points). Without drawing, there is no boundary.'}
+              </p>
             </form>
           )}
         </div>

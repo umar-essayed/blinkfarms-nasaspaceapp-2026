@@ -1,39 +1,48 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import 'leaflet/dist/leaflet.css';
-import { Language, SubParcel } from '@/lib/types';
+import type { Language, SubParcel } from '@/lib/types';
+import {
+  calculatePolygonAreaFeddan,
+  isValidCoordinate,
+  normalizePolygonBoundary,
+  validatePolygonBoundary,
+  type BoundaryProvenance,
+  type LatLon,
+} from '@/lib/fieldPresets';
+
+export { calculatePolygonAreaFeddan };
 
 interface SplitFieldMapProps {
   lat: number;
   lon: number;
   fieldName: string;
   lang: Language;
+  /** A point only. Clicking, dragging, or GPS never creates a boundary. */
   onLocationChange: (lat: number, lon: number, locationName?: string) => void;
   canopyTempAnomaly?: number;
   isShockActive?: boolean;
   isSimulatingTelemetry?: boolean;
-  polygonBoundary?: [number, number][];
+  polygonBoundary?: LatLon[];
+  /** Who supplied polygonBoundary. Defaults to 'unknown' — never assume official. */
+  boundaryProvenance?: BoundaryProvenance;
   subParcels?: SubParcel[];
-  onCustomPolygonChange?: (coords: [number, number][], areaFeddan: number) => void;
+  onCustomPolygonChange?: (coords: LatLon[], areaFeddan: number) => void;
+  /** Optional: lets the user delete a saved boundary instead of only redrawing it. */
+  onBoundaryClear?: () => void;
 }
 
-// Geodesic spherical polygon area calculation in Egyptian Feddans (1 Feddan = 4200.83 m²)
-function calculatePolygonAreaFeddans(coords: [number, number][]): number {
-  if (!coords || coords.length < 3) return 0;
-  const R = 6378137; // Earth radius in meters
-  let area = 0;
-  for (let i = 0; i < coords.length; i++) {
-    const p1 = coords[i];
-    const p2 = coords[(i + 1) % coords.length];
-    const lat1 = (p1[0] * Math.PI) / 180;
-    const lat2 = (p2[0] * Math.PI) / 180;
-    const dLon = ((p2[1] - p1[1]) * Math.PI) / 180;
-    area += dLon * (2 + Math.sin(lat1) + Math.sin(lat2));
-  }
-  area = Math.abs((area * R * R) / 4.0);
-  const feddan = area / 4200.83;
-  return Number(feddan.toFixed(1));
+const ESRI_ATTRIBUTION =
+  'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export default function SplitFieldMap({
@@ -42,534 +51,593 @@ export default function SplitFieldMap({
   fieldName,
   lang,
   onLocationChange,
-  isShockActive = false,
   polygonBoundary,
+  boundaryProvenance = 'unknown',
   subParcels,
   onCustomPolygonChange,
+  onBoundaryClear,
 }: SplitFieldMapProps) {
+  const ar = lang === 'ar';
+  const coordsValid = isValidCoordinate(lat, lon);
+
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const leafletRef = useRef<any>(null);
   const centerMarkerRef = useRef<any>(null);
   const parcelLayerGroupRef = useRef<any>(null);
   const editLayerGroupRef = useRef<any>(null);
+  const gpsLayerGroupRef = useRef<any>(null);
+  const lastBoundaryKeyRef = useRef<string>('');
+  const lastCenterKeyRef = useRef<string>('');
 
-  // Edit / Boundary Mode state
-  const [isEditingBounds, setIsEditingBounds] = useState<boolean>(false);
-  const [editableCorners, setEditableCorners] = useState<[number, number][]>([]);
-  const [liveFeddans, setLiveFeddans] = useState<number>(0);
-  const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [isEditingBounds, setIsEditingBounds] = useState(false);
+  const [draftCorners, setDraftCorners] = useState<LatLon[]>([]);
+  const [isLocating, setIsLocating] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  // References to keep event handlers current without re-binding Leaflet listeners
-  const isEditingBoundsRef = useRef<boolean>(false);
-  isEditingBoundsRef.current = isEditingBounds;
+  // Keep Leaflet handlers pointed at current props without rebinding listeners.
+  const onLocationChangeRef = useRef(onLocationChange);
+  onLocationChangeRef.current = onLocationChange;
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const isEditingRef = useRef(isEditingBounds);
+  isEditingRef.current = isEditingBounds;
+  const draftRef = useRef(draftCorners);
+  draftRef.current = draftCorners;
 
-  const editableCornersRef = useRef<[number, number][]>([]);
-  editableCornersRef.current = editableCorners;
+  const boundary = useMemo(() => normalizePolygonBoundary(polygonBoundary), [polygonBoundary]);
+  const boundaryAreaFeddan = useMemo(() => calculatePolygonAreaFeddan(boundary), [boundary]);
+  const draftValidation = useMemo(() => validatePolygonBoundary(draftCorners), [draftCorners]);
+  const draftAreaFeddan = draftValidation.valid
+    ? draftValidation.areaFeddan
+    : calculatePolygonAreaFeddan(draftCorners);
 
-  // 1. Initialize Map ONCE on mount
-  useEffect(() => {
-    if (!mapContainerRef.current) return;
-    let isCancelled = false;
-
-    import('leaflet').then((leafletModule) => {
-      if (isCancelled || !mapContainerRef.current) return;
-      const L = leafletModule.default || leafletModule;
-      leafletRef.current = L;
-
-      delete (L.Icon.Default.prototype as any)._getIconUrl;
-      L.Icon.Default.mergeOptions({
-        iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-        iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-        shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-      });
-
-      if (!mapInstanceRef.current) {
-        // High-performance Leaflet container
-        const map = L.map(mapContainerRef.current, {
-          center: [lat, lon],
-          zoom: 15,
-          zoomControl: false,
-          attributionControl: false,
-          fadeAnimation: true,
-          zoomAnimation: true,
-        });
-
-        // Crystal-Clear Esri High-Resolution Satellite Map (Ultra Reliable & Pure)
-        L.tileLayer(
-          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-          {
-            maxZoom: 19,
-            errorTileUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-          }
-        ).addTo(map);
-
-        // Dedicated layer groups for safe updates
-        parcelLayerGroupRef.current = L.layerGroup().addTo(map);
-        editLayerGroupRef.current = L.layerGroup().addTo(map);
-
-        // Apple / Forest Ruin Center Marker
-        const customIcon = L.divIcon({
-          className: 'apple-pulsing-marker',
-          html: `<div style="position:relative; width:34px; height:34px; display:flex; align-items:center; justify-content:center;">
-            <div style="position:absolute; width:100%; height:100%; border-radius:50%; background:rgba(47,110,62,0.35); animation:ping 2s cubic-bezier(0,0,0.2,1) infinite;"></div>
-            <div style="width:22px; height:22px; background:#384536; border:3px solid #FAF7F2; border-radius:50%; box-shadow:0 4px 14px rgba(0,0,0,0.45); z-index:2; display:flex; align-items:center; justify-content:center;">
-              <div style="width:6px; height:6px; background:#EFDFC8; border-radius:50%;"></div>
-            </div>
-          </div>`,
-          iconSize: [34, 34],
-          iconAnchor: [17, 17],
-        });
-
-        const marker = L.marker([lat, lon], { icon: customIcon, draggable: true }).addTo(map);
-        centerMarkerRef.current = marker;
-
-        marker.on('dragend', () => {
-          if (isEditingBoundsRef.current) return;
-          const pos = marker.getLatLng();
-          const nLat = Number(pos.lat.toFixed(4));
-          const nLon = Number(pos.lng.toFixed(4));
-          onLocationChange(nLat, nLon);
-        });
-
-        // Click on map
-        map.on('click', (e: any) => {
-          if (isEditingBoundsRef.current) {
-            // In bounds edit mode: if user clicks, add or update nearest corner
-            const clickLat = Number(e.latlng.lat.toFixed(5));
-            const clickLon = Number(e.latlng.lng.toFixed(5));
-            const currentCorners = editableCornersRef.current;
-
-            if (currentCorners.length < 32) {
-              const updated = [...currentCorners, [clickLat, clickLon] as [number, number]];
-              setEditableCorners(updated);
-              setLiveFeddans(calculatePolygonAreaFeddans(updated));
-              renderEditableCornerHandles(L, map, updated);
-            }
-          } else {
-            marker.setLatLng(e.latlng);
-            const nLat = Number(e.latlng.lat.toFixed(4));
-            const nLon = Number(e.latlng.lng.toFixed(4));
-            onLocationChange(nLat, nLon);
-          }
-        });
-
-        mapInstanceRef.current = map;
-        renderStaticPolygons(L, map, polygonBoundary, subParcels, [lat, lon], isShockActive);
-      }
-    });
-
-    return () => {
-      isCancelled = true;
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-    };
-  }, []);
-
-  // 2. Safely re-render polygons when props change
-  useEffect(() => {
-    if (!mapInstanceRef.current || !leafletRef.current) return;
-    const L = leafletRef.current;
-    const map = mapInstanceRef.current;
-
-    if (centerMarkerRef.current) {
-      centerMarkerRef.current.setLatLng([lat, lon]);
-    }
-
-    if (!isEditingBounds) {
-      renderStaticPolygons(L, map, polygonBoundary, subParcels, [lat, lon], isShockActive);
-    }
-  }, [lat, lon, polygonBoundary, subParcels, isShockActive, isEditingBounds]);
-
-  // Render static parcels and official national project polygons
   const renderStaticPolygons = (
     L: any,
     map: any,
-    boundary: [number, number][] | undefined,
+    ring: LatLon[],
     subs: SubParcel[] | undefined,
-    center: [number, number],
-    shock: boolean
+    fit: boolean,
   ) => {
     if (!parcelLayerGroupRef.current) return;
     parcelLayerGroupRef.current.clearLayers();
 
-    // Internal sub-parcels
-    if (subs && subs.length > 0) {
-      subs.forEach((sp) => {
-        if (sp.boundary && sp.boundary.length >= 3) {
-          const subPoly = L.polygon(sp.boundary, {
-            color: sp.type === 'pivot' ? '#38BDF8' : '#22C55E',
-            weight: 2.5,
-            dashArray: '4, 4',
-            fillOpacity: 0.22,
-            fillColor: sp.type === 'pivot' ? '#0284C7' : '#16A34A',
-          }).addTo(parcelLayerGroupRef.current);
-
-          subPoly.bindTooltip(
-            `<div style="font-family:Cairo,sans-serif; font-size:11px; font-weight:bold; padding:2px 4px; text-align:center;">
-              <div>${lang === 'ar' ? sp.nameAr : sp.nameEn}</div>
-              <div style="color:#2F6E3E; font-size:10px;">${lang === 'ar' ? sp.cropAr : sp.cropEn} (${sp.areaFeddan} ${lang === 'ar' ? 'فدان' : 'fed'})</div>
-            </div>`,
-            { sticky: true, className: 'leaflet-apple-tooltip' }
-          );
-        }
-      });
-    }
-
-    // Outer boundary polygon
-    if (boundary && boundary.length >= 3) {
-      const poly = L.polygon(boundary, {
-        color: shock ? '#EF4444' : '#22C55E',
-        weight: 3.5,
-        fillOpacity: shock ? 0.32 : 0.22,
-        fillColor: shock ? '#EF4444' : '#16A34A',
+    // Sub-parcels are drawn only when supplied; their area label is computed
+    // from their own ring so it cannot disagree with the shape on screen.
+    subs?.forEach((sp) => {
+      const subRing = normalizePolygonBoundary(sp.boundary);
+      if (subRing.length < 3) return;
+      const area = calculatePolygonAreaFeddan(subRing);
+      const poly = L.polygon(subRing, {
+        color: '#38BDF8',
+        weight: 2,
+        dashArray: '4, 4',
+        fillOpacity: 0.16,
+        fillColor: '#0284C7',
       }).addTo(parcelLayerGroupRef.current);
+      poly.bindTooltip(
+        `<div style="font-family:sans-serif;font-size:11px;font-weight:bold;text-align:center">` +
+          `<div>${escapeHtml(ar ? sp.nameAr : sp.nameEn)}</div>` +
+          `<div>${escapeHtml(ar ? sp.cropAr : sp.cropEn)}</div>` +
+          `<div>${area.toFixed(2)} ${ar ? 'فدان (محسوبة من المضلع)' : 'feddan (from polygon)'}</div></div>`,
+        { sticky: true },
+      );
+    });
 
-      try {
-        map.fitBounds(poly.getBounds(), { padding: [40, 40], maxZoom: 15 });
-      } catch {}
-      return;
-    }
-
-    // Default parcel rectangle around center
-    const delta = 0.0028;
-    const defaultBox: [number, number][] = [
-      [center[0] - delta, center[1] - delta],
-      [center[0] - delta, center[1] + delta],
-      [center[0] + delta, center[1] + delta],
-      [center[0] + delta, center[1] - delta],
-    ];
-
-    const defPoly = L.polygon(defaultBox, {
-      color: shock ? '#EF4444' : '#22C55E',
-      weight: 2.5,
-      dashArray: '4, 4',
-      fillOpacity: shock ? 0.28 : 0.18,
-      fillColor: shock ? '#EF4444' : '#16A34A',
+    // No ring supplied -> no polygon at all. A default box around a point
+    // would invent land the user never claimed.
+    if (ring.length < 3) return;
+    const poly = L.polygon(ring, {
+      color: '#22C55E',
+      weight: 3,
+      fillOpacity: 0.18,
+      fillColor: '#16A34A',
     }).addTo(parcelLayerGroupRef.current);
-
-    try {
-      map.setView(center, 14, { animate: true });
-    } catch {}
-
-    map.setView(center, map.getZoom() || 15, { animate: true });
+    if (fit) {
+      try {
+        map.fitBounds(poly.getBounds(), { padding: [36, 36], maxZoom: 16 });
+      } catch {
+        /* bounds are validated before they reach here */
+      }
+    }
   };
 
-  // Render interactive draggable corners in Boundary Edit Mode
-  const renderEditableCornerHandles = (L: any, map: any, corners: [number, number][]) => {
+  const renderDraft = (L: any, corners: LatLon[]) => {
     if (!editLayerGroupRef.current) return;
     editLayerGroupRef.current.clearLayers();
-
     if (corners.length === 0) return;
 
-    // Draw polygon connection
     if (corners.length >= 3) {
       L.polygon(corners, {
         color: '#2F6E3E',
         weight: 3,
         dashArray: '5, 5',
         fillColor: '#2F6E3E',
-        fillOpacity: 0.26,
+        fillOpacity: 0.22,
       }).addTo(editLayerGroupRef.current);
     } else if (corners.length === 2) {
-      L.polyline(corners, {
-        color: '#2F6E3E',
-        weight: 3,
-        dashArray: '5, 5',
-      }).addTo(editLayerGroupRef.current);
+      L.polyline(corners, { color: '#2F6E3E', weight: 3, dashArray: '5, 5' }).addTo(
+        editLayerGroupRef.current,
+      );
     }
 
-    // Draw Draggable Corner Handle Markers
-    corners.forEach((cornerCoord, idx) => {
-      const handleIcon = L.divIcon({
+    corners.forEach((corner, idx) => {
+      const icon = L.divIcon({
         className: 'corner-drag-handle',
-        html: `<div style="width:24px; height:24px; border-radius:50%; background:#FAF7F2; border:3px solid #2F6E3E; box-shadow:0 2px 8px rgba(0,0,0,0.5); display:flex; align-items:center; justify-content:center; cursor:move;">
-          <div style="width:8px; height:8px; border-radius:50%; background:#2F6E3E;"></div>
-        </div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        html:
+          `<div style="width:28px;height:28px;border-radius:50%;background:#FAF7F2;` +
+          `border:3px solid #2F6E3E;box-shadow:0 2px 8px rgba(0,0,0,.5);display:flex;` +
+          `align-items:center;justify-content:center;cursor:move;font-size:11px;` +
+          `font-weight:700;color:#2F6E3E">${idx + 1}</div>`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
       });
-
-      const handleMarker = L.marker(cornerCoord, {
-        icon: handleIcon,
-        draggable: true,
-      }).addTo(editLayerGroupRef.current);
-
-      handleMarker.on('contextmenu', () => {
-        if (editableCornersRef.current.length > 3) {
-          const filtered = editableCornersRef.current.filter((_, i) => i !== idx);
-          editableCornersRef.current = filtered;
-          setEditableCorners(filtered);
-          setLiveFeddans(calculatePolygonAreaFeddans(filtered));
-          renderEditableCornerHandles(L, map, filtered);
-        }
+      const handle = L.marker(corner, { icon, draggable: true }).addTo(editLayerGroupRef.current);
+      handle.on('drag', (e: any) => {
+        const pos = e.target.getLatLng();
+        const updated = [...draftRef.current];
+        updated[idx] = [Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6))];
+        draftRef.current = updated;
+        setDraftCorners(updated);
+        const shape = editLayerGroupRef.current
+          ?.getLayers()
+          .find((layer: any) => layer instanceof L.Polygon || layer instanceof L.Polyline);
+        shape?.setLatLngs(updated);
       });
-
-      handleMarker.on('drag', (e: any) => {
-        const newPos = e.target.getLatLng();
-        const updatedCorners = [...editableCornersRef.current];
-        updatedCorners[idx] = [
-          Number(newPos.lat.toFixed(5)),
-          Number(newPos.lng.toFixed(5)),
-        ];
-        editableCornersRef.current = updatedCorners;
-        setEditableCorners(updatedCorners);
-        setLiveFeddans(calculatePolygonAreaFeddans(updatedCorners));
-
-        // Re-render only polygon outline smoothly
-        const poly = editLayerGroupRef.current
-          .getLayers()
-          .find((layer: any) => layer instanceof L.Polygon);
-        if (poly) {
-          poly.setLatLngs(updatedCorners);
-        }
-      });
+      handle.on('dragend', () => renderDraft(L, draftRef.current));
     });
   };
 
-  // Start Boundary Editing: Creates 4 draggable corners matching current boundary
-  const handleStartBoundaryEdit = () => {
+  // Initialise once. The basemap is Esri World Imagery — commercial imagery
+  // tiles, not a NASA or Sentinel product — and Esri does not expose a single
+  // capture date for this mosaic, so the UI says the date is unknown.
+  useEffect(() => {
+    if (!coordsValid || !mapContainerRef.current) return;
+    let cancelled = false;
+
+    import('leaflet').then((leafletModule) => {
+      if (cancelled || !mapContainerRef.current || mapInstanceRef.current) return;
+      const L = leafletModule.default || leafletModule;
+      leafletRef.current = L;
+
+      const map = L.map(mapContainerRef.current, {
+        center: [lat, lon],
+        zoom: 15,
+        zoomControl: false,
+        attributionControl: true,
+      });
+      map.attributionControl?.setPrefix(false);
+
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        {
+          maxZoom: 19,
+          attribution: `${ESRI_ATTRIBUTION} · ${
+            langRef.current === 'ar' ? 'تاريخ الصورة غير معروف' : 'capture date unknown'
+          }`,
+        },
+      ).addTo(map);
+
+      parcelLayerGroupRef.current = L.layerGroup().addTo(map);
+      editLayerGroupRef.current = L.layerGroup().addTo(map);
+      gpsLayerGroupRef.current = L.layerGroup().addTo(map);
+
+      const icon = L.divIcon({
+        className: 'field-point-marker',
+        html:
+          `<div style="width:24px;height:24px;background:#384536;border:3px solid #FAF7F2;` +
+          `border-radius:50%;box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;` +
+          `align-items:center;justify-content:center"><div style="width:6px;height:6px;` +
+          `background:#EFDFC8;border-radius:50%"></div></div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      });
+      const marker = L.marker([lat, lon], { icon, draggable: true }).addTo(map);
+      centerMarkerRef.current = marker;
+
+      marker.on('dragend', () => {
+        if (isEditingRef.current) return;
+        const pos = marker.getLatLng();
+        if (!isValidCoordinate(pos.lat, pos.lng)) return;
+        onLocationChangeRef.current(Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6)));
+        setNotice(
+          langRef.current === 'ar'
+            ? 'تم تحريك نقطة الموقع فقط — الحدود لم تتغير.'
+            : 'Point moved only — the boundary did not change.',
+        );
+      });
+
+      map.on('click', (e: any) => {
+        const clickLat = Number(e.latlng.lat.toFixed(6));
+        const clickLon = Number(e.latlng.lng.toFixed(6));
+        if (!isValidCoordinate(clickLat, clickLon)) return;
+
+        if (isEditingRef.current) {
+          if (draftRef.current.length >= 64) {
+            setError(
+              langRef.current === 'ar'
+                ? 'وصلت للحد الأقصى 64 نقطة. احفظ أو تراجع عن نقطة.'
+                : '64-point limit reached. Save or undo a point.',
+            );
+            return;
+          }
+          const updated = [...draftRef.current, [clickLat, clickLon] as LatLon];
+          draftRef.current = updated;
+          setDraftCorners(updated);
+          setError(null);
+          renderDraft(L, updated);
+        } else {
+          marker.setLatLng(e.latlng);
+          onLocationChangeRef.current(clickLat, clickLon);
+          setNotice(
+            langRef.current === 'ar'
+              ? 'تم تحديد نقطة موقع فقط — لم يتم إنشاء أي حدود.'
+              : 'Point set only — no boundary was created.',
+          );
+        }
+      });
+
+      mapInstanceRef.current = map;
+      lastBoundaryKeyRef.current = JSON.stringify(boundary);
+      lastCenterKeyRef.current = `${lat},${lon}`;
+      renderStaticPolygons(L, map, boundary, subParcels, boundary.length >= 3);
+    });
+
+    return () => {
+      cancelled = true;
+      mapInstanceRef.current?.remove();
+      mapInstanceRef.current = null;
+    };
+    // Initial centre/boundary are read once; later changes go through the
+    // sync effect below so listeners are never rebound.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coordsValid]);
+
+  // Sync point + supplied boundary when the parent changes them.
+  useEffect(() => {
     const L = leafletRef.current;
     const map = mapInstanceRef.current;
-    if (!L || !map) return;
+    if (!L || !map || !coordsValid) return;
 
-    let initialCorners: [number, number][];
+    centerMarkerRef.current?.setLatLng([lat, lon]);
+    const boundaryKey = JSON.stringify(boundary);
+    const boundaryChanged = boundaryKey !== lastBoundaryKeyRef.current;
+    const centerKey = `${lat},${lon}`;
+    const centerChanged = centerKey !== lastCenterKeyRef.current;
+    lastBoundaryKeyRef.current = boundaryKey;
+    lastCenterKeyRef.current = centerKey;
 
-    if (polygonBoundary && polygonBoundary.length >= 3) {
-      // Retain full polygon coordinates with all jagged corners and curves
-      initialCorners = polygonBoundary.map((p) => [Number(p[0].toFixed(5)), Number(p[1].toFixed(5))]);
-    } else {
-      // Create clean 4-corner box around current pin (~15 feddans)
-      const delta = 0.003;
-      initialCorners = [
-        [Number((lat - delta).toFixed(5)), Number((lon - delta).toFixed(5))],
-        [Number((lat - delta).toFixed(5)), Number((lon + delta).toFixed(5))],
-        [Number((lat + delta).toFixed(5)), Number((lon + delta).toFixed(5))],
-        [Number((lat + delta).toFixed(5)), Number((lon - delta).toFixed(5))],
-      ];
-    }
-
-    setEditableCorners(initialCorners);
-    setLiveFeddans(calculatePolygonAreaFeddans(initialCorners));
-    setIsEditingBounds(true);
-
-    if (parcelLayerGroupRef.current) {
-      parcelLayerGroupRef.current.clearLayers();
-    }
-
-    renderEditableCornerHandles(L, map, initialCorners);
-  };
-
-  // Align Corners into a Clean Rectangle / Square (Auto-Snap)
-  const handleAlignSquare = () => {
-    const L = leafletRef.current;
-    const map = mapInstanceRef.current;
-    if (!L || !map || editableCorners.length < 2) return;
-
-    const lats = editableCorners.map((p) => p[0]);
-    const lons = editableCorners.map((p) => p[1]);
-    const minLat = Math.min(...lats);
-    const maxLat = Math.max(...lats);
-    const minLon = Math.min(...lons);
-    const maxLon = Math.max(...lons);
-
-    const alignedBox: [number, number][] = [
-      [minLat, minLon],
-      [minLat, maxLon],
-      [maxLat, maxLon],
-      [maxLat, minLon],
-    ];
-
-    setEditableCorners(alignedBox);
-    setLiveFeddans(calculatePolygonAreaFeddans(alignedBox));
-    renderEditableCornerHandles(L, map, alignedBox);
-  };
-
-  // Save & Apply Defined Boundary
-  const handleSaveBoundary = () => {
-    const L = leafletRef.current;
-    const map = mapInstanceRef.current;
-
-    if (editableCorners.length >= 3) {
-      const area = liveFeddans || calculatePolygonAreaFeddans(editableCorners);
-      if (onCustomPolygonChange) {
-        onCustomPolygonChange(editableCorners, area);
+    if (!isEditingBounds) {
+      renderStaticPolygons(L, map, boundary, subParcels, boundaryChanged);
+      if (boundary.length < 3 && centerChanged) {
+        map.setView([lat, lon], Math.max(map.getZoom() || 15, 14), { animate: true });
       }
     }
+    // renderStaticPolygons is recreated per render but only reads its args.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lat, lon, boundary, subParcels, isEditingBounds, coordsValid, lang]);
 
-    setIsEditingBounds(false);
-    if (editLayerGroupRef.current) {
-      editLayerGroupRef.current.clearLayers();
-    }
-
-    if (L && map) {
-      renderStaticPolygons(L, map, editableCorners, undefined, [lat, lon], isShockActive);
-    }
+  const startDrawing = () => {
+    const L = leafletRef.current;
+    if (!L || !mapInstanceRef.current) return;
+    // Start from the existing ring if there is one; otherwise start empty.
+    // Never seed a square the user did not draw.
+    const initial = boundary.length >= 3 ? [...boundary] : [];
+    draftRef.current = initial;
+    setDraftCorners(initial);
+    setIsEditingBounds(true);
+    setError(null);
+    setNotice(
+      initial.length >= 3
+        ? ar
+          ? 'تعديل الحدود الحالية: انقر لإضافة نقطة، واسحب النقاط لتحريكها.'
+          : 'Editing the current boundary: tap to add a point, drag points to move them.'
+        : ar
+          ? 'انقر على زوايا أرضك بالترتيب (3 نقاط على الأقل)، ثم احفظ.'
+          : 'Tap your field corners in order (at least 3 points), then save.',
+    );
+    parcelLayerGroupRef.current?.clearLayers();
+    renderDraft(L, initial);
   };
 
-  // Cancel Boundary Editing
-  const handleCancelBoundary = () => {
+  const undoDraftPoint = () => {
+    const L = leafletRef.current;
+    const updated = draftCorners.slice(0, -1);
+    draftRef.current = updated;
+    setDraftCorners(updated);
+    setError(null);
+    if (L) renderDraft(L, updated);
+  };
+
+  const clearDraft = () => {
+    draftRef.current = [];
+    setDraftCorners([]);
+    setError(null);
+    editLayerGroupRef.current?.clearLayers();
+  };
+
+  const cancelDrawing = () => {
     const L = leafletRef.current;
     const map = mapInstanceRef.current;
-
     setIsEditingBounds(false);
-    setEditableCorners([]);
-    if (editLayerGroupRef.current) {
-      editLayerGroupRef.current.clearLayers();
-    }
-
-    if (L && map) {
-      renderStaticPolygons(L, map, polygonBoundary, subParcels, [lat, lon], isShockActive);
-    }
+    clearDraft();
+    if (L && map) renderStaticPolygons(L, map, boundary, subParcels, false);
   };
 
-  // Map Recenter
-  const handleRecenter = () => {
-    if (!mapInstanceRef.current) return;
-    mapInstanceRef.current.setView([lat, lon], 15, { animate: true });
+  const saveDrawing = () => {
+    if (!draftValidation.valid) {
+      setError(draftErrorMessage(draftValidation.error, ar));
+      return;
+    }
+    if (!onCustomPolygonChange) {
+      setError(
+        ar
+          ? 'لا توجد جهة لحفظ الحدود في هذه الصفحة بعد — لم يتم الحفظ.'
+          : 'This page has no boundary save handler yet — nothing was saved.',
+      );
+      return;
+    }
+    const L = leafletRef.current;
+    const map = mapInstanceRef.current;
+    onCustomPolygonChange(draftValidation.ring, Number(draftValidation.areaFeddan.toFixed(2)));
+    setIsEditingBounds(false);
+    clearDraft();
+    setNotice(
+      ar
+        ? `تم حفظ حدود رسمتها بنفسك (${draftValidation.ring.length} نقاط، ${draftValidation.areaFeddan.toFixed(2)} فدان محسوبة من المضلع).`
+        : `Saved the boundary you drew (${draftValidation.ring.length} points, ${draftValidation.areaFeddan.toFixed(2)} feddan from the polygon).`,
+    );
+    if (L && map) renderStaticPolygons(L, map, draftValidation.ring, undefined, true);
   };
 
-  // GPS Locate
   const handleGps = () => {
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) {
+      setError(ar ? 'المتصفح لا يدعم تحديد الموقع.' : 'This browser does not support geolocation.');
+      return;
+    }
     setIsLocating(true);
+    setError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setIsLocating(false);
-        const uLat = Number(pos.coords.latitude.toFixed(4));
-        const uLon = Number(pos.coords.longitude.toFixed(4));
-        onLocationChange(uLat, uLon, lang === 'ar' ? 'موقعي (GPS)' : 'My GPS Location');
+        const uLat = Number(pos.coords.latitude.toFixed(6));
+        const uLon = Number(pos.coords.longitude.toFixed(6));
+        if (!isValidCoordinate(uLat, uLon)) {
+          setError(ar ? 'رجع الـ GPS بإحداثيات غير صالحة.' : 'GPS returned invalid coordinates.');
+          return;
+        }
+        const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+        const L = leafletRef.current;
+        if (L && gpsLayerGroupRef.current && accuracy) {
+          gpsLayerGroupRef.current.clearLayers();
+          // Accuracy circle only — explicitly not a field boundary.
+          L.circle([uLat, uLon], {
+            radius: accuracy,
+            color: '#2563EB',
+            weight: 1,
+            dashArray: '3, 5',
+            fillOpacity: 0.08,
+          }).addTo(gpsLayerGroupRef.current);
+        }
+        onLocationChange(uLat, uLon, ar ? 'نقطة موقعي (GPS)' : 'My GPS point');
+        setNotice(
+          ar
+            ? `نقطة GPS فقط${accuracy ? ` (دقة تقريبية ±${accuracy} م)` : ''} — لم يتم إنشاء حدود حولها.`
+            : `GPS point only${accuracy ? ` (approx. ±${accuracy} m)` : ''} — no boundary was created around it.`,
+        );
       },
-      () => setIsLocating(false),
-      { timeout: 8000 }
+      (geoError) => {
+        setIsLocating(false);
+        setError(
+          ar
+            ? `فشل تحديد الموقع: ${geoError.message || 'تم رفض الإذن أو انتهت المهلة'}. لم يتغير موقع الحقل.`
+            : `Location failed: ${geoError.message || 'permission denied or timed out'}. The field point did not change.`,
+        );
+      },
+      { timeout: 10_000, maximumAge: 60_000 },
     );
   };
 
-  // Zoom handlers
-  const handleZoom = (delta: number) => {
-    if (!mapInstanceRef.current) return;
-    mapInstanceRef.current.setZoom(mapInstanceRef.current.getZoom() + delta);
-  };
+  if (!coordsValid) {
+    return (
+      <div className="flex min-h-[280px] w-full items-center justify-center rounded-3xl border border-red-300 bg-red-50 p-5 text-center text-sm font-bold text-red-800">
+        {ar
+          ? 'إحداثيات الحقل غير صالحة (خط العرض بين -90 و90، وخط الطول بين -180 و180). صححها قبل عرض الخريطة.'
+          : 'Invalid field coordinates (latitude -90..90, longitude -180..180). Fix them before showing the map.'}
+      </div>
+    );
+  }
+
+  const provenanceLabel =
+    boundary.length < 3
+      ? ar
+        ? 'لا توجد حدود مرسومة بعد'
+        : 'No boundary drawn yet'
+      : boundaryProvenance === 'user_drawn'
+        ? ar
+          ? `حدود رسمها المستخدم · ${boundaryAreaFeddan.toFixed(2)} فدان`
+          : `User-drawn boundary · ${boundaryAreaFeddan.toFixed(2)} feddan`
+        : boundaryProvenance === 'illustrative_sample'
+          ? ar
+            ? `مضلع عينة توضيحية — ليس حدودًا رسمية · ${boundaryAreaFeddan.toFixed(2)} فدان`
+            : `Illustrative sample polygon — not official · ${boundaryAreaFeddan.toFixed(2)} feddan`
+          : ar
+            ? `مضلع معروض بمصدر غير مؤكد — تحقق قبل الاعتماد · ${boundaryAreaFeddan.toFixed(2)} فدان`
+            : `Polygon of unverified origin — verify before relying on it · ${boundaryAreaFeddan.toFixed(2)} feddan`;
 
   return (
-    <div className="relative w-full h-[280px] sm:h-[360px] md:h-[400px] lg:h-[430px] xl:h-[440px] rounded-3xl overflow-hidden border border-[#384536]/15 shadow-md bg-[#222822] select-none">
-      {/* Real Interactive Leaflet Satellite Canvas (Clean, High-Res, Zero Flashing) */}
-      <div
-        ref={mapContainerRef}
-        className="w-full h-full z-0 cursor-grab active:cursor-grabbing"
-      />
+    <div className="relative h-[340px] w-full select-none overflow-hidden rounded-3xl border border-[#384536]/15 bg-[#222822] shadow-md sm:h-[400px] lg:h-[440px]">
+      <div ref={mapContainerRef} className="absolute inset-0 z-0 cursor-grab active:cursor-grabbing" />
 
-      {/* Top Floating Controls: Clean & Uncrowded */}
-      <div className="absolute top-3.5 inset-x-3.5 z-[1000] flex items-center justify-between pointer-events-none gap-2">
-        {/* Farm Boundary Mode Trigger */}
+      {/* Top controls */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-[1000] flex flex-wrap items-start justify-between gap-2">
         {!isEditingBounds ? (
           <button
-            onClick={handleStartBoundaryEdit}
-            className="pointer-events-auto h-9 lg:h-11 px-3.5 lg:px-5 rounded-2xl bg-[#FAF7F2]/95 hover:bg-white text-[#243023] hover:text-[#2F6E3E] text-xs lg:text-sm font-bold flex items-center gap-2 shadow-md border border-[#384536]/15 transition-all active:scale-95"
-            title={lang === 'ar' ? 'تعديل وتحديد حدود الأرض' : 'Define Farm Boundary'}
+            type="button"
+            onClick={startDrawing}
+            className="pointer-events-auto min-h-11 rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 px-4 text-sm font-bold text-[#243023] shadow-md transition active:scale-95"
           >
-            <span className="lg:text-base">✏️</span>
-            <span>{lang === 'ar' ? 'تحديد حدود الحقل' : 'Set Field Bounds'}</span>
+            ✏️ {boundary.length >= 3 ? (ar ? 'تعديل حدود الحقل' : 'Edit field boundary') : ar ? 'رسم حدود الحقل' : 'Draw field boundary'}
           </button>
         ) : (
-          /* Active Editing Status Pill */
-          <div className="pointer-events-auto flex items-center gap-2 bg-[#FAF7F2]/95 backdrop-blur-md px-3.5 lg:px-5 py-1.5 lg:py-2 rounded-2xl border border-[#2F6E3E]/40 shadow-lg text-xs lg:text-sm font-bold text-[#243023]">
-            <span className="w-2 h-2 rounded-full bg-[#2F6E3E] animate-ping shrink-0" />
-            <span>{lang === 'ar' ? 'اسحب زوايا المربع لتطابق أرضك' : 'Drag corners to match field'}</span>
-            <span className="font-mono text-[#2F6E3E] bg-[#2F6E3E]/10 px-2 py-0.5 rounded-lg">
-              ~{liveFeddans} {lang === 'ar' ? 'فدان' : 'fed'}
+          <div className="pointer-events-auto flex min-h-11 flex-wrap items-center gap-2 rounded-2xl border border-[#2F6E3E]/40 bg-[#FAF7F2]/95 px-3 py-2 text-xs font-bold text-[#243023] shadow-lg sm:text-sm">
+            <span>{ar ? `نقاط الحدود: ${draftCorners.length}` : `Boundary points: ${draftCorners.length}`}</span>
+            <span className="rounded-lg bg-[#2F6E3E]/10 px-2 py-0.5 font-mono text-[#2F6E3E]">
+              {draftCorners.length >= 3
+                ? `${draftAreaFeddan.toFixed(2)} ${ar ? 'فدان' : 'feddan'}`
+                : ar
+                  ? 'أضف 3 نقاط على الأقل'
+                  : 'Add at least 3 points'}
             </span>
           </div>
         )}
 
-        {/* Right Tools: Recenter & GPS */}
-        <div className="pointer-events-auto flex items-center gap-1.5 lg:gap-2">
+        <div className="pointer-events-auto flex items-center gap-2">
           <button
-            onClick={handleRecenter}
-            className="w-9 h-9 lg:w-11 lg:h-11 flex items-center justify-center bg-[#FAF7F2]/95 backdrop-blur-md hover:bg-white text-[#243023] rounded-2xl shadow-md border border-[#384536]/15 text-sm lg:text-base transition-all active:scale-95"
-            title={lang === 'ar' ? 'إعادة التمركز' : 'Recenter'}
+            type="button"
+            onClick={() => mapInstanceRef.current?.setView([lat, lon], 15, { animate: true })}
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 text-base shadow-md transition active:scale-95"
+            title={ar ? 'إعادة التمركز على النقطة' : 'Recenter on point'}
+            aria-label={ar ? 'إعادة التمركز على النقطة' : 'Recenter on point'}
           >
             🎯
           </button>
-
           <button
+            type="button"
             onClick={handleGps}
             disabled={isLocating}
-            className="h-9 lg:h-11 px-3 lg:px-4 flex items-center gap-1.5 bg-[#FAF7F2]/95 backdrop-blur-md hover:bg-white text-[#243023] rounded-2xl shadow-md border border-[#384536]/15 text-xs lg:text-sm font-bold transition-all active:scale-95"
-            title={lang === 'ar' ? 'موقعي بالـ GPS' : 'GPS Location'}
+            className="flex min-h-11 items-center gap-2 rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 px-3 text-sm font-bold text-[#243023] shadow-md transition active:scale-95 disabled:opacity-60"
           >
-            <span className={`w-2 h-2 rounded-full ${isLocating ? 'bg-[#B87314] animate-ping' : 'bg-[#2F6E3E]'}`} />
-            <span className="hidden sm:inline">{lang === 'ar' ? 'موقعي' : 'GPS'}</span>
+            <span className={`h-2 w-2 rounded-full ${isLocating ? 'animate-ping bg-[#B87314]' : 'bg-[#2F6E3E]'}`} />
+            {isLocating ? (ar ? 'جارٍ التحديد…' : 'Locating…') : ar ? 'موقعي (نقطة)' : 'GPS point'}
           </button>
         </div>
       </div>
 
-      {/* Editing Action Bar (Visible ONLY when editing boundaries) */}
+      {/* Drawing actions */}
       {isEditingBounds && (
-        <div className="absolute top-14 inset-x-3.5 z-[1000] flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#FAF7F2]/95 backdrop-blur-md border border-[#2F6E3E]/30 shadow-xl animate-fadeIn text-xs">
-          <div className="text-[#576855] font-semibold text-[11px]">
-            💡 {lang === 'ar' ? 'اسحب الدوائر للحدود، أو انقر بالخريطة لإضافة تعرجات جديدة' : 'Drag circles to borders, or click map to add curve points'}
-          </div>
-
-          <div className="flex items-center gap-1.5">
+        <div className="absolute inset-x-3 top-[68px] z-[1000] rounded-2xl border border-[#2F6E3E]/30 bg-[#FAF7F2]/95 p-3 shadow-xl">
+          <p className="text-xs font-semibold leading-relaxed text-[#435243]">
+            {ar
+              ? 'انقر زوايا الأرض بالترتيب حول محيطها، واسحب أي نقطة لتصحيحها. المساحة تُحسب من المضلع الذي ترسمه فقط.'
+              : 'Tap the field corners in order around its perimeter; drag any point to fix it. Area comes only from the polygon you draw.'}
+          </p>
+          {!draftValidation.valid && draftCorners.length >= 3 && (
+            <p className="mt-1 text-xs font-bold text-red-700">{draftErrorMessage(draftValidation.error, ar)}</p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
             <button
-              onClick={handleAlignSquare}
-              className="px-2.5 py-1 rounded-xl bg-[#EDE6D9] hover:bg-[#E3D9C9] text-[#384536] font-bold transition-all active:scale-95 flex items-center gap-1"
-              title={lang === 'ar' ? 'محاذاة زوايا المربع' : 'Align rectangle'}
+              type="button"
+              onClick={saveDrawing}
+              disabled={!draftValidation.valid}
+              className="min-h-11 flex-1 rounded-xl bg-[#2F6E3E] px-4 text-sm font-bold text-white shadow-sm transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
             >
-              <span>📐</span>
-              <span>{lang === 'ar' ? 'ضبط المربع' : 'Align Square'}</span>
+              ✓ {ar ? 'حفظ الحدود' : 'Save boundary'}
             </button>
-
             <button
-              onClick={handleSaveBoundary}
-              className="px-3.5 py-1 rounded-xl bg-[#2F6E3E] hover:bg-[#255831] text-white font-bold transition-all active:scale-95 shadow-sm flex items-center gap-1"
+              type="button"
+              onClick={undoDraftPoint}
+              disabled={draftCorners.length === 0}
+              className="min-h-11 rounded-xl bg-[#EDE6D9] px-3 text-sm font-bold text-[#384536] transition active:scale-95 disabled:opacity-40"
             >
-              <span>✓</span>
-              <span>{lang === 'ar' ? 'حفظ الحدود' : 'Save Bounds'}</span>
+              {ar ? 'تراجع عن نقطة' : 'Undo point'}
             </button>
-
             <button
-              onClick={handleCancelBoundary}
-              className="px-2.5 py-1 rounded-xl bg-white hover:bg-red-50 text-[#A8382B] border border-[#A8382B]/20 font-bold transition-all active:scale-95"
+              type="button"
+              onClick={clearDraft}
+              disabled={draftCorners.length === 0}
+              className="min-h-11 rounded-xl bg-[#EDE6D9] px-3 text-sm font-bold text-[#384536] transition active:scale-95 disabled:opacity-40"
             >
-              {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              {ar ? 'مسح النقاط' : 'Clear points'}
+            </button>
+            {boundary.length >= 3 && onBoundaryClear && (
+              <button
+                type="button"
+                onClick={() => {
+                  onBoundaryClear();
+                  cancelDrawing();
+                  setNotice(ar ? 'تم حذف الحدود المحفوظة. النقطة باقية كما هي.' : 'Saved boundary deleted. The point remains.');
+                }}
+                className="min-h-11 rounded-xl border border-red-200 bg-white px-3 text-sm font-bold text-red-700 transition active:scale-95"
+              >
+                {ar ? 'حذف الحدود' : 'Delete boundary'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={cancelDrawing}
+              className="min-h-11 rounded-xl border border-[#384536]/15 bg-white px-3 text-sm font-bold text-[#576855] transition active:scale-95"
+            >
+              {ar ? 'إلغاء' : 'Cancel'}
             </button>
           </div>
         </div>
       )}
 
-      {/* Floating Bottom Location Pill & Zoom */}
-      <div className="absolute bottom-3.5 inset-x-3.5 z-[1000] flex items-center justify-between pointer-events-none gap-2">
-        <div className="pointer-events-auto bg-[#FAF7F2]/95 backdrop-blur-md px-3.5 lg:px-5 py-1.5 lg:py-2.5 rounded-2xl text-xs lg:text-sm text-[#243023] flex items-center gap-2 lg:gap-3 border border-[#384536]/15 shadow-md font-bold max-w-[70%]">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#2F6E3E] shrink-0" />
-          <span className="truncate">{fieldName}</span>
-          <span className="text-[#576855]/30 hidden sm:inline">|</span>
-          <span className="font-mono text-[#576855] text-[11px] lg:text-xs hidden sm:inline shrink-0">
-            {lat.toFixed(4)}°N, {lon.toFixed(4)}°E
-          </span>
-        </div>
-
-        {/* Clean Zoom Buttons */}
-        <div className="pointer-events-auto flex items-center gap-1 bg-[#FAF7F2]/95 backdrop-blur-md p-1 lg:p-1.5 rounded-2xl border border-[#384536]/15 shadow-md">
-          <button
-            onClick={() => handleZoom(1)}
-            className="w-7 h-7 lg:w-9 lg:h-9 flex items-center justify-center hover:bg-[#EDE6D9] text-[#243023] rounded-xl text-base lg:text-lg font-bold active:scale-90 transition-all"
-            title="Zoom In"
+      {/* Bottom stack: status, field pill, attribution. Attribution stays
+          visible above Leaflet's own control instead of being covered by it. */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-7 z-[1000] flex flex-col gap-2">
+        {(notice || error) && (
+          <p
+            role={error ? 'alert' : 'status'}
+            className={`pointer-events-auto rounded-2xl px-3 py-2 text-xs font-bold leading-relaxed shadow-md ${
+              error ? 'bg-red-50/95 text-red-800' : 'bg-[#FAF7F2]/95 text-[#384536]'
+            }`}
           >
-            +
-          </button>
-          <button
-            onClick={() => handleZoom(-1)}
-            className="w-7 h-7 lg:w-9 lg:h-9 flex items-center justify-center hover:bg-[#EDE6D9] text-[#243023] rounded-xl text-base lg:text-lg font-bold active:scale-90 transition-all"
-            title="Zoom Out"
-          >
-            -
-          </button>
+            {error || notice}
+          </p>
+        )}
+        <div className="flex items-end justify-between gap-2">
+          <div className="pointer-events-auto min-w-0 max-w-[78%] rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 px-3 py-2 text-xs font-bold text-[#243023] shadow-md sm:text-sm">
+            <span className="block truncate">{fieldName}</span>
+            <span className="mt-0.5 block text-[11px] font-semibold text-[#576855]">
+              {provenanceLabel}
+              <span className="font-mono"> · {lat.toFixed(4)}, {lon.toFixed(4)}</span>
+            </span>
+          </div>
+          <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 p-1 shadow-md">
+            <button
+              type="button"
+              aria-label={ar ? 'تكبير' : 'Zoom in'}
+              onClick={() => mapInstanceRef.current?.zoomIn()}
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-lg font-bold text-[#243023] transition active:scale-90"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              aria-label={ar ? 'تصغير' : 'Zoom out'}
+              onClick={() => mapInstanceRef.current?.zoomOut()}
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-lg font-bold text-[#243023] transition active:scale-90"
+            >
+              −
+            </button>
+          </div>
         </div>
+        <p className="pointer-events-auto rounded-xl bg-black/55 px-2.5 py-1.5 text-[10px] font-semibold leading-relaxed text-white/95">
+          {ar
+            ? 'صور Esri World Imagery (Esri وMaxar وEarthstar Geographics) — تاريخ التقاط الصورة غير معروف، وليست صورة NASA أو Sentinel.'
+            : 'Esri World Imagery (Esri, Maxar, Earthstar Geographics) — capture date unknown; not NASA or Sentinel imagery.'}
+        </p>
       </div>
     </div>
   );
+}
+
+function draftErrorMessage(error: string, ar: boolean): string {
+  switch (error) {
+    case 'too_few_points':
+      return ar ? 'ارسم 3 نقاط على الأقل قبل الحفظ.' : 'Draw at least 3 points before saving.';
+    case 'self_intersecting':
+      return ar
+        ? 'الحدود متقاطعة مع نفسها (شكل فراشة). رتّب النقاط حول محيط الأرض.'
+        : 'The boundary crosses itself (bow-tie). Order points around the perimeter.';
+    case 'invalid_coordinate':
+      return ar ? 'فيه نقطة بإحداثيات غير صالحة.' : 'A point has invalid coordinates.';
+    case 'area_out_of_range':
+      return ar ? 'مساحة المضلع خارج نطاق معقول لحقل. راجع النقاط.' : 'Polygon area is outside a plausible field range. Check the points.';
+    default:
+      return ar ? 'مساحة المضلع صفر. حرّك النقاط لتكوين شكل حقيقي.' : 'Polygon area is zero. Move points to form a real shape.';
+  }
 }

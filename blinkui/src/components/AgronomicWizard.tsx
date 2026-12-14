@@ -1,11 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Language, UserPriorities, FieldMemoryState } from '@/lib/types';
-import { ingest5YearFieldHistoryFromPython } from '@/lib/pythonBridgeClient';
+import React, { useMemo, useState } from 'react';
+import type { Language, UserPriorities, FieldMemoryState } from '@/lib/types';
+import {
+  calculatePolygonAreaFeddan,
+  isValidCoordinate,
+  normalizePolygonBoundary,
+  validateAreaFeddan,
+  type BoundaryProvenance,
+  type LatLon,
+} from '@/lib/fieldPresets';
 
 export interface WizardAnswers {
-  cropCategory: string; // 'all' | 'cereals' | 'vegetables' | 'fruits' | 'legumes' | 'forages' | 'sugar_crops' | 'oil_fiber' | 'medicinal_aromatic'
+  cropCategory: string;
   primaryPriority: 'water' | 'profit' | 'soil' | 'resilience';
   previousCrop: string;
   soilType: string;
@@ -17,74 +24,161 @@ export interface WizardAnswers {
 
 interface AgronomicWizardProps {
   lang: Language;
-  onComplete: (answers: WizardAnswers, updatedPriorities: UserPriorities, updatedMemory: Partial<FieldMemoryState>) => void;
+  onComplete: (
+    answers: WizardAnswers,
+    updatedPriorities: UserPriorities,
+    updatedMemory: Partial<FieldMemoryState>,
+  ) => void | Promise<void>;
   onCancel?: () => void;
   initialAnswers?: WizardAnswers | null;
   lat?: number;
   lon?: number;
   fieldName?: string;
-  polygonBoundary?: [number, number][];
+  polygonBoundary?: LatLon[];
+  boundaryProvenance?: BoundaryProvenance;
+  /** Declared area from field setup, so the wizard does not invent its own. */
+  initialAreaFeddan?: number;
 }
 
+type Priority = WizardAnswers['primaryPriority'];
+type SubmitState = 'idle' | 'submitting' | 'error' | 'done';
+
+const PRIORITY_WEIGHTS: Record<Priority, UserPriorities> = {
+  profit: { profitWeight: 0.55, waterWeight: 0.2, soilHealthWeight: 0.15, climateRiskWeight: 0.1 },
+  water: { profitWeight: 0.15, waterWeight: 0.55, soilHealthWeight: 0.15, climateRiskWeight: 0.15 },
+  soil: { profitWeight: 0.15, waterWeight: 0.2, soilHealthWeight: 0.55, climateRiskWeight: 0.1 },
+  resilience: { profitWeight: 0.15, waterWeight: 0.25, soilHealthWeight: 0.15, climateRiskWeight: 0.45 },
+};
+
+const TOTAL_STEPS = 5;
+
+/**
+ * Local setup wizard.
+ *
+ * Progress here is form progress only. Finishing runs three local steps —
+ * validate answers, derive preference weights, and prepare user-reported
+ * memory fields — and hands them to the parent. No satellite history is
+ * fetched, no server ingestion is claimed, and a failure stays a failure:
+ * the wizard remains open with the error instead of reporting success.
+ */
 export default function AgronomicWizard({
   lang,
   onComplete,
   onCancel,
   initialAnswers,
-  lat = 30.850,
-  lon = 31.050,
-  fieldName = 'حقل المزرعة الرئيسي',
-  polygonBoundary
+  lat,
+  lon,
+  fieldName,
+  polygonBoundary,
+  boundaryProvenance = 'unknown',
+  initialAreaFeddan,
 }: AgronomicWizardProps) {
+  const ar = lang === 'ar';
   const [currentStep, setCurrentStep] = useState(1);
 
-  // Form State initialized with initialAnswers if present
-  const [cropCategory, setCropCategory] = useState<string>(initialAnswers?.cropCategory || 'all');
-  const [primaryPriority, setPrimaryPriority] = useState<'water' | 'profit' | 'soil' | 'resilience'>(
-    initialAnswers?.primaryPriority || 'profit'
+  // Nothing is pre-answered: a default the user never chose would silently
+  // become "their" crop, soil, and irrigation in every later recommendation.
+  const [cropCategory, setCropCategory] = useState(initialAnswers?.cropCategory ?? '');
+  const [primaryPriority, setPrimaryPriority] = useState<Priority | ''>(initialAnswers?.primaryPriority ?? '');
+  const [previousCrop, setPreviousCrop] = useState(initialAnswers?.previousCrop ?? '');
+  const [soilType, setSoilType] = useState(initialAnswers?.soilType ?? '');
+  const [irrigationType, setIrrigationType] = useState(initialAnswers?.irrigationType ?? '');
+  const [subsoilIssue, setSubsoilIssue] = useState(initialAnswers?.subsoilIssue ?? '');
+  const [marketTarget, setMarketTarget] = useState<'local' | 'export' | ''>(initialAnswers?.marketTarget ?? '');
+
+  const boundary = useMemo(() => normalizePolygonBoundary(polygonBoundary), [polygonBoundary]);
+  const polygonAreaFeddan = useMemo(
+    () => (boundary.length >= 3 ? calculatePolygonAreaFeddan(boundary) : null),
+    [boundary],
   );
-  const [previousCrop, setPreviousCrop] = useState(initialAnswers?.previousCrop || 'berseem');
-  const [soilType, setSoilType] = useState(initialAnswers?.soilType || 'clay_loam');
-  const [irrigationType, setIrrigationType] = useState(initialAnswers?.irrigationType || 'drip');
-  const [subsoilIssue, setSubsoilIssue] = useState(initialAnswers?.subsoilIssue || 'none');
-  const [areaFeddan, setAreaFeddan] = useState(initialAnswers?.areaFeddan || 15);
-  const [marketTarget, setMarketTarget] = useState<'local' | 'export'>(initialAnswers?.marketTarget || 'local');
 
-  // 5-Year History Ingestion Progress State
-  const [isIngesting, setIsIngesting] = useState(false);
-  const [ingestProgress, setIngestProgress] = useState(0);
-  const [ingestStageAr, setIngestStageAr] = useState('');
-  const [ingestStageEn, setIngestStageEn] = useState('');
+  const [areaInput, setAreaInput] = useState<string>(() => {
+    const initial = initialAnswers?.areaFeddan ?? initialAreaFeddan ?? polygonAreaFeddan;
+    return initial && Number.isFinite(initial) && initial > 0 ? String(Number(initial.toFixed(2))) : '';
+  });
+  const [areaMismatchAcknowledged, setAreaMismatchAcknowledged] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
+  const [submitState, setSubmitState] = useState<SubmitState>('idle');
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const TOTAL_STEPS = 5;
+  const coordsValid = lat !== undefined && lon !== undefined && isValidCoordinate(lat, lon);
+  const parsedArea = areaInput.trim() === '' ? NaN : Number(areaInput);
+  const areaValidation = validateAreaFeddan(parsedArea);
+  const areaMismatchRatio =
+    polygonAreaFeddan && areaValidation.valid
+      ? Math.abs(areaValidation.areaFeddan - polygonAreaFeddan) / polygonAreaFeddan
+      : 0;
+  const hasLargeAreaMismatch = areaMismatchRatio > 0.25;
+
+  const validateStep = (step: number): string | null => {
+    switch (step) {
+      case 1:
+        return cropCategory
+          ? null
+          : ar
+            ? 'اختر تصنيف المحصول المستهدف قبل المتابعة.'
+            : 'Choose a target crop category before continuing.';
+      case 2:
+        return primaryPriority
+          ? null
+          : ar
+            ? 'اختر هدفك الأساسي؛ هو اللي بيحدد أوزان ترتيب البدائل.'
+            : 'Choose your primary objective; it sets the ranking weights.';
+      case 3:
+        return previousCrop
+          ? null
+          : ar
+            ? 'اختر المحصول السابق أو الحالي، أو «لا أعرف».'
+            : 'Choose the previous/current crop, or “Not sure”.';
+      case 4:
+        if (!irrigationType) return ar ? 'اختر طريقة الري (أو «لا أعرف»).' : 'Choose the irrigation method (or “Not sure”).';
+        if (!soilType) return ar ? 'اختر نوع التربة حسب معرفتك (أو «لا أعرف»).' : 'Choose the soil type as you know it (or “Not sure”).';
+        if (!subsoilIssue) return ar ? 'حدد إن كان فيه مشكلة معروفة تحت التربة، أو «لا أعرف».' : 'Say whether a subsoil issue is known, or “Not sure”.';
+        return null;
+      case 5:
+        if (!coordsValid) {
+          return ar
+            ? 'إحداثيات الحقل غير صالحة أو غير موجودة. ارجع لإعداد الحقل وصحح النقطة الأول.'
+            : 'Field coordinates are missing or invalid. Go back to field setup and fix the point first.';
+        }
+        if (!areaValidation.valid) {
+          return ar
+            ? 'اكتب مساحة صحيحة بالفدان (أكبر من صفر).'
+            : 'Enter a valid area in feddan (greater than zero).';
+        }
+        if (!marketTarget) return ar ? 'اختر وجهة التسويق المفضلة.' : 'Choose the preferred market destination.';
+        if (hasLargeAreaMismatch && !areaMismatchAcknowledged) {
+          return ar
+            ? 'المساحة المكتوبة مختلفة جدًا عن مساحة المضلع المرسوم. استخدم مساحة المضلع أو أكّد إن المساحة المكتوبة مقصودة.'
+            : 'The entered area differs greatly from the drawn polygon area. Use the polygon area or confirm the entered area is intended.';
+        }
+        return null;
+      default:
+        return null;
+    }
+  };
+
+  const goNext = () => {
+    const problem = validateStep(currentStep);
+    if (problem) {
+      setStepError(problem);
+      return;
+    }
+    setStepError(null);
+    setCurrentStep(Math.min(TOTAL_STEPS, currentStep + 1));
+  };
 
   const handleFinish = async () => {
-    // 1. Derive Priorities from primary selection
-    let priorities: UserPriorities = {
-      profitWeight: 0.35,
-      waterWeight: 0.35,
-      soilHealthWeight: 0.15,
-      climateRiskWeight: 0.15,
-    };
-
-    if (primaryPriority === 'water') {
-      priorities = { profitWeight: 0.15, waterWeight: 0.55, soilHealthWeight: 0.15, climateRiskWeight: 0.15 };
-    } else if (primaryPriority === 'profit') {
-      priorities = { profitWeight: 0.55, waterWeight: 0.20, soilHealthWeight: 0.15, climateRiskWeight: 0.10 };
-    } else if (primaryPriority === 'soil') {
-      priorities = { profitWeight: 0.15, waterWeight: 0.20, soilHealthWeight: 0.55, climateRiskWeight: 0.10 };
-    } else if (primaryPriority === 'resilience') {
-      priorities = { profitWeight: 0.15, waterWeight: 0.25, soilHealthWeight: 0.15, climateRiskWeight: 0.45 };
+    for (let step = 1; step <= TOTAL_STEPS; step += 1) {
+      const problem = validateStep(step);
+      if (problem) {
+        setCurrentStep(step);
+        setStepError(problem);
+        return;
+      }
     }
-
-    // 2. Derive Field Memory from Answers
-    const memoryUpdates: Partial<FieldMemoryState> = {
-      previousCropId: previousCrop,
-      hardpanDetected: subsoilIssue === 'hardpan',
-      salinityRiskLevel: subsoilIssue === 'salinity' ? 'moderate' : 'normal',
-      carryoverWaterFraction: irrigationType === 'drip' ? 0.70 : (irrigationType === 'pivot' ? 0.60 : 0.45),
-      soilErrorIndex: subsoilIssue === 'hardpan' ? 1.45 : (subsoilIssue === 'salinity' ? 1.30 : 0.85),
-    };
+    // validateStep(5) guarantees these; narrow for TypeScript.
+    if (!primaryPriority || !marketTarget || !areaValidation.valid) return;
 
     const answers: WizardAnswers = {
       cropCategory,
@@ -93,487 +187,487 @@ export default function AgronomicWizard({
       soilType,
       irrigationType,
       subsoilIssue,
-      areaFeddan,
+      areaFeddan: areaValidation.areaFeddan,
       marketTarget,
     };
 
-    // 3. Start Live 5-Year History Ingestion HUD (0% -> 100%)
-    setIsIngesting(true);
-    setIngestProgress(5);
-    setIngestStageAr('الاتصال بمستشعرات ناسا وسحب السجل المناخي لـ 5 سنوات (2021 - 2026)...');
-    setIngestStageEn('Contacting NASA satellites & ingesting 5-year climatic telemetry (2021 - 2026)...');
+    // Only what the user actually reported enters memory. No carryover
+    // fraction, soil-error index, hardpan diagnosis, or salinity level is
+    // derived from a dropdown and presented as a field measurement.
+    const memoryUpdates: Partial<FieldMemoryState> = {};
+    if (previousCrop && previousCrop !== 'unknown') memoryUpdates.previousCropId = previousCrop;
+    if (subsoilIssue === 'hardpan') memoryUpdates.hardpanDetected = true;
+    if (subsoilIssue === 'none') {
+      memoryUpdates.hardpanDetected = false;
+      memoryUpdates.salinityRiskLevel = 'normal';
+    }
+    if (subsoilIssue === 'salinity') memoryUpdates.salinityRiskLevel = 'moderate';
 
+    setSubmitState('submitting');
+    setSubmitError(null);
+    setStepError(null);
     try {
-      // Trigger Python Engine 5-Yr Ingestion
-      const fieldId = `FIELD_${Math.round(lat * 100)}_${Math.round(lon * 100)}`;
-      const ingestPromise = ingest5YearFieldHistoryFromPython({
-        fieldId,
-        lat,
-        lon,
-        polygonBoundary,
-        areaFeddan,
-        soilType,
-        irrigationSystem: irrigationType,
-        cropCategoryPreference: cropCategory,
-        primaryPriority,
-      });
-
-      // Paced real-time progress steps for UI feedback
-      await new Promise((r) => setTimeout(r, 600));
-      setIngestProgress(28);
-      setIngestStageAr('تحليل توازن رطوبة الجذور، معدلات البخر، ورصد موجات الجفاف السابقة...');
-      setIngestStageEn('Analyzing root-zone hydrology, historical ET, and past flash drought anomalies...');
-
-      await new Promise((r) => setTimeout(r, 650));
-      setIngestProgress(56);
-      setIngestStageAr('بناء متجه الحالة ذو الـ 16 بعداً ومطابقة الحقل مع الأراضي الشبيهة...');
-      setIngestStageEn('Constructing 16D state vector & matching analogues in FieldMemoryStore...');
-
-      await new Promise((r) => setTimeout(r, 650));
-      setIngestProgress(82);
-      setIngestStageAr('تشغيل الميزان الذكي TOPSIS وفق تصنيف المحصول وأهداف المزرعة...');
-      setIngestStageEn('Executing TOPSIS optimizer conforming to selected category & priorities...');
-
-      // Await backend response
-      await ingestPromise;
-
-      setIngestProgress(100);
-      setIngestStageAr('اكتمل بناء الذاكرة الدائمة! تحميل دورة الـ 6 عروات المثلى لحقلك...');
-      setIngestStageEn('Memory persistence complete! Loading optimal 6-season rotation...');
-      await new Promise((r) => setTimeout(r, 500));
-
-      setIsIngesting(false);
-      onComplete(answers, priorities, memoryUpdates);
-    } catch {
-      // Graceful fallback to client simulation if offline
-      setIngestProgress(100);
-      setIngestStageAr('اكتمل حفظ وتجهيز خصائص الحقل والدورة بنجاح!');
-      setIngestStageEn('Field memory configured successfully!');
-      await new Promise((r) => setTimeout(r, 400));
-      setIsIngesting(false);
-      onComplete(answers, priorities, memoryUpdates);
+      await onComplete(answers, PRIORITY_WEIGHTS[primaryPriority], memoryUpdates);
+      setSubmitState('done');
+    } catch (err) {
+      // Failure is shown as failure. Answers stay editable; nothing is
+      // marked complete and no success state is faked.
+      setSubmitState('error');
+      setSubmitError(
+        ar
+          ? `فشل حفظ إعداد الحقل محليًا${err instanceof Error && err.message ? `: ${err.message}` : ''}. إجاباتك لسه موجودة — راجعها وحاول تاني.`
+          : `Saving the local field setup failed${err instanceof Error && err.message ? `: ${err.message}` : ''}. Your answers are still here — review and retry.`,
+      );
     }
   };
 
-  // --------------------------------------------------------------------------
-  // LIVE 5-YEAR INGESTION REAL-TIME HUD (0% -> 100%)
-  // --------------------------------------------------------------------------
-  if (isIngesting) {
-    return (
-      <div className="py-8 px-4 sm:px-8 text-center space-y-6 animate-fadeIn bg-white/95 rounded-3xl border border-[#384536]/15 shadow-[0_16px_50px_rgba(56,69,54,0.12)] max-w-lg mx-auto">
-        <div className="w-16 h-16 rounded-3xl bg-[#384536] text-[#FAF7F2] flex items-center justify-center text-3xl mx-auto shadow-md animate-pulse">
-          🛰️
-        </div>
+  const boundaryLabel =
+    boundary.length < 3
+      ? ar
+        ? 'لا توجد حدود مرسومة بعد — ارسمها من الخريطة'
+        : 'No boundary drawn yet — draw it on the map'
+      : boundaryProvenance === 'user_drawn'
+        ? ar
+          ? `حدود رسمها المستخدم (${boundary.length} نقاط)`
+          : `User-drawn boundary (${boundary.length} points)`
+        : boundaryProvenance === 'illustrative_sample'
+          ? ar
+            ? `مضلع عينة توضيحية — ليس رسميًا (${boundary.length} نقاط)`
+            : `Illustrative sample polygon — not official (${boundary.length} points)`
+          : ar
+            ? `مضلع بمصدر غير مؤكد (${boundary.length} نقاط)`
+            : `Polygon of unverified origin (${boundary.length} points)`;
 
-        <div className="space-y-2">
-          <h3 className="text-lg sm:text-xl font-bold text-[#243023]">
-            {lang === 'ar' ? 'جاري سحب وبناء ذاكرة الحقل (5 سنوات)' : 'Building 5-Year Field Memory Dataset'}
-          </h3>
-          <p className="text-xs sm:text-sm text-[#576855] font-medium min-h-[40px] px-2 flex items-center justify-center">
-            {lang === 'ar' ? ingestStageAr : ingestStageEn}
-          </p>
-        </div>
-
-        {/* Real-time Percentage Indicator */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs font-mono font-bold text-[#384536] px-1">
-            <span>NASA POWER & SMAP</span>
-            <span className="text-base font-extrabold">{ingestProgress}%</span>
-          </div>
-
-          <div className="w-full h-3 bg-[#EDE6D9] rounded-full overflow-hidden p-0.5">
-            <div
-              style={{ width: `${ingestProgress}%` }}
-              className="h-full bg-gradient-to-r from-[#576855] to-[#384536] rounded-full transition-all duration-500 ease-out shadow-xs"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#384536]/10 text-center">
-          <div className="p-2 bg-[#F8F5EE] rounded-xl">
-            <span className="text-[10px] text-[#7E907C] block">{lang === 'ar' ? 'المدى الزمني' : 'Span'}</span>
-            <span className="text-xs font-bold text-[#243023]">5 سنوات (10 مواسم)</span>
-          </div>
-          <div className="p-2 bg-[#F8F5EE] rounded-xl">
-            <span className="text-[10px] text-[#7E907C] block">{lang === 'ar' ? 'أبعاد الحالة' : 'Vector'}</span>
-            <span className="text-xs font-bold text-[#243023]">16D State Space</span>
-          </div>
-          <div className="p-2 bg-[#F8F5EE] rounded-xl">
-            <span className="text-[10px] text-[#7E907C] block">{lang === 'ar' ? 'المطابقة' : 'Analogues'}</span>
-            <span className="text-xs font-bold text-[#243023]">RBF Kernel</span>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const optionClass = (selected: boolean) =>
+    `flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl p-3.5 text-start transition active:scale-[0.98] ${
+      selected
+        ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
+        : 'border border-[#384536]/10 bg-white text-[#243023] shadow-xs hover:bg-[#FAF7F2]'
+    }`;
 
   return (
-    <div className="space-y-6 animate-fadeIn py-2">
-      {/* Top Header & Progress */}
+    <div className="space-y-5 py-2">
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-2xl bg-[#384536] text-[#FAF7F2] font-bold flex items-center justify-center text-xs shadow-xs">
+            <span className="flex h-9 min-w-11 items-center justify-center rounded-2xl bg-[#384536] px-2 text-xs font-bold text-[#FAF7F2] shadow-xs">
               {currentStep}/{TOTAL_STEPS}
             </span>
-            <h3 className="text-base sm:text-lg font-bold text-[#243023]">
-              {lang === 'ar' ? 'تهيئة الحقل والدورة الزراعية الذكية' : 'Field Soil & Crop Rotation Setup'}
+            <h3 className="text-base font-bold text-[#243023] sm:text-lg">
+              {ar ? 'إعداد الحقل لتخطيط الدورة' : 'Field setup for rotation planning'}
             </h3>
           </div>
-
           {onCancel && (
             <button
+              type="button"
               onClick={onCancel}
-              className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-[#EDE6D9] text-[#576855] hover:text-[#243023] transition-all"
+              aria-label={ar ? 'إلغاء الإعداد' : 'Cancel setup'}
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-[#EDE6D9] text-sm font-bold text-[#576855] transition active:scale-95"
             >
               ✕
             </button>
           )}
         </div>
 
-        {/* Progress Bar */}
-        <div className="w-full h-1.5 bg-[#EDE6D9] rounded-full overflow-hidden">
+        <div
+          className="h-1.5 w-full overflow-hidden rounded-full bg-[#EDE6D9]"
+          role="progressbar"
+          aria-valuemin={1}
+          aria-valuemax={TOTAL_STEPS}
+          aria-valuenow={currentStep}
+          aria-label={ar ? 'تقدم تعبئة نموذج الإعداد' : 'Setup form progress'}
+        >
           <div
             style={{ width: `${(currentStep / TOTAL_STEPS) * 100}%` }}
-            className="h-full bg-[#384536] rounded-full transition-all duration-300"
-          ></div>
+            className="h-full rounded-full bg-[#384536] transition-all duration-300"
+          />
         </div>
+        <p className="text-[11px] font-semibold text-[#7E907C]">
+          {ar
+            ? 'ده تقدم تعبئة النموذج المحلي بس — مفيش سحب بيانات أقمار أو تاريخ حقل بيحصل هنا.'
+            : 'This is local form progress only — no satellite history is fetched here.'}
+        </p>
 
-        {/* Spatial Identity & Land Boundary Badge */}
-        <div className="p-3 bg-white/80 rounded-2xl border border-[#384536]/10 shadow-xs flex flex-wrap items-center justify-between gap-2.5 text-xs text-[#243023]">
-          <div className="flex items-center gap-2">
-            <span className="text-base">📍</span>
-            <span className="font-bold">{fieldName}</span>
-            <span className="font-mono text-[#576855] text-[11px]">
-              ({lat.toFixed(4)}° N, {lon.toFixed(4)}° E)
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#384536]/10 bg-white/80 p-3 text-xs text-[#243023] shadow-xs">
+          <span className="font-bold">
+            📍 {fieldName || (ar ? 'حقل بدون اسم' : 'Unnamed field')}{' '}
+            <span className="font-mono font-semibold text-[#576855]">
+              {coordsValid ? `(${lat!.toFixed(4)}, ${lon!.toFixed(4)})` : ar ? '(إحداثيات غير صالحة)' : '(invalid coordinates)'}
             </span>
-          </div>
-          <div className="flex items-center gap-3 text-[11px] font-semibold text-[#576855]">
-            <span className="flex items-center gap-1">
-              <span>📐 المساحة:</span>
-              <strong className="text-[#384536] font-bold">{areaFeddan} فدان</strong>
-            </span>
-            <span className="flex items-center gap-1">
-              <span>🛰️ حدود الحقل:</span>
-              <strong className="text-[#384536] font-bold">
-                {polygonBoundary && polygonBoundary.length > 0
-                  ? `${polygonBoundary.length} نقاط مضلع (WGS84)`
-                  : 'ممسوحة بالأقمار الصناعية'}
-              </strong>
-            </span>
-          </div>
+          </span>
+          <span className="font-semibold text-[#576855]">
+            {boundaryLabel}
+            {polygonAreaFeddan !== null && (
+              <>
+                {' · '}
+                {ar ? 'مساحة المضلع' : 'Polygon area'} {polygonAreaFeddan.toFixed(2)} {ar ? 'فدان' : 'feddan'}
+              </>
+            )}
+          </span>
         </div>
       </div>
 
-      {/* =====================================================================
-          QUESTION 1: Target Crop Category (نوع المحصول المستهدف)
-         ===================================================================== */}
       {currentStep === 1 && (
-        <div className="space-y-4 animate-fadeIn">
+        <section className="space-y-4">
           <div>
-            <h4 className="text-base sm:text-lg font-bold text-[#243023]">
-              {lang === 'ar' ? 'ما هو نوع وتصنيف المحصول الذي ترغب في زراعته؟' : 'What category of crops do you target?'}
+            <h4 className="text-base font-bold text-[#243023] sm:text-lg">
+              {ar ? 'ما تصنيف المحصول الذي تستهدفه؟' : 'Which crop category are you targeting?'}
             </h4>
-            <p className="text-xs text-[#576855] mt-1">
-              {lang === 'ar'
-                ? 'يقوم المحرك بتصفية وترتيب المحاصيل المناسبة لطبيعة أرضك واحتياجاتك المائية'
-                : 'The engine filters and ranks crops matching your soil physics and water availability'}
+            <p className="mt-1 text-xs leading-relaxed text-[#576855]">
+              {ar
+                ? 'الاختيار بيضيّق قائمة البدائل اللي المخطط بيرتبها. مش ضمان ملاءمة لأرضك.'
+                : 'This narrows the options the planner ranks. It is not a guarantee of suitability for your land.'}
             </p>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {[
-              { id: 'all', icon: '🌐', nameAr: 'كل المحاصيل المناسبة علمياً', nameEn: 'All Agronomic Categories', tagAr: 'الأعلى ربحاً وصموداً', tagEn: 'Optimal multi-category' },
-              { id: 'cereals', icon: '🌾', nameAr: 'حبوب وبذور', nameEn: 'Cereals & Grains', tagAr: 'قمح، ذرة، شعير، أرز', tagEn: 'Wheat, Maize, Barley' },
-              { id: 'vegetables', icon: '🥕', nameAr: 'خضروات موسمية', nameEn: 'Vegetables', tagAr: 'طماطم، بطاطس، بصل، خيار', tagEn: 'Potato, Tomato, Onion' },
-              { id: 'fruits', icon: '🍊', nameAr: 'فاكهة وبساتين', nameEn: 'Fruits & Orchards', tagAr: 'موالح، نخيل، زيتون، عنب', tagEn: 'Citrus, Dates, Olive' },
-              { id: 'legumes', icon: '🌱', nameAr: 'بقوليات غذائية', nameEn: 'Legumes & Pulses', tagAr: 'فول بلدي، حمص، عدس، صويا', tagEn: 'Faba bean, Soybean' },
-              { id: 'forages', icon: '🌿', nameAr: 'أعلاف وتغذية حيوانية', nameEn: 'Forages & Fodder', tagAr: 'برسيم مصري، حجازي، دراوة', tagEn: 'Berseem, Alfalfa' },
-              { id: 'sugar_crops', icon: '🍬', nameAr: 'محاصيل سكرية', nameEn: 'Sugar Crops', tagAr: 'بنجر السكر، قصب السكر', tagEn: 'Sugar Beet, Cane' },
-              { id: 'oil_fiber', icon: '🌻', nameAr: 'ألياف ومحاصيل زيتية', nameEn: 'Oil & Fiber Crops', tagAr: 'قطن، كتان، عباد شمس، سمسم', tagEn: 'Cotton, Sunflower' },
-              { id: 'medicinal_aromatic', icon: '🍵', nameAr: 'نباتات طبية وعطرية', nameEn: 'Medicinal & Aromatic', tagAr: 'كمون، شمر، كركديه، نعناع', tagEn: 'Cumin, Fennel, Hibiscus' },
+              { id: 'all', icon: '🌐', ar: 'كل التصنيفات', en: 'All categories', tagAr: 'قائمة أوسع للترتيب', tagEn: 'Widest ranking list' },
+              { id: 'cereals', icon: '🌾', ar: 'حبوب', en: 'Cereals', tagAr: 'قمح، ذرة، شعير، أرز', tagEn: 'Wheat, maize, barley, rice' },
+              { id: 'vegetables', icon: '🥕', ar: 'خضروات', en: 'Vegetables', tagAr: 'بطاطس، طماطم، بصل', tagEn: 'Potato, tomato, onion' },
+              { id: 'fruits', icon: '🍊', ar: 'فاكهة وبساتين', en: 'Fruits & orchards', tagAr: 'موالح، نخيل، زيتون', tagEn: 'Citrus, dates, olive' },
+              { id: 'legumes', icon: '🌱', ar: 'بقوليات', en: 'Legumes', tagAr: 'فول، حمص، صويا', tagEn: 'Faba bean, chickpea, soybean' },
+              { id: 'forages', icon: '🌿', ar: 'أعلاف', en: 'Forages', tagAr: 'برسيم، حجازي', tagEn: 'Berseem, alfalfa' },
+              { id: 'sugar_crops', icon: '🍬', ar: 'محاصيل سكرية', en: 'Sugar crops', tagAr: 'بنجر، قصب', tagEn: 'Beet, cane' },
+              { id: 'oil_fiber', icon: '🌻', ar: 'زيتية وألياف', en: 'Oil & fiber', tagAr: 'قطن، عباد شمس، سمسم', tagEn: 'Cotton, sunflower, sesame' },
+              { id: 'medicinal_aromatic', icon: '🍵', ar: 'طبية وعطرية', en: 'Medicinal & aromatic', tagAr: 'كمون، شمر، كركديه', tagEn: 'Cumin, fennel, hibiscus' },
             ].map((cat) => (
-              <button
-                key={cat.id}
-                onClick={() => setCropCategory(cat.id)}
-                className={`p-3.5 rounded-2xl text-start flex items-center justify-between gap-2.5 transition-all active:scale-[0.98] ${
-                  cropCategory === cat.id
-                    ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
-                    : 'bg-white hover:bg-[#FAF7F2] shadow-xs border border-[#384536]/10 text-[#243023]'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <span className="text-2xl">{cat.icon}</span>
-                  <div>
-                    <span className="text-xs sm:text-sm font-bold block">
-                      {lang === 'ar' ? cat.nameAr : cat.nameEn}
+              <button key={cat.id} type="button" aria-pressed={cropCategory === cat.id} onClick={() => setCropCategory(cat.id)} className={optionClass(cropCategory === cat.id)}>
+                <span className="flex items-center gap-3">
+                  <span className="text-2xl" aria-hidden>{cat.icon}</span>
+                  <span>
+                    <span className="block text-sm font-bold">{ar ? cat.ar : cat.en}</span>
+                    <span className={`mt-0.5 block text-[11px] ${cropCategory === cat.id ? 'text-[#EDE6D9]' : 'text-[#7E907C]'}`}>
+                      {ar ? cat.tagAr : cat.tagEn}
                     </span>
-                    <span className={`text-[11px] block mt-0.5 ${cropCategory === cat.id ? 'text-[#EDE6D9]' : 'text-[#7E907C]'}`}>
-                      {lang === 'ar' ? cat.tagAr : cat.tagEn}
-                    </span>
-                  </div>
-                </div>
-                {cropCategory === cat.id && <span className="text-white font-bold text-sm">✓</span>}
+                  </span>
+                </span>
+                {cropCategory === cat.id && <span aria-hidden className="font-bold">✓</span>}
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* =====================================================================
-          QUESTION 2: Primary Farming Objective (الاهتمام والهدف الأساسي)
-         ===================================================================== */}
       {currentStep === 2 && (
-        <div className="space-y-4 animate-fadeIn">
+        <section className="space-y-4">
           <div>
-            <h4 className="text-base sm:text-lg font-bold text-[#243023]">
-              {lang === 'ar' ? 'ما هو اهتمامك وهدفك الأساسي من المحصول والدورة؟' : 'What is your primary farming objective?'}
+            <h4 className="text-base font-bold text-[#243023] sm:text-lg">
+              {ar ? 'ما هدفك الأساسي من الدورة؟' : 'What is your primary objective?'}
             </h4>
-            <p className="text-xs text-[#576855] mt-1">
-              {lang === 'ar'
-                ? 'يستخدم المحرك خوارزمية TOPSIS لوزن قرارات العائد المالي وتوفير المياه وصحة التربة'
-                : 'The TOPSIS multi-criteria solver balances financial margins, water savings, and soil capital'}
+            <p className="mt-1 text-xs leading-relaxed text-[#576855]">
+              {ar
+                ? 'الهدف بيتحول لأوزان ترتيب معلنة تحت كل اختيار. الأوزان تفضيل منك، مش قياس من الأرض.'
+                : 'Your objective becomes the ranking weights shown under each option. Weights are your preference, not a field measurement.'}
             </p>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {[
-              { id: 'profit', icon: '💰', nameAr: 'أعلى عائد مالي وسيولة نقدية', nameEn: 'Maximum Net Profit', descAr: 'أولوية تعظيم هامش الربح للفدان وتسويق الإنتاج بسرعة', descEn: 'Maximize gross margins & fast cashflow' },
-              { id: 'water', icon: '💧', nameAr: 'أقصى توفير في مياه الري', nameEn: 'Water Conservation', descAr: 'ترشيد استهلاك المياه لمواجهة محدودية الحصة المائية', descEn: 'Cut seasonal irrigation demand' },
-              { id: 'soil', icon: '🌱', nameAr: 'تجديد خصوبة التربة والنيتروجين', nameEn: 'Soil Health & Fertility', descAr: 'إعادة شحن النيتروجين الحيوي والمادة العضوية في باطن الأرض', descEn: 'Replenish organic soil nutrients & bio-N' },
-              { id: 'resilience', icon: '🛡️', nameAr: 'مقاومة الملوحة والصدمات المناخية', nameEn: 'Climate & Salinity Resilience', descAr: 'الصمود أمام موجات الحرارة المباغتة وارتفاع ملوحة مياه الري', descEn: 'Tolerate heatwaves & soil salinity' },
-            ].map((p) => (
-              <button
-                key={p.id}
-                onClick={() => setPrimaryPriority(p.id as any)}
-                className={`p-4 rounded-2xl text-start flex items-center justify-between gap-3 transition-all active:scale-[0.98] ${
-                  primaryPriority === p.id
-                    ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
-                    : 'bg-white hover:bg-[#FAF7F2] shadow-xs border border-[#384536]/10 text-[#243023]'
-                }`}
-              >
-                <div className="flex items-center gap-3.5">
-                  <span className="text-2xl">{p.icon}</span>
-                  <div>
-                    <span className="text-sm font-bold block">{lang === 'ar' ? p.nameAr : p.nameEn}</span>
-                    <span className={`text-xs block mt-0.5 ${primaryPriority === p.id ? 'text-[#EDE6D9]' : 'text-[#7E907C]'}`}>
-                      {lang === 'ar' ? p.descAr : p.descEn}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {(
+              [
+                { id: 'profit', icon: '💰', ar: 'أعلى عائد مالي', en: 'Highest financial return', descAr: 'وزن الربح 55% في الترتيب', descEn: 'Profit weight 55% in ranking' },
+                { id: 'water', icon: '💧', ar: 'ترشيد مياه الري', en: 'Water conservation', descAr: 'وزن المياه 55% في الترتيب', descEn: 'Water weight 55% in ranking' },
+                { id: 'soil', icon: '🌱', ar: 'تحسين التربة', en: 'Soil improvement', descAr: 'وزن صحة التربة 55% في الترتيب', descEn: 'Soil-health weight 55% in ranking' },
+                { id: 'resilience', icon: '🛡️', ar: 'الصمود للملوحة والحرارة', en: 'Salinity & heat resilience', descAr: 'وزن مخاطر المناخ 45% في الترتيب', descEn: 'Climate-risk weight 45% in ranking' },
+              ] as const
+            ).map((p) => (
+              <button key={p.id} type="button" aria-pressed={primaryPriority === p.id} onClick={() => setPrimaryPriority(p.id)} className={optionClass(primaryPriority === p.id)}>
+                <span className="flex items-center gap-3.5">
+                  <span className="text-2xl" aria-hidden>{p.icon}</span>
+                  <span>
+                    <span className="block text-sm font-bold">{ar ? p.ar : p.en}</span>
+                    <span className={`mt-0.5 block text-xs ${primaryPriority === p.id ? 'text-[#EDE6D9]' : 'text-[#7E907C]'}`}>
+                      {ar ? p.descAr : p.descEn}
                     </span>
-                  </div>
-                </div>
-                {primaryPriority === p.id && <span className="text-white font-bold text-base">✓</span>}
+                  </span>
+                </span>
+                {primaryPriority === p.id && <span aria-hidden className="font-bold">✓</span>}
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* =====================================================================
-          QUESTION 3: Current / Previous Harvested Crop
-         ===================================================================== */}
       {currentStep === 3 && (
-        <div className="space-y-4 animate-fadeIn">
+        <section className="space-y-4">
           <div>
-            <h4 className="text-base sm:text-lg font-bold text-[#243023]">
-              {lang === 'ar' ? 'ما هو المحصول السابق أو المزروع حالياً في أرضك؟' : 'What is the current or previous crop in this field?'}
+            <h4 className="text-base font-bold text-[#243023] sm:text-lg">
+              {ar ? 'ما المحصول السابق أو المزروع حاليًا؟' : 'What is the previous or current crop?'}
             </h4>
-            <p className="text-xs text-[#576855] mt-1">
-              {lang === 'ar' ? 'لمنع تكرار نفس العائلة النباتية وتفادي تراكم أمراض التربة والنيماتودا' : 'Ensures disease break and prevents root-knot nematode accumulation'}
+            <p className="mt-1 text-xs leading-relaxed text-[#576855]">
+              {ar
+                ? 'معلومة بتقولها بنفسك وبتساعد المخطط يتجنب تكرار نفس العائلة النباتية مباشرة.'
+                : 'Information you report yourself; it helps the planner avoid repeating the same plant family back-to-back.'}
             </p>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {[
-              { id: 'berseem', icon: '🍀', nameAr: 'برسيم (مصري / حجازي)', nameEn: 'Berseem / Alfalfa', tagAr: 'مُثبت للنيتروجين ومصلح للتربة', tagEn: 'Nitrogen fixer' },
-              { id: 'maize', icon: '🌽', nameAr: 'ذرة شامية (صيفية)', nameEn: 'Summer Maize', tagAr: 'مستهلك عالي للنيتروجين والمياه', tagEn: 'High N feeder' },
-              { id: 'wheat', icon: '🌾', nameAr: 'قمح شتوي (حبوب)', nameEn: 'Winter Wheat', tagAr: 'استنزاف متوسط للرطوبة', tagEn: 'Moderate N drain' },
-              { id: 'cotton', icon: '⚪', nameAr: 'قطن طويل التيلة', nameEn: 'Cotton', tagAr: 'جذور عميقة ومجهد للبوتاسيوم', tagEn: 'Deep taproot' },
-              { id: 'tomato', icon: '🍅', nameAr: 'طماطم وخضروات مكثفة', nameEn: 'Vegetables / Tomato', tagAr: 'أسمدة مكثفة ومخاطر نيماتودا', tagEn: 'High input load' },
-              { id: 'fallow', icon: '🍂', nameAr: 'أرض بور (فترة راحة)', nameEn: 'Fallow / Rest', tagAr: 'استعادة وتجميع رطوبة باطنية', tagEn: 'Moisture recharge' },
+              { id: 'berseem', icon: '🍀', ar: 'برسيم', en: 'Berseem / alfalfa' },
+              { id: 'maize', icon: '🌽', ar: 'ذرة شامية', en: 'Maize' },
+              { id: 'wheat', icon: '🌾', ar: 'قمح', en: 'Wheat' },
+              { id: 'cotton', icon: '⚪', ar: 'قطن', en: 'Cotton' },
+              { id: 'tomato', icon: '🍅', ar: 'طماطم / خضروات', en: 'Tomato / vegetables' },
+              { id: 'fallow', icon: '🍂', ar: 'بور / راحة', en: 'Fallow / rest' },
+              { id: 'other', icon: '🌿', ar: 'محصول آخر', en: 'Other crop' },
+              { id: 'unknown', icon: '❔', ar: 'لا أعرف', en: 'Not sure' },
             ].map((c) => (
-              <button
-                key={c.id}
-                onClick={() => setPreviousCrop(c.id)}
-                className={`p-4 rounded-2xl text-start flex items-center justify-between gap-3 transition-all active:scale-[0.98] ${
-                  previousCrop === c.id
-                    ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
-                    : 'bg-white hover:bg-[#FAF7F2] shadow-xs border border-[#384536]/10 text-[#243023]'
-                }`}
-              >
-                <div className="flex items-center gap-3.5">
-                  <span className="text-2xl">{c.icon}</span>
-                  <div>
-                    <span className="text-sm font-bold block">
-                      {lang === 'ar' ? c.nameAr : c.nameEn}
-                    </span>
-                    <span className={`text-xs block mt-0.5 ${previousCrop === c.id ? 'text-[#EDE6D9]' : 'text-[#7E907C]'}`}>
-                      {lang === 'ar' ? c.tagAr : c.tagEn}
-                    </span>
-                  </div>
-                </div>
-                {previousCrop === c.id && <span className="text-white font-bold text-base">✓</span>}
+              <button key={c.id} type="button" aria-pressed={previousCrop === c.id} onClick={() => setPreviousCrop(c.id)} className={optionClass(previousCrop === c.id)}>
+                <span className="flex items-center gap-3.5">
+                  <span className="text-2xl" aria-hidden>{c.icon}</span>
+                  <span className="text-sm font-bold">{ar ? c.ar : c.en}</span>
+                </span>
+                {previousCrop === c.id && <span aria-hidden className="font-bold">✓</span>}
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* =====================================================================
-          QUESTION 4: Irrigation System & Soil Type
-         ===================================================================== */}
       {currentStep === 4 && (
-        <div className="space-y-5 animate-fadeIn">
-          <h4 className="text-base sm:text-lg font-bold text-[#243023]">
-            {lang === 'ar' ? 'ما هي طريقة الري ونوعية التربة السائدة؟' : 'What is the irrigation system and soil type?'}
-          </h4>
-
-          <div className="space-y-4">
-            <div>
-              <span className="text-xs font-bold text-[#576855] block mb-2.5">
-                {lang === 'ar' ? 'نظام الري المطبق:' : 'Irrigation Method:'}
-              </span>
-              <div className="grid grid-cols-3 gap-2.5">
-                {[
-                  { id: 'drip', icon: '💧', nameAr: 'تنقيط حديث (كفاءة 90%)', nameEn: 'Drip' },
-                  { id: 'pivot', icon: '🔄', nameAr: 'رشاش محوري بيفوت', nameEn: 'Pivot' },
-                  { id: 'flood', icon: '🌊', nameAr: 'غمر تقليدي', nameEn: 'Flood' },
-                ].map((ir) => (
-                  <button
-                    key={ir.id}
-                    onClick={() => setIrrigationType(ir.id)}
-                    className={`p-3.5 rounded-2xl text-center transition-all active:scale-95 flex flex-col items-center gap-1.5 ${
-                      irrigationType === ir.id
-                        ? 'bg-[#384536] text-[#FAF7F2] font-bold shadow-sm'
-                        : 'bg-white hover:bg-[#FAF7F2] shadow-xs border border-[#384536]/10 text-[#243023]'
-                    }`}
-                  >
-                    <span className="text-2xl">{ir.icon}</span>
-                    <span className="text-xs font-bold">{lang === 'ar' ? ir.nameAr : ir.nameEn}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <span className="text-xs font-bold text-[#576855] block mb-2.5">
-                {lang === 'ar' ? 'نوعية التربة (حسب مسح SoilGrids):' : 'Soil Texture:'}
-              </span>
-              <div className="grid grid-cols-3 gap-2.5">
-                {[
-                  { id: 'clay_loam', nameAr: 'طميية نيلية خصبة', nameEn: 'Alluvial Loam' },
-                  { id: 'sandy', nameAr: 'صحراوية رملية مستصلحة', nameEn: 'Sandy Soil' },
-                  { id: 'heavy_clay', nameAr: 'طينية ثقيلة (دلتا قديمة)', nameEn: 'Dense Clay' },
-                ].map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => setSoilType(s.id)}
-                    className={`p-3.5 rounded-2xl text-center transition-all active:scale-95 ${
-                      soilType === s.id
-                        ? 'bg-[#384536] text-[#FAF7F2] font-bold shadow-sm'
-                        : 'bg-white hover:bg-[#FAF7F2] shadow-xs border border-[#384536]/10 text-[#243023] text-xs font-semibold'
-                    }`}
-                  >
-                    <span className="text-xs">{lang === 'ar' ? s.nameAr : s.nameEn}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+        <section className="space-y-5">
+          <div>
+            <h4 className="text-base font-bold text-[#243023] sm:text-lg">
+              {ar ? 'الري والتربة حسب معرفتك بالحقل' : 'Irrigation and soil, as you know the field'}
+            </h4>
+            <p className="mt-1 text-xs leading-relaxed text-[#576855]">
+              {ar
+                ? 'دي مدخلات بتعلنها بنفسك، مش مسح تربة ولا تشخيص. «لا أعرف» اختيار صالح ومش هيتحول لتشخيص مخترع.'
+                : 'These are inputs you declare, not a soil survey or diagnosis. “Not sure” is valid and will not become an invented diagnosis.'}
+            </p>
           </div>
-        </div>
+
+          {(
+            [
+              {
+                label: ar ? 'طريقة الري *' : 'Irrigation method *',
+                value: irrigationType,
+                set: setIrrigationType,
+                options: [
+                  { id: 'drip', ar: '💧 تنقيط', en: '💧 Drip' },
+                  { id: 'pivot', ar: '🔄 محوري', en: '🔄 Pivot' },
+                  { id: 'sprinkler', ar: '🚿 رش ثابت', en: '🚿 Sprinkler' },
+                  { id: 'flood', ar: '🌊 غمر', en: '🌊 Flood' },
+                  { id: 'other', ar: 'طريقة أخرى', en: 'Other' },
+                  { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
+                ],
+              },
+              {
+                label: ar ? 'نوع التربة *' : 'Soil type *',
+                value: soilType,
+                set: setSoilType,
+                options: [
+                  { id: 'clay_loam', ar: 'طميية', en: 'Loam' },
+                  { id: 'sandy', ar: 'رملية', en: 'Sandy' },
+                  { id: 'heavy_clay', ar: 'طينية ثقيلة', en: 'Heavy clay' },
+                  { id: 'calcareous', ar: 'كلسية', en: 'Calcareous' },
+                  { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
+                ],
+              },
+              {
+                label: ar ? 'مشكلة معروفة تحت التربة *' : 'Known subsoil issue *',
+                value: subsoilIssue,
+                set: setSubsoilIssue,
+                options: [
+                  { id: 'none', ar: 'لا توجد مشكلة معروفة', en: 'None known' },
+                  { id: 'hardpan', ar: 'طبقة صماء معروفة', en: 'Known hardpan' },
+                  { id: 'salinity', ar: 'ملوحة معروفة', en: 'Known salinity' },
+                  { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
+                ],
+              },
+            ] as const
+          ).map((group) => (
+            <div key={group.label}>
+              <span className="mb-2 block text-xs font-bold text-[#576855]">{group.label}</span>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {group.options.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={group.value === option.id}
+                    onClick={() => group.set(option.id)}
+                    className={`min-h-11 rounded-2xl p-3 text-center text-sm font-bold transition active:scale-95 ${
+                      group.value === option.id
+                        ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
+                        : 'border border-[#384536]/10 bg-white text-[#243023] shadow-xs hover:bg-[#FAF7F2]'
+                    }`}
+                  >
+                    {ar ? option.ar : option.en}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
       )}
 
-      {/* =====================================================================
-          QUESTION 5: Area & Confirmation
-         ===================================================================== */}
       {currentStep === 5 && (
-        <div className="space-y-5 animate-fadeIn">
-          <h4 className="text-base sm:text-lg font-bold text-[#243023]">
-            {lang === 'ar' ? 'مساحة الأرض والوجهة التسويقية' : 'Field Area & Market Destination'}
+        <section className="space-y-5">
+          <h4 className="text-base font-bold text-[#243023] sm:text-lg">
+            {ar ? 'المساحة والتسويق والمراجعة' : 'Area, market, and review'}
           </h4>
 
-          <div className="space-y-4">
-            <div className="bg-white p-4 rounded-2xl shadow-xs border border-[#384536]/10">
-              <div className="flex justify-between items-center mb-2">
-                <span className="text-xs font-bold text-[#576855]">
-                  {lang === 'ar' ? 'مساحة الحقل الإجمالية:' : 'Total Field Area:'}
-                </span>
-                <span className="text-[#384536] font-mono font-bold text-sm">
-                  {areaFeddan} {lang === 'ar' ? 'فدان' : 'feddans'}
-                </span>
-              </div>
-              <input
-                type="range"
-                min="1"
-                max="150"
-                step="1"
-                value={areaFeddan}
-                onChange={(e) => setAreaFeddan(parseInt(e.target.value))}
-                className="w-full accent-[#384536] h-2 cursor-pointer"
-              />
-            </div>
-
-            <div>
-              <span className="text-xs font-bold text-[#576855] block mb-2">
-                {lang === 'ar' ? 'الوجهة التسويقية للإنتاج:' : 'Market Destination:'}
-              </span>
-              <div className="grid grid-cols-2 gap-3">
+          <div className="rounded-2xl border border-[#384536]/10 bg-white p-4 shadow-xs">
+            <label htmlFor="wizard-area" className="mb-1.5 block text-xs font-bold text-[#576855]">
+              {ar ? 'مساحة الحقل (فدان) *' : 'Field area (feddan) *'}
+            </label>
+            <input
+              id="wizard-area"
+              type="number"
+              inputMode="decimal"
+              step="any"
+              min="0.01"
+              value={areaInput}
+              onChange={(e) => {
+                setAreaInput(e.target.value);
+                setAreaMismatchAcknowledged(false);
+              }}
+              placeholder={ar ? 'مثال: 12.5' : 'e.g. 12.5'}
+              className="min-h-11 w-full rounded-xl border border-[#384536]/15 bg-[#FAF7F2] px-3 py-2 font-mono text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
+            />
+            {polygonAreaFeddan !== null ? (
+              <div className="mt-2 space-y-2">
+                <p className="text-xs leading-relaxed text-[#576855]">
+                  {ar
+                    ? `مساحة المضلع المعروض ${polygonAreaFeddan.toFixed(2)} فدان. لو المساحة المكتوبة مختلفة، الأرقام اللي بعد كده هتستخدم المكتوبة — فاختار بوعي.`
+                    : `Displayed polygon area is ${polygonAreaFeddan.toFixed(2)} feddan. If the entered area differs, later numbers use the entered one — choose deliberately.`}
+                </p>
                 <button
-                  onClick={() => setMarketTarget('local')}
-                  className={`p-3.5 rounded-2xl text-center transition-all ${
-                    marketTarget === 'local'
-                      ? 'bg-[#384536] text-[#FAF7F2] font-bold shadow-sm'
-                      : 'bg-white hover:bg-[#FAF7F2] shadow-xs border border-[#384536]/10 text-[#243023] text-xs font-semibold'
-                  }`}
+                  type="button"
+                  onClick={() => {
+                    setAreaInput(String(Number(polygonAreaFeddan.toFixed(2))));
+                    setAreaMismatchAcknowledged(false);
+                  }}
+                  className="min-h-11 rounded-xl bg-[#EDE6D9] px-3 text-xs font-bold text-[#384536] transition active:scale-95"
                 >
-                  <span className="text-xl block mb-1">🏠</span>
-                  <span className="text-xs font-bold">{lang === 'ar' ? 'سوق محلي وتجارة داخلية' : 'Local Market'}</span>
+                  {ar ? 'استخدم مساحة المضلع' : 'Use polygon area'}
                 </button>
-
-                <button
-                  onClick={() => setMarketTarget('export')}
-                  className={`p-3.5 rounded-2xl text-center transition-all ${
-                    marketTarget === 'export'
-                      ? 'bg-[#384536] text-[#FAF7F2] font-bold shadow-sm'
-                      : 'bg-white hover:bg-[#FAF7F2] shadow-xs border border-[#384536]/10 text-[#243023] text-xs font-semibold'
-                  }`}
-                >
-                  <span className="text-xl block mb-1">🚢</span>
-                  <span className="text-xs font-bold">{lang === 'ar' ? 'تصدير وقيمة نقدية مضافة' : 'Export Market'}</span>
-                </button>
+                {hasLargeAreaMismatch && (
+                  <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-relaxed text-amber-900">
+                    <input
+                      type="checkbox"
+                      checked={areaMismatchAcknowledged}
+                      onChange={(e) => setAreaMismatchAcknowledged(e.target.checked)}
+                      className="mt-0.5 h-5 w-5 shrink-0 accent-[#384536]"
+                    />
+                    <span>
+                      {ar
+                        ? `أؤكد إن المساحة المكتوبة (${areaValidation.valid ? areaValidation.areaFeddan : '—'} فدان) مقصودة رغم اختلافها عن المضلع (${polygonAreaFeddan.toFixed(2)} فدان).`
+                        : `I confirm the entered area (${areaValidation.valid ? areaValidation.areaFeddan : '—'} feddan) is intended despite differing from the polygon (${polygonAreaFeddan.toFixed(2)} feddan).`}
+                    </span>
+                  </label>
+                )}
               </div>
-            </div>
+            ) : (
+              <p className="mt-2 text-xs leading-relaxed text-[#576855]">
+                {ar
+                  ? 'مفيش مضلع حدود لسه، فدي مساحة معلنة منك. ارسم الحدود على الخريطة عشان تقارنها بمساحة محسوبة.'
+                  : 'No boundary polygon yet, so this is your declared area. Draw the boundary on the map to compare it with a computed area.'}
+              </p>
+            )}
           </div>
-        </div>
+
+          <div>
+            <span className="mb-2 block text-xs font-bold text-[#576855]">
+              {ar ? 'وجهة التسويق المفضلة *' : 'Preferred market destination *'}
+            </span>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {(
+                [
+                  { id: 'local', icon: '🏠', ar: 'سوق محلي', en: 'Local market' },
+                  { id: 'export', icon: '🚢', ar: 'تصدير', en: 'Export' },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={marketTarget === option.id}
+                  onClick={() => setMarketTarget(option.id)}
+                  className={`min-h-11 rounded-2xl p-3.5 text-center transition active:scale-95 ${
+                    marketTarget === option.id
+                      ? 'bg-[#384536] font-bold text-[#FAF7F2] shadow-sm'
+                      : 'border border-[#384536]/10 bg-white text-[#243023] shadow-xs hover:bg-[#FAF7F2]'
+                  }`}
+                >
+                  <span className="mb-1 block text-xl" aria-hidden>{option.icon}</span>
+                  <span className="text-sm font-bold">{ar ? option.ar : option.en}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] text-[#7E907C]">
+              {ar ? 'تفضيل بيتسجل مع الإعداد، مش عقد بيع ولا سعر مضمون.' : 'A recorded preference, not a sales contract or guaranteed price.'}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#384536]/10 bg-[#F8F5EE] p-4">
+            <h5 className="text-sm font-bold text-[#243023]">
+              {ar ? 'إيه اللي هيحصل عند الحفظ؟ (محلي فقط)' : 'What happens on save? (local only)'}
+            </h5>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[#576855]">
+              <li>✓ {ar ? 'التحقق من إجاباتك وإحداثيات الحقل والمساحة.' : 'Validate your answers, field coordinates, and area.'}</li>
+              <li>✓ {ar ? 'تحويل هدفك لأوزان ترتيب معلنة.' : 'Convert your objective into declared ranking weights.'}</li>
+              <li>✓ {ar ? 'تسجيل المحصول السابق ومشكلة التربة اللي أعلنتها بنفسك فقط.' : 'Record only the previous crop and subsoil issue you reported.'}</li>
+              <li>✕ {ar ? 'مش هيتم سحب تاريخ أقمار ولا بناء ذاكرة حقل من بيانات غير موجودة.' : 'No satellite history is fetched and no field memory is built from data that does not exist.'}</li>
+            </ul>
+          </div>
+        </section>
       )}
 
-      {/* Footer Navigation Buttons */}
-      <div className="flex items-center justify-between pt-4 border-t border-[#384536]/10">
+      {stepError && (
+        <p role="alert" className="rounded-2xl bg-red-50 px-3 py-2 text-sm font-bold leading-relaxed text-red-800">
+          {stepError}
+        </p>
+      )}
+      {submitState === 'error' && submitError && (
+        <p role="alert" className="rounded-2xl bg-red-50 px-3 py-2 text-sm font-bold leading-relaxed text-red-800">
+          {submitError}
+        </p>
+      )}
+      {submitState === 'done' && (
+        <p role="status" className="rounded-2xl bg-emerald-50 px-3 py-2 text-sm font-bold leading-relaxed text-emerald-900">
+          {ar ? 'تم حفظ إعداد الحقل محليًا.' : 'Field setup saved locally.'}
+        </p>
+      )}
+
+      <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-[#384536]/10 bg-[#F8F5EE]/95 py-3 backdrop-blur-md">
         {currentStep > 1 ? (
           <button
-            onClick={() => setCurrentStep(currentStep - 1)}
-            className="px-4 py-2.5 rounded-2xl bg-[#EDE6D9] hover:bg-[#E3D9C9] text-xs font-bold text-[#243023] transition-all active:scale-95 shadow-xs"
+            type="button"
+            onClick={() => {
+              setStepError(null);
+              setCurrentStep(currentStep - 1);
+            }}
+            className="min-h-11 rounded-2xl bg-[#EDE6D9] px-4 text-sm font-bold text-[#243023] shadow-xs transition active:scale-95"
           >
-            {lang === 'ar' ? 'السابق' : 'Back'}
+            {ar ? 'السابق' : 'Back'}
           </button>
         ) : (
-          <div />
+          <span />
         )}
 
         {currentStep < TOTAL_STEPS ? (
           <button
-            onClick={() => setCurrentStep(currentStep + 1)}
-            className="px-6 py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] font-bold text-xs sm:text-sm shadow-md active:scale-95 transition-all"
+            type="button"
+            onClick={goNext}
+            className="min-h-11 rounded-2xl bg-[#384536] px-6 text-sm font-bold text-[#FAF7F2] shadow-md transition hover:bg-[#253024] active:scale-95"
           >
-            {lang === 'ar' ? 'التالي' : 'Next'} ➔
+            {ar ? 'التالي ➔' : 'Next ➔'}
           </button>
         ) : (
           <button
+            type="button"
             onClick={handleFinish}
-            className="px-6 py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] font-bold text-xs sm:text-sm shadow-md active:scale-95 transition-all flex items-center gap-2"
+            disabled={submitState === 'submitting' || submitState === 'done'}
+            className="min-h-11 rounded-2xl bg-[#384536] px-6 text-sm font-bold text-[#FAF7F2] shadow-md transition hover:bg-[#253024] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span>🛰️</span>
-            <span>{lang === 'ar' ? 'سحب تاريخ 5 سنوات وبناء الذاكرة' : 'Ingest 5-Yr History & Build Memory'}</span>
-            <span>➔</span>
+            {submitState === 'submitting'
+              ? ar
+                ? 'جارٍ الحفظ محليًا…'
+                : 'Saving locally…'
+              : submitState === 'error'
+                ? ar
+                  ? 'حاول الحفظ تاني'
+                  : 'Retry save'
+                : ar
+                  ? 'حفظ إعداد الحقل محليًا ➔'
+                  : 'Save field setup locally ➔'}
           </button>
         )}
       </div>
