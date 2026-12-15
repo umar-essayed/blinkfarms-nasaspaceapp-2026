@@ -39,16 +39,20 @@ export function decisionCacheKey(params: {
   lat: number;
   lon: number;
   cropId?: string;
+  plantingDate?: string;
   areaFeddan?: number;
 }): string {
   const lat = params.lat.toFixed(3);
   const lon = params.lon.toFixed(3);
-  const crop = params.cropId || 'wheat_giza171';
+  // No crop entered is its own key: it must never serve (or be served by)
+  // a copy computed with some other field's crop/root depth.
+  const crop = params.cropId || 'no-crop';
+  const planted = params.plantingDate || 'no-date';
   const area =
     params.areaFeddan !== undefined && Number.isFinite(params.areaFeddan)
       ? params.areaFeddan.toFixed(2)
       : 'none';
-  return `decision:${lat}:${lon}:${crop}:${area}`;
+  return `decision:${lat}:${lon}:${crop}:${planted}:${area}`;
 }
 
 export class TtlDedupeCache<T> {

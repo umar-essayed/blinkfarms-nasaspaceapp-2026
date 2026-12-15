@@ -10,10 +10,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { DEMO_FIELDS, calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
 import {
+  FIELD_CROPS,
   clearCustomField,
+  parseFieldCrop,
+  parsePlantingDate,
   readCustomField,
   readSelectedPresetId,
   saveCustomField,
+  saveCustomFieldCrop,
   selectSampleField,
   type CustomFieldResult,
 } from '@/lib/flow';
@@ -41,10 +45,18 @@ export default function FieldsPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [accountFields, setAccountFields] = useState<AccountField[] | null>(null);
+  const [cropDraft, setCropDraft] = useState('');
+  const [dateDraft, setDateDraft] = useState('');
+  const [cropSaved, setCropSaved] = useState(false);
 
   useEffect(() => {
     if (!ready) return;
-    setCustom(readCustomField());
+    const stored = readCustomField();
+    setCustom(stored);
+    if (stored.kind === 'ok') {
+      setCropDraft(stored.field.cropId ?? '');
+      setDateDraft(stored.field.plantingDate ?? '');
+    }
     setSelected(readSelectedPresetId());
     accountApi
       .listFields()
@@ -83,10 +95,13 @@ export default function FieldsPage() {
   const openAccountField = (field: AccountField) => {
     const polygon = Array.isArray(field.polygon) ? (field.polygon as LatLon[]) : null;
     if (polygon && polygon.length >= 3) {
+      const { cropId, plantingDate } = parseFieldCrop(field.wizard);
       saveCustomField({
         name: field.name,
         polygon,
         areaFeddan: field.areaFeddan ?? calculatePolygonAreaFeddan(polygon),
+        cropId,
+        plantingDate,
       });
     } else {
       selectSampleField('custom');
@@ -99,6 +114,32 @@ export default function FieldsPage() {
     custom.field.name === field.name &&
     Array.isArray(field.polygon) &&
     JSON.stringify(custom.field.polygon) === JSON.stringify(field.polygon);
+
+  // Crop + planting date for the drawn field: device copy always, account
+  // copy when this field is one of the account fields (wizard blob merge).
+  const saveCrop = async () => {
+    const cropId = cropDraft || null;
+    const plantingDate = parsePlantingDate(dateDraft);
+    saveCustomFieldCrop(cropId, plantingDate);
+    setCustom(readCustomField());
+    const match = accountFields?.find((f) => isCurrentAccountField(f) ||
+      (custom.kind === 'ok' && f.name === custom.field.name &&
+        Array.isArray(f.polygon) &&
+        JSON.stringify(f.polygon) === JSON.stringify(custom.field.polygon)));
+    if (match) {
+      const wizard = {
+        ...(match.wizard && typeof match.wizard === 'object' ? match.wizard : {}),
+        currentCropId: cropId,
+        plantingDate,
+      };
+      const { status, data } = await accountApi.updateField(match.id, { wizard });
+      if (status === 200 && data.field) {
+        setAccountFields((prev) =>
+          prev?.map((f) => (f.id === match.id ? data.field! : f)) ?? prev);
+      }
+    }
+    setCropSaved(true);
+  };
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
@@ -188,6 +229,36 @@ export default function FieldsPage() {
                   ar ? ' · تاريخ الحفظ غير مسجل' : ' · save date not recorded'
                 )}
               </p>
+              {/* One quiet row: crop + planting date drive irrigation/ETc. */}
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <select
+                  aria-label={ar ? 'المحصول الحالي' : 'Current crop'}
+                  className="min-h-[44px] min-w-0 flex-1 rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none sm:max-w-[260px]"
+                  value={cropDraft}
+                  onChange={(e) => { setCropDraft(e.target.value); setCropSaved(false); }}
+                >
+                  <option value="">{ar ? 'المحصول الحالي — مش مُدخل' : 'Current crop — not entered'}</option>
+                  {FIELD_CROPS.map((c) => (
+                    <option key={c.id} value={c.id}>{ar ? c.ar : c.en}</option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  aria-label={ar ? 'تاريخ الزراعة' : 'Planting date'}
+                  title={ar ? 'تاريخ الزراعة' : 'Planting date'}
+                  className="min-h-[44px] w-[150px] rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none"
+                  value={dateDraft}
+                  max={new Date().toISOString().slice(0, 10)}
+                  onChange={(e) => { setDateDraft(e.target.value); setCropSaved(false); }}
+                />
+                <button
+                  type="button"
+                  className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] text-xs font-bold active:scale-95 transition-all"
+                  onClick={saveCrop}
+                >
+                  {cropSaved ? (ar ? 'اتحفظ' : 'Saved') : ar ? 'احفظ المحصول' : 'Save crop'}
+                </button>
+              </div>
               <div className="mt-4 flex gap-2 flex-wrap">
                 <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all" onClick={openCustom}>
                   {ar ? 'افتح' : 'Open'}

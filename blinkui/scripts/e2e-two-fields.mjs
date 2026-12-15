@@ -51,14 +51,14 @@ const FIELDS = [
       [30.85, 31.05], [30.8501, 31.0512], [30.85055, 31.05209],
       [30.85135, 31.0518], [30.85125, 31.0503],
     ],
-    wizard: { previousCrop: 'wheat', irrigationType: 'flood', subsoilIssue: 'none' },
+    wizard: { previousCrop: 'clover', irrigationType: 'flood', subsoilIssue: 'none', currentCropId: 'wheat', plantingDate: '2026-11-20' },
   },
   {
     name: 'حقل السادات — بطاطس',
     polygon: [
       [30.38, 30.52], [30.38, 30.52522], [30.3836, 30.52522], [30.3836, 30.52],
     ],
-    wizard: { previousCrop: 'potato', irrigationType: 'drip', subsoilIssue: 'salinity' },
+    wizard: { previousCrop: 'tomato', irrigationType: 'drip', subsoilIssue: 'salinity', currentCropId: 'potato', plantingDate: '2026-10-15' },
   },
 ];
 
@@ -102,7 +102,10 @@ for (const f of FIELDS) {
 
 for (const f of FIELDS) {
   const t0 = Date.now();
-  r = await call('POST', '/api/decision', { lat: f.lat, lon: f.lon, areaFeddan: f.expectedArea, lang: 'ar' });
+  r = await call('POST', '/api/decision', {
+    lat: f.lat, lon: f.lon, areaFeddan: f.expectedArea, lang: 'ar',
+    crop_id: f.wizard.currentCropId, planting_date: f.wizard.plantingDate,
+  });
   const ms = Date.now() - t0;
   check(`decision answers for ${f.name} (${ms}ms, not a proxy timeout)`,
     r.status === 200 && Boolean(r.data.source_status),
@@ -112,13 +115,38 @@ for (const f of FIELDS) {
     irr && (typeof irr.value === 'number' ||
       (irr.value === null && irr.status === 'unavailable')),
     JSON.stringify(irr).slice(0, 200));
+  const etc = r.data.recommendations?.etc;
+  check(`ETc honest for ${f.name}: value with Kc, or explicit unavailable`,
+    etc && (typeof etc.value === 'number'
+      ? typeof etc.kc === 'number' && etc.value > 0 && etc.value < 15
+      : etc.value === null && etc.status === 'unavailable'),
+    JSON.stringify(etc).slice(0, 200));
   console.log(
-    `   ${f.name}: t=${r.data.inputs?.t_air_c?.value}C ` +
+    `   ${f.name}: etc=${etc?.value}mm/day kc=${etc?.kc} stage=${etc?.growth_stage} ` +
+    `t=${r.data.inputs?.t_air_c?.value}C ` +
     `theta_root=${r.data.inputs?.theta_root_0_81_m3m3?.value?.toFixed?.(3)} ` +
     `et0=${r.data.recommendations?.et0?.value}mm/day ` +
     `irrigation=${irr?.value}mm (${irr?.status}) sources=${JSON.stringify(
       Object.fromEntries(Object.entries(r.data.source_status).map(([k, v]) => [k, v.status])))}`,
   );
+}
+
+// No crop entered: irrigation depth must be unavailable (no invented root
+// depth) while honest weather metrics still answer.
+{
+  const f = FIELDS[0];
+  r = await call('POST', '/api/decision', { lat: f.lat, lon: f.lon, areaFeddan: f.expectedArea });
+  const irr = r.data.recommendations?.irrigation;
+  check('no-crop decision: depth unavailable, never invented',
+    r.status === 200 && irr?.value === null && irr?.status === 'unavailable' &&
+    String(irr?.missing_reason || '').includes('z_r_m'),
+    JSON.stringify(irr).slice(0, 200));
+  check('no-crop decision: ETc unavailable without planting date',
+    r.data.recommendations?.etc?.value === null);
+  r = await call('POST', '/api/decision', {
+    lat: f.lat, lon: f.lon, crop_id: 'wheat', planting_date: '2999-01-01',
+  });
+  check('future planting date rejected 400', r.status === 400, `status=${r.status}`);
 }
 
 console.log(`\nE2E TWO-FIELDS PASS: ${passed} checks against ${BASE}`);

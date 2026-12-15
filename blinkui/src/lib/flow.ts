@@ -26,7 +26,80 @@ export const FLOW_KEYS = {
   customName: 'blinkfarms_custom_name',
   customArea: 'blinkfarms_custom_area',
   customSavedAt: 'blinkfarms_custom_saved_at',
+  customCrop: 'blinkfarms_custom_crop',
+  customPlantingDate: 'blinkfarms_custom_planting_date',
 } as const;
+
+// Current-crop options for a field. Ids are engine catalog ids
+// (blinkengine/fao_categorized_crops.json) — the decision path sends the
+// id as crop_id, so an id the catalog does not know would silently kill
+// root depth / ETc. Never add an id here that is not in the catalog.
+export const FIELD_CROPS: { id: string; ar: string; en: string }[] = [
+  { id: 'wheat', ar: 'قمح', en: 'Wheat' },
+  { id: 'maize', ar: 'ذرة صفراء/بيضاء', en: 'Maize' },
+  { id: 'rice', ar: 'أرز', en: 'Rice' },
+  { id: 'clover_berseem', ar: 'برسيم', en: 'Clover (berseem)' },
+  { id: 'sugar_beet', ar: 'بنجر سكر', en: 'Sugar beet' },
+  { id: 'potato', ar: 'بطاطس', en: 'Potato' },
+  { id: 'tomato', ar: 'طماطم', en: 'Tomato' },
+  { id: 'onion', ar: 'بصل', en: 'Onion' },
+  { id: 'cotton', ar: 'قطن', en: 'Cotton' },
+  { id: 'faba_bean', ar: 'فول بلدي', en: 'Faba bean' },
+  { id: 'barley', ar: 'شعير', en: 'Barley' },
+  { id: 'sorghum', ar: 'ذرة رفيعة', en: 'Sorghum' },
+  { id: 'soybean', ar: 'فول صويا', en: 'Soybean' },
+  { id: 'peanut', ar: 'فول سوداني', en: 'Peanut' },
+  { id: 'sunflower', ar: 'عباد شمس', en: 'Sunflower' },
+  { id: 'garlic', ar: 'ثوم', en: 'Garlic' },
+  { id: 'cucumber', ar: 'خيار', en: 'Cucumber' },
+  { id: 'pepper', ar: 'فلفل', en: 'Pepper' },
+  { id: 'eggplant', ar: 'باذنجان', en: 'Eggplant' },
+  { id: 'watermelon', ar: 'بطيخ', en: 'Watermelon' },
+  { id: 'alfalfa', ar: 'برسيم حجازي', en: 'Alfalfa' },
+  { id: 'sugarcane', ar: 'قصب سكر', en: 'Sugarcane' },
+  { id: 'citrus', ar: 'موالح', en: 'Citrus' },
+  { id: 'olive', ar: 'زيتون', en: 'Olive' },
+  { id: 'date_palm', ar: 'نخيل بلح', en: 'Date palm' },
+  { id: 'grape', ar: 'عنب', en: 'Grape' },
+  { id: 'mango', ar: 'مانجو', en: 'Mango' },
+  { id: 'banana', ar: 'موز', en: 'Banana' },
+];
+
+export function isFieldCropId(v: unknown): v is string {
+  return typeof v === 'string' && FIELD_CROPS.some((c) => c.id === v);
+}
+
+export function fieldCropLabel(id: string | null, ar: boolean): string | null {
+  const crop = FIELD_CROPS.find((c) => c.id === id);
+  return crop ? (ar ? crop.ar : crop.en) : null;
+}
+
+/**
+ * A planting date the engine can use: real ISO calendar date, not in the
+ * future (a future date would make days-after-planting negative), not
+ * absurdly old. Anything else is "not entered" — never guessed.
+ */
+export function parsePlantingDate(raw: unknown, today = new Date()): string | null {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const d = new Date(`${raw}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw) return null;
+  const todayIso = today.toISOString().slice(0, 10);
+  if (raw > todayIso || raw < '1990-01-01') return null;
+  return raw;
+}
+
+/** Crop + planting date as stored in an account field's wizard blob. */
+export function parseFieldCrop(wizard: unknown): {
+  cropId: string | null;
+  plantingDate: string | null;
+} {
+  if (!wizard || typeof wizard !== 'object') return { cropId: null, plantingDate: null };
+  const w = wizard as Record<string, unknown>;
+  return {
+    cropId: isFieldCropId(w.currentCropId) ? w.currentCropId : null,
+    plantingDate: parsePlantingDate(w.plantingDate),
+  };
+}
 
 export type OnboardingStatus = 'not_started' | 'in_progress' | 'skipped' | 'done';
 export type UserGoal = 'irrigation' | 'rotation' | 'weather' | 'chat';
@@ -231,6 +304,10 @@ export interface CustomField {
   storedAreaFeddan: number | null;
   /** ISO time the boundary was saved on this device; null for legacy saves. */
   savedAt: string | null;
+  /** User-entered current crop (engine catalog id); null = not entered. */
+  cropId: string | null;
+  /** User-entered planting date (ISO); null = ETc stays unavailable. */
+  plantingDate: string | null;
 }
 
 export type CustomFieldResult =
@@ -265,6 +342,10 @@ export function readCustomField(): CustomFieldResult {
         polygon: poly as [number, number][],
         storedAreaFeddan: Number.isFinite(area) && area > 0 ? area : null,
         savedAt: read(FLOW_KEYS.customSavedAt),
+        cropId: isFieldCropId(read(FLOW_KEYS.customCrop))
+          ? read(FLOW_KEYS.customCrop)
+          : null,
+        plantingDate: parsePlantingDate(read(FLOW_KEYS.customPlantingDate)),
       },
     };
   } catch {
@@ -272,17 +353,38 @@ export function readCustomField(): CustomFieldResult {
   }
 }
 
-/** Persist a user-drawn boundary and make it the selected field. */
+/**
+ * Persist a user-drawn boundary and make it the selected field.
+ * Crop/planting date belong to THIS field: saving a field without them
+ * clears any previous field's values, so a switch can never apply the
+ * old field's crop (and its ETc) to the new one.
+ */
 export function saveCustomField(input: {
   name: string;
   polygon: [number, number][];
   areaFeddan: number;
+  cropId?: string | null;
+  plantingDate?: string | null;
 }): void {
   write(FLOW_KEYS.selectedPreset, 'custom');
   write(FLOW_KEYS.customPolygon, JSON.stringify(input.polygon));
   write(FLOW_KEYS.customName, input.name);
   if (input.areaFeddan > 0) write(FLOW_KEYS.customArea, String(input.areaFeddan));
   write(FLOW_KEYS.customSavedAt, new Date().toISOString());
+  if (isFieldCropId(input.cropId)) write(FLOW_KEYS.customCrop, input.cropId);
+  else remove(FLOW_KEYS.customCrop);
+  const plantingDate = parsePlantingDate(input.plantingDate);
+  if (plantingDate) write(FLOW_KEYS.customPlantingDate, plantingDate);
+  else remove(FLOW_KEYS.customPlantingDate);
+}
+
+/** Update only the current field's crop/planting date (fields page edit). */
+export function saveCustomFieldCrop(cropId: string | null, plantingDate: string | null): void {
+  if (isFieldCropId(cropId)) write(FLOW_KEYS.customCrop, cropId);
+  else remove(FLOW_KEYS.customCrop);
+  const parsed = parsePlantingDate(plantingDate);
+  if (parsed) write(FLOW_KEYS.customPlantingDate, parsed);
+  else remove(FLOW_KEYS.customPlantingDate);
 }
 
 export function clearCustomField(): void {
@@ -290,6 +392,8 @@ export function clearCustomField(): void {
   remove(FLOW_KEYS.customName);
   remove(FLOW_KEYS.customArea);
   remove(FLOW_KEYS.customSavedAt);
+  remove(FLOW_KEYS.customCrop);
+  remove(FLOW_KEYS.customPlantingDate);
   if (read(FLOW_KEYS.selectedPreset) === 'custom') remove(FLOW_KEYS.selectedPreset);
 }
 

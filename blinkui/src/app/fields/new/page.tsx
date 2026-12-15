@@ -10,7 +10,7 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { calculatePolygonAreaFeddan, polygonCentroid, type LatLon } from '@/lib/fieldPresets';
-import { goalRoute, readOnboarding, saveCustomField } from '@/lib/flow';
+import { FIELD_CROPS, goalRoute, parsePlantingDate, readOnboarding, saveCustomField } from '@/lib/flow';
 import { accountApi } from '@/lib/accountClient';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { CheckIcon, MapIcon, MapPinIcon } from '@/components/Icons';
@@ -35,6 +35,8 @@ export default function NewFieldPage() {
   const [center, setCenter] = useState<LatLon>(START);
   const [polygon, setPolygon] = useState<LatLon[] | null>(null);
   const [name, setName] = useState('');
+  const [cropId, setCropId] = useState('');
+  const [plantingDate, setPlantingDate] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -55,7 +57,13 @@ export default function NewFieldPage() {
     const areaFeddan = Number(area.toFixed(2));
     // Device copy first (dashboard/chat read it), then the account copy so
     // the field survives this device and a second field does not erase it.
-    saveCustomField({ name: fieldName, polygon, areaFeddan });
+    saveCustomField({
+      name: fieldName,
+      polygon,
+      areaFeddan,
+      cropId: cropId || null,
+      plantingDate: parsePlantingDate(plantingDate),
+    });
     const centre = polygonCentroid(polygon);
     try {
       const { status } = await accountApi.createField({
@@ -64,6 +72,10 @@ export default function NewFieldPage() {
         longitude: centre ? centre[1] : polygon[0][1],
         areaFeddan,
         polygon,
+        wizard: {
+          currentCropId: cropId || null,
+          plantingDate: parsePlantingDate(plantingDate),
+        },
       });
       if (status !== 201) throw new Error(`save failed: ${status}`);
     } catch {
@@ -118,6 +130,7 @@ export default function NewFieldPage() {
               lang={lang}
               polygonBoundary={polygon ?? undefined}
               boundaryProvenance="user_drawn"
+              initialMode="draw"
               onLocationChange={(lat, lon) => setCenter([lat, lon])}
               onCustomPolygonChange={(coords) => setPolygon(coords)}
               onBoundaryClear={() => setPolygon(null)}
@@ -163,6 +176,33 @@ export default function NewFieldPage() {
               autoComplete="off"
               maxLength={60}
             />
+
+            {/* Optional, one quiet row: crop + planting date unlock the
+                irrigation depth and ETc. Empty stays empty — no guess. */}
+            <div className="flex gap-2">
+              <select
+                id="field-crop"
+                aria-label={ar ? 'المحصول الحالي (اختياري)' : 'Current crop (optional)'}
+                className="bf-input min-h-[52px] min-w-0 flex-1 text-sm"
+                value={cropId}
+                onChange={(e) => setCropId(e.target.value)}
+              >
+                <option value="">{ar ? 'المحصول الحالي (اختياري)' : 'Current crop (optional)'}</option>
+                {FIELD_CROPS.map((c) => (
+                  <option key={c.id} value={c.id}>{ar ? c.ar : c.en}</option>
+                ))}
+              </select>
+              <input
+                id="field-planting-date"
+                type="date"
+                aria-label={ar ? 'تاريخ الزراعة (اختياري)' : 'Planting date (optional)'}
+                title={ar ? 'تاريخ الزراعة (اختياري)' : 'Planting date (optional)'}
+                className="bf-input min-h-[52px] w-[150px] shrink-0 text-sm"
+                value={plantingDate}
+                max={new Date().toISOString().slice(0, 10)}
+                onChange={(e) => setPlantingDate(e.target.value)}
+              />
+            </div>
 
             <button
               type="button"

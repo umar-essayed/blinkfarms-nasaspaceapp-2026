@@ -672,6 +672,11 @@ def compute_live_telemetry(req: LiveTelemetryRequest):
         except ValueError:
             raise HTTPException(status_code=422,
                                 detail="planting_date must be an ISO date")
+        if dap < 0:
+            # Future planting date: negative days-after-planting would
+            # crash root-depth growth / invent a growth stage.
+            raise HTTPException(status_code=422,
+                                detail="planting_date must not be in the future")
     z_r, z_r_source = req.z_r_m, "caller_supplied"
     if z_r is None and req.crop_id:
         z_r, z_r_source = _catalog_root_depth(req.crop_id, dap)

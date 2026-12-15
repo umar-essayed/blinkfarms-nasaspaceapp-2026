@@ -88,3 +88,14 @@ test('short TTL for unavailable decisions expires sooner', async () => {
   assert.equal(again.meta.hit, false);
   assert.equal(calls, 2);
 });
+
+test('no-crop and crop+date decisions never share a cache key', () => {
+  const base = { lat: 30.851, lon: 31.051, areaFeddan: 10 };
+  const noCrop = decisionCacheKey(base);
+  const wheat = decisionCacheKey({ ...base, cropId: 'wheat' });
+  const wheatDated = decisionCacheKey(
+    { ...base, cropId: 'wheat', plantingDate: '2026-11-20' });
+  assert.notEqual(noCrop, wheat);
+  assert.notEqual(wheat, wheatDated);
+  assert.ok(!noCrop.includes('wheat'));
+});

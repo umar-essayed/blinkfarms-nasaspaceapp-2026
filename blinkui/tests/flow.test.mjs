@@ -57,3 +57,31 @@ test('setupChecklist counts only real completion', () => {
   assert.equal(c.complete, false);
   assert.equal(c.items[2].href, '/fields/new');
 });
+
+import {
+  FIELD_CROPS,
+  isFieldCropId,
+  parseFieldCrop,
+  parsePlantingDate,
+} from '../src/lib/flow.ts';
+
+test('planting date: real past ISO only, future/garbage never guessed', () => {
+  const today = new Date('2026-12-15T10:00:00Z');
+  assert.equal(parsePlantingDate('2026-11-20', today), '2026-11-20');
+  assert.equal(parsePlantingDate('2026-12-16', today), null);
+  assert.equal(parsePlantingDate('2026-02-30', today), null);
+  assert.equal(parsePlantingDate('20/11/2026', today), null);
+  assert.equal(parsePlantingDate(null, today), null);
+});
+
+test('field crop ids are a closed catalog list; wizard blob parses safely', () => {
+  assert.ok(FIELD_CROPS.length >= 20);
+  assert.equal(isFieldCropId('wheat'), true);
+  assert.equal(isFieldCropId('wheat_giza171'), false);
+  assert.deepEqual(
+    parseFieldCrop({ currentCropId: 'potato', plantingDate: '2026-10-01' }),
+    { cropId: 'potato', plantingDate: '2026-10-01' });
+  assert.deepEqual(parseFieldCrop({ currentCropId: 'nope' }),
+    { cropId: null, plantingDate: null });
+  assert.deepEqual(parseFieldCrop(null), { cropId: null, plantingDate: null });
+});

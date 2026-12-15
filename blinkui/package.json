@@ -9,7 +9,7 @@
     "lint": "next lint",
     "test:flow": "node scripts/flow-test.mjs",
     "test:chat": "tsc src/lib/ai/deterministicChat.ts src/lib/ai/chatOrchestrator.ts src/lib/ai/voiceTranscription.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/agent-chat.test.mjs",
-    "test:decision": "tsc src/lib/decisionCache.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/decision-cache.test.mjs",
+    "test:decision": "tsc src/lib/decisionCache.ts src/lib/liveDecision.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/decision-cache.test.mjs tests/live-decision.test.mjs",
     "test:gis": "tsc src/lib/gis.ts src/lib/fieldPresets.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/gis.test.mjs",
     "test:e2e-fields": "node scripts/e2e-two-fields.mjs"
   },

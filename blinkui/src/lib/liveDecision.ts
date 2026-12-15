@@ -32,6 +32,21 @@ export interface LiveDecision {
   cacheTtlSec: number | null;
   /** A source copy was served stale past its fresh TTL (engine-declared). */
   anySourceStale: boolean;
+  /** Reference evapotranspiration ET0 (mm/day), when a weather source gave it. */
+  et0MmDay: number | null;
+  /** Crop evapotranspiration ETc = Kc x ET0; null until crop+planting date. */
+  etcMmDay: number | null;
+  kc: number | null;
+  growthStage: string | null;
+  /**
+   * Why there is no irrigation depth, classified for one honest UI line.
+   * 'no_crop' = root depth unknown because no crop was entered;
+   * 'soil_source' = moisture/soil-map inputs missing;
+   * 'conflict' = sources disagree severely, urgency only.
+   */
+  depthUnavailable: 'no_crop' | 'soil_source' | 'conflict' | 'other' | null;
+  /** At least one honest metric exists to show even without a depth. */
+  hasAnyMetric: boolean;
 }
 
 /** Single-irrigation depth above this (mm) is not shown as a primary number. */
@@ -183,10 +198,37 @@ export function mapLiveDecision(
     },
   } as unknown as UnifiedFarmVitals;
 
+  const et0MmDay = ranged(recs.et0?.value, 0, 20);
+  const etcMmDay = ranged(recs.etc?.value, 0, 25);
+  const missingReason = irr.missing_reason ?? '';
+  const depthUnavailable =
+    depthMm !== null
+      ? null
+      : missingReason.includes('z_r_m')
+        ? ('no_crop' as const)
+        : missingReason.includes('severe')
+          ? ('conflict' as const)
+          : missingReason.includes('theta')
+            ? ('soil_source' as const)
+            : ('other' as const);
+  const hasAnyMetric =
+    airTempC !== null ||
+    et0MmDay !== null ||
+    rewValue !== null ||
+    rootMoistureMm !== null ||
+    sprayValue !== null ||
+    ranged(input('rh_pct'), 0, 100) !== null;
+
   return {
     telemetry,
     vitals,
     urgency: irr.urgency ?? null,
+    et0MmDay,
+    etcMmDay,
+    kc: ranged(recs.etc?.kc, 0, 2),
+    growthStage: recs.etc?.growth_stage ?? null,
+    depthUnavailable,
+    hasAnyMetric,
     depthWarning:
       (depthMm !== null && depthMm > DEPTH_WARNING_MM) ||
       (irr.limitations ?? []).some((l) => l.includes('>100')),

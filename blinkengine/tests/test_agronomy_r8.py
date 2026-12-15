@@ -282,3 +282,18 @@ def test_spray_window_rejects_gusts():
     assert calm["recommendations"]["spray"]["windows_next_48h"]
     gusty = compute_live_recommendations(_bundle(gust=9.5), {"z_r_m": 0.9}, now=NOW)
     assert gusty["recommendations"]["spray"]["windows_next_48h"] == []
+
+
+def test_live_future_planting_date_rejected_422(monkeypatch):
+    monkeypatch.setenv("ALLOW_ANONYMOUS", "true")
+    for mod in list(sys.modules):
+        if mod == "api_server":
+            del sys.modules[mod]
+    import api_server
+    from fastapi.testclient import TestClient
+
+    client = TestClient(api_server.app, raise_server_exceptions=False)
+    resp = client.post("/api/v1/telemetry/live", json={
+        "lat": 30.85, "lon": 31.05, "crop_id": "wheat",
+        "planting_date": "2999-01-01", "area_feddan": 5})
+    assert resp.status_code == 422, resp.text[:200]

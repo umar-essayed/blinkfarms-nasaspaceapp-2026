@@ -8,6 +8,7 @@
 
 import { NextResponse } from 'next/server';
 import { fetchLiveDecisionFromPython } from '@/lib/pythonBridgeClient';
+import { parsePlantingDate } from '@/lib/flow';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -97,11 +98,25 @@ export async function POST(request: Request) {
     cropId = cropRaw;
   }
 
+  let plantingDate: string | undefined;
+  const plantingRaw = body.planting_date ?? body.plantingDate;
+  if (plantingRaw !== undefined && plantingRaw !== null && plantingRaw !== '') {
+    const parsed = parsePlantingDate(plantingRaw);
+    if (!parsed) {
+      return badRequest(
+        'invalid_planting_date',
+        'planting_date must be a real ISO date, not in the future.'
+      );
+    }
+    plantingDate = parsed;
+  }
+
   try {
     const data = await fetchLiveDecisionFromPython({
       lat,
       lon,
       cropId,
+      plantingDate,
       areaFeddan,
       timeoutMs: ENGINE_TIMEOUT_MS,
       signal: request.signal,

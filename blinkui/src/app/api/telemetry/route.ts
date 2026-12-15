@@ -61,7 +61,7 @@ function optionalName(value: unknown): string | undefined | null {
 interface TelemetryInput {
   lat: number;
   lon: number;
-  cropId: string;
+  cropId?: string;
   soilType: string;
   fieldNameAr?: string;
   fieldNameEn?: string;
@@ -77,7 +77,12 @@ function validateInput(raw: Record<string, unknown>): TelemetryInput | NextRespo
   const lon = finiteNumberInRange(raw.lon, -180, 180);
   if (lon === null) return badRequest('invalid_lon', 'lon is required and must be a number in [-180, 180].');
 
-  const cropId = optionalId(raw.cropId ?? raw.crop_id, 'wheat_giza171');
+  // No default crop: 'wheat_giza171' is not an engine catalog id and
+  // silently nulled root depth. Absent crop stays absent.
+  const cropRaw = raw.cropId ?? raw.crop_id;
+  const cropId = cropRaw === undefined || cropRaw === null || cropRaw === ''
+    ? undefined
+    : optionalId(cropRaw, '');
   if (cropId === null) return badRequest('invalid_crop_id', 'cropId must be a simple identifier.');
   const soilType = optionalId(raw.soilType ?? raw.soil_type, 'alluvial_clay');
   if (soilType === null) return badRequest('invalid_soil_type', 'soilType must be a simple identifier.');

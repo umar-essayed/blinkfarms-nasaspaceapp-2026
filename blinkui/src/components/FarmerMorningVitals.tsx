@@ -45,6 +45,15 @@ interface FarmerMorningVitalsProps {
   netOnly?: boolean;
   /** Assumed root depth (m) behind the numbers, shown in details. */
   rootDepthM?: number | null;
+  /** ET0 (mm/day) from the engine, shown in details when present. */
+  et0MmDay?: number | null;
+  /** ETc (mm/day); null until crop + planting date are entered. */
+  etcMmDay?: number | null;
+  kc?: number | null;
+  /** Why no irrigation depth: one honest line under the headline. */
+  depthUnavailable?: 'no_crop' | 'soil_source' | 'conflict' | 'other' | null;
+  /** Crop behind the numbers, e.g. user-entered or sample assumption. */
+  cropNote?: string | null;
   onOpenScienceModal?: (
     tab?: 'diagnostic' | 'satellites' | 'equations' | 'topsis',
     eqId?: number,
@@ -104,6 +113,11 @@ export default function FarmerMorningVitals({
   depthWarning,
   netOnly,
   rootDepthM,
+  et0MmDay,
+  etcMmDay,
+  kc,
+  depthUnavailable,
+  cropNote,
   onOpenScienceModal,
   onRetry,
 }: FarmerMorningVitalsProps) {
@@ -262,7 +276,19 @@ export default function FarmerMorningVitals({
             <p className="mt-0.5 flex items-center gap-1.5 text-xs font-black text-[#B87314]">
               <AlertTriangleIcon className="h-4 w-4 shrink-0" />
               {depthMm === null
-                ? ar ? 'مفيش تقدير عمق موثوق' : 'No reliable depth estimate'
+                ? depthUnavailable === 'no_crop'
+                  ? ar
+                    ? 'محصول الحقل مش مُدخل — عمق الجذور والري مش محسوبين'
+                    : 'Field crop not entered — root depth and irrigation not computed'
+                  : depthUnavailable === 'soil_source'
+                    ? ar
+                      ? 'مصدر التربة/الرطوبة واقع دلوقتي — الري مش محسوب'
+                      : 'Soil/moisture source is down — irrigation not computed'
+                    : depthUnavailable === 'conflict'
+                      ? ar
+                        ? 'المصادر مختلفة جامد — اتأكد من رطوبة الأرض بنفسك'
+                        : 'Sources disagree severely — check soil moisture yourself'
+                      : ar ? 'مفيش تقدير عمق موثوق' : 'No reliable depth estimate'
                 : ar
                   ? 'التقدير متدهور — اتأكد من رطوبة الأرض قبل الري'
                   : 'Degraded estimate — check soil moisture before irrigating'}
@@ -356,10 +382,7 @@ export default function FarmerMorningVitals({
               {ar ? 'ينفع' : 'OK'}
             </span>
           ) : (
-            <span className="flex items-center gap-1 text-sm text-[#A8382B]">
-              <AlertTriangleIcon className="h-4 w-4" />
-              {ar ? 'لأ' : 'No'}
-            </span>
+            <span className="text-sm text-[#A8382B]">{ar ? 'لأ' : 'No'}</span>
           ),
           ar ? 'نافذة الرش' : 'Spray window',
           'spray',
@@ -402,6 +425,34 @@ export default function FarmerMorningVitals({
                 )}
               </>
             )}
+          {cropNote && detailRow(ar ? 'المحصول' : 'Crop', cropNote)}
+          {et0MmDay !== null &&
+            et0MmDay !== undefined &&
+            detailRow(
+              ar ? 'بخر مرجعي ET0' : 'Reference ET0',
+              <>
+                <N>{fmtNum(et0MmDay, lang, 1)}</N> {ar ? 'مم/يوم' : 'mm/day'}
+              </>
+            )}
+          {etcMmDay !== null && etcMmDay !== undefined ? (
+            detailRow(
+              ar ? 'احتياج المحصول ETc' : 'Crop demand ETc',
+              <>
+                <N>{fmtNum(etcMmDay, lang, 1)}</N> {ar ? 'مم/يوم' : 'mm/day'}
+                {kc !== null && kc !== undefined && (
+                  <>
+                    {' · Kc '}
+                    <N>{fmtNum(kc, lang, 2)}</N>
+                  </>
+                )}
+              </>
+            )
+          ) : (
+            detailRow(
+              ar ? 'احتياج المحصول ETc' : 'Crop demand ETc',
+              ar ? 'غير متاح — محتاج المحصول وتاريخ الزراعة' : 'Unavailable — needs crop + planting date'
+            )
+          )}
           {netOnly &&
             detailRow(
               ar ? 'كفاءة التطبيق' : 'Application efficiency',

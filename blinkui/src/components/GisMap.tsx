@@ -88,6 +88,12 @@ export interface GisMapProps {
   onCustomPolygonChange?: (coords: LatLon[], areaFeddan: number) => void;
   onBoundaryClear?: () => void;
   variant?: 'dashboard' | 'page';
+  /**
+   * Start in draw mode (field-creation page). Without this the page says
+   * "tap corners" while the map is in view mode and taps only move the
+   * point — drawing hid behind the layers panel.
+   */
+  initialMode?: 'view' | 'draw';
 }
 
 type Mode = 'view' | 'draw' | 'measure';
@@ -138,6 +144,7 @@ export default function GisMap({
   onCustomPolygonChange,
   onBoundaryClear,
   variant = 'dashboard',
+  initialMode = 'view',
 }: GisMapProps) {
   const ar = lang === 'ar';
   const coordsValid = isValidCoordinate(lat, lon);
@@ -171,8 +178,12 @@ export default function GisMap({
     labels: false,
   });
   const [opacity, setOpacity] = useState(0.75);
-  const [mode, setMode] = useState<Mode>('view');
-  const [draft, setDraft] = useState<LatLon[]>([]);
+  const [mode, setMode] = useState<Mode>(initialMode);
+  const [draft, setDraft] = useState<LatLon[]>(() =>
+    initialMode === 'draw' && polygonBoundary && polygonBoundary.length >= 3
+      ? [...polygonBoundary]
+      : []
+  );
   const [measurePts, setMeasurePts] = useState<LatLon[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

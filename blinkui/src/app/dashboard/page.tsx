@@ -31,6 +31,7 @@ import {
 import { mapLiveDecision } from '@/lib/liveDecision';
 import { dirFor, t } from '@/lib/i18n';
 import {
+  fieldCropLabel,
   readCustomField,
   readOnboarding,
   setupChecklist,
@@ -94,6 +95,12 @@ export default function BlinkFarmsApp() {
     Number(calculatePolygonAreaFeddan(DEMO_FIELDS[0].polygonBoundary).toFixed(2))
   );
   const [customPolygon, setCustomPolygon] = useState<[number, number][] | null>(null);
+  // User-entered current crop + planting date for the custom field.
+  // Null = not entered: no crop is invented, ETc stays unavailable.
+  const [customCrop, setCustomCrop] = useState<{
+    cropId: string | null;
+    plantingDate: string | null;
+  }>({ cropId: null, plantingDate: null });
 
   const activePreset = useMemo(
     () => DEMO_FIELDS.find((p) => p.id === selectedPresetId),
@@ -147,6 +154,11 @@ export default function BlinkFarmsApp() {
     cacheHit: boolean;
     cacheAgeSec: number;
     anySourceStale: boolean;
+    depthMm: number | null;
+    et0MmDay: number | null;
+    etcMmDay: number | null;
+    kc: number | null;
+    depthUnavailable: 'no_crop' | 'soil_source' | 'conflict' | 'other' | null;
   } | null>(null);
 
   /** Changing field wipes every trace of the previous field's data. */
@@ -267,6 +279,13 @@ export default function BlinkFarmsApp() {
             /* ignore */
           }
         }
+        const storedField = readCustomField();
+        if (storedField.kind === 'ok') {
+          setCustomCrop({
+            cropId: storedField.field.cropId,
+            plantingDate: storedField.field.plantingDate,
+          });
+        }
         const savedCustomName = localStorage.getItem('blinkfarms_custom_name');
         if (savedCustomName) setCurrentFieldName(savedCustomName);
         const savedCustomArea = Number(localStorage.getItem('blinkfarms_custom_area'));
@@ -292,6 +311,16 @@ export default function BlinkFarmsApp() {
           lat: currentLat,
           lon: currentLon,
           areaFeddan: currentAreaFeddan,
+          // Custom field: only the crop/date the user entered. Sample:
+          // its declared assumed crop (labelled sample), no date.
+          cropId:
+            selectedPresetId === 'custom'
+              ? customCrop.cropId ?? undefined
+              : activePreset?.assumedCropId,
+          plantingDate:
+            selectedPresetId === 'custom'
+              ? customCrop.plantingDate ?? undefined
+              : undefined,
         });
         if (cancelled) return;
         const mapped = mapLiveDecision(res, {
@@ -307,9 +336,10 @@ export default function BlinkFarmsApp() {
           setTelemetryStatus('error');
           return;
         }
-        if (mapped.vitals.irrigationPrescription.depthMm === null) {
-          // Engine answered but cannot estimate irrigation (missing live
-          // moisture/soil inputs): say so, show no numbers.
+        if (!mapped.hasAnyMetric) {
+          // Engine answered with literally no honest metric: empty state.
+          // A missing irrigation depth alone must NOT wipe the numbers
+          // that do exist (temperature, humidity, ET0, spray, REW).
           setLiveTelemetry(null);
           setServerVitals(null);
           setDecisionMeta(null);
@@ -327,6 +357,11 @@ export default function BlinkFarmsApp() {
           cacheHit: mapped.cacheHit,
           cacheAgeSec: mapped.cacheAgeSec,
           anySourceStale: mapped.anySourceStale,
+          depthMm: mapped.vitals.irrigationPrescription.depthMm,
+          et0MmDay: mapped.et0MmDay,
+          etcMmDay: mapped.etcMmDay,
+          kc: mapped.kc,
+          depthUnavailable: mapped.depthUnavailable,
         });
         setTelemetryStatus('ready');
       } catch {
@@ -340,7 +375,7 @@ export default function BlinkFarmsApp() {
     return () => {
       cancelled = true;
     };
-  }, [currentLat, currentLon, currentFieldName, currentAreaFeddan, retryNonce, bootReady]);
+  }, [currentLat, currentLon, currentFieldName, currentAreaFeddan, retryNonce, bootReady, selectedPresetId, customCrop, activePreset]);
 
   const unifiedVitals = liveTelemetry ? serverVitals : null;
 
@@ -464,6 +499,7 @@ export default function BlinkFarmsApp() {
 
   const handleSelectPreset = (preset: FieldPreset) => {
     clearFieldData();
+    setCustomCrop({ cropId: null, plantingDate: null });
     setSelectedPresetId(preset.id);
     setCustomPolygon(null);
     localStorage.setItem('blinkfarms_selected_preset', preset.id);
@@ -484,6 +520,7 @@ export default function BlinkFarmsApp() {
   ) => {
     if (!validCoords(lat, lon)) return;
     clearFieldData();
+    setCustomCrop({ cropId: null, plantingDate: null });
     setSelectedPresetId('custom');
     localStorage.setItem('blinkfarms_selected_preset', 'custom');
     setCurrentLat(lat);
@@ -500,6 +537,9 @@ export default function BlinkFarmsApp() {
   const handleLocationChange = (newLat: number, newLon: number, customName?: string) => {
     if (!validCoords(newLat, newLon)) return;
     clearFieldData();
+    setCustomCrop({ cropId: null, plantingDate: null });
+    localStorage.removeItem('blinkfarms_custom_crop');
+    localStorage.removeItem('blinkfarms_custom_planting_date');
     setSelectedPresetId('custom');
     setCurrentLat(newLat);
     setCurrentLon(newLon);
@@ -520,6 +560,11 @@ export default function BlinkFarmsApp() {
   ) => {
     if (!coords.length || !coords.every(([la, lo]) => validCoords(la, lo))) return;
     clearFieldData();
+    // A newly drawn parcel is a new field identity: the previous field's
+    // crop/planting date must not silently drive its ETc.
+    setCustomCrop({ cropId: null, plantingDate: null });
+    localStorage.removeItem('blinkfarms_custom_crop');
+    localStorage.removeItem('blinkfarms_custom_planting_date');
     setSelectedPresetId('custom');
     setCustomPolygon(coords);
     localStorage.setItem('blinkfarms_selected_preset', 'custom');
@@ -620,6 +665,8 @@ export default function BlinkFarmsApp() {
       ? ar ? 'بنقرأ…' : 'Reading…'
       : !unifiedVitals
         ? ar ? 'مفيش قرار' : 'No decision'
+        : decisionMeta?.depthMm === null
+          ? ar ? 'قرار الري غير متاح' : 'Irrigation decision unavailable'
         : urgency === 'irrigate_soon'
           ? ar ? 'قرّب الري' : 'Irrigate soon'
           : urgency === 'plan_irrigation'
@@ -844,9 +891,31 @@ export default function BlinkFarmsApp() {
                 depthWarning={decisionMeta?.depthWarning ?? false}
                 netOnly={decisionMeta?.netOnly ?? false}
                 rootDepthM={decisionMeta?.rootDepthM ?? null}
+                et0MmDay={decisionMeta?.et0MmDay ?? null}
+                etcMmDay={decisionMeta?.etcMmDay ?? null}
+                kc={decisionMeta?.kc ?? null}
+                depthUnavailable={decisionMeta?.depthUnavailable ?? null}
+                cropNote={
+                  selectedPresetId === 'custom'
+                    ? fieldCropLabel(customCrop.cropId, ar)
+                      ? `${fieldCropLabel(customCrop.cropId, ar)}${customCrop.plantingDate ? ` · ${customCrop.plantingDate}` : ''}`
+                      : null
+                    : activePreset
+                      ? `${fieldCropLabel(activePreset.assumedCropId, ar) ?? ''} · ${ar ? 'افتراض عينة' : 'sample assumption'}`
+                      : null
+                }
                 onOpenScienceModal={openScience}
                 onRetry={retryTelemetry}
               />
+
+              {selectedPresetId === 'custom' && !customCrop.cropId && telemetryStatus === 'ready' && (
+                <p className="text-xs font-bold text-[#576855]">
+                  <Link href="/fields" className="font-black text-[#2F6E3E] underline underline-offset-4">
+                    {ar ? 'أضف محصول الحقل وتاريخ الزراعة' : 'Add the field crop and planting date'}
+                  </Link>{' '}
+                  {ar ? 'عشان قرار الري وETc يتحسبوا.' : 'so irrigation and ETc can be computed.'}
+                </p>
+              )}
 
               {/* Data age, declared: a cached or stale copy says so with
                   its age instead of reading as a fresh live fetch. */}

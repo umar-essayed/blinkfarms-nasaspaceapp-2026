@@ -461,6 +461,8 @@ export interface FieldPreset {
   coordinates: [number, number];
   cropNameAr: string;
   cropNameEn: string;
+  /** First declared sample crop as an engine catalog id (sample assumption). */
+  assumedCropId: string;
   soilTypeAr: string;
   soilTypeEn: string;
   areaHa: number;

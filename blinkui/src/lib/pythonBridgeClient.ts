@@ -195,7 +195,7 @@ export async function fetchTelemetryFromPython(
   const payload = {
     lat: params.lat,
     lon: params.lon,
-    crop_id: params.cropId || 'wheat_giza171',
+    crop_id: params.cropId || undefined,
     soil_type: params.soilType || 'alluvial_clay',
     field_id: params.fieldId,
     field_name_ar: params.fieldNameAr,
@@ -468,6 +468,11 @@ export interface LiveDecisionResponse {
   inputs?: Record<string, { value: number | null; observation_time?: string | null }>;
   recommendations?: {
     et0: LiveRecommendation;
+    etc: LiveRecommendation & {
+      kc: number | null;
+      growth_stage: string | null;
+      days_after_planting: number | null;
+    };
     soil_water_status_rew: LiveRecommendation & {
       theta_root_m3m3: number | null;
       theta_fc_m3m3: number | null;
@@ -507,7 +512,10 @@ export function clearLiveDecisionCache(): void {
 export async function fetchLiveDecisionFromPython(params: {
   lat: number;
   lon: number;
+  /** User-entered current crop (engine catalog id); absent = not entered. */
   cropId?: string;
+  /** User-entered planting date (ISO); enables Kc stage + ETc. */
+  plantingDate?: string;
   areaFeddan?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -535,10 +543,16 @@ export async function fetchLiveDecisionFromPython(params: {
           Accept: 'application/json',
           ...engineHeaders(),
         },
+        // No invented crop: without a user-entered crop the engine gets
+        // none, root depth/ETc stay unavailable, and the UI says why.
+        // (The old 'wheat_giza171' default is not a catalog id, so the
+        // engine silently returned no root depth and no irrigation
+        // depth for every field.)
         body: JSON.stringify({
           lat: params.lat,
           lon: params.lon,
-          crop_id: params.cropId || 'wheat_giza171',
+          crop_id: params.cropId || undefined,
+          planting_date: params.plantingDate || undefined,
           area_feddan: params.areaFeddan,
         }),
         signal: controller.signal,
