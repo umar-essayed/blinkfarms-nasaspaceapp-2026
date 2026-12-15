@@ -61,11 +61,11 @@ export default function FieldsPage() {
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">{ar ? 'حقولي' : 'My fields'}</h1>
             <p className="mt-1 text-xs font-bold text-[#576855]">
-              {ar ? 'حقلّك المرسوم محفوظ على الجهاز ده بس حاليًا.' : 'Your drawn field is stored on this device only for now.'}
+              {ar ? 'على الجهاز ده بس.' : 'On this device only.'}
             </p>
           </div>
-          <Link href="/fields/new" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all shrink-0">
-            {custom.kind === 'ok' ? (ar ? 'حقل جديد' : 'New field') : ar ? 'ارسم حدود حقلّي' : 'Draw my boundary'}
+          <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all shrink-0">
+            {custom.kind === 'ok' ? (ar ? 'حقل جديد' : 'New field') : ar ? 'ارسم حدودي' : 'Draw boundary'}
           </Link>
         </div>
 
@@ -73,42 +73,42 @@ export default function FieldsPage() {
           <h2 id="mine" className="text-sm font-black">{ar ? 'حقلّي المرسوم' : 'My drawn field'}</h2>
 
           {custom.kind === 'none' && (
-            <div className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] mt-4 p-4 sm:p-5">
-              <p className="font-black text-lg">{ar ? 'لسه ما رسمتش حدود حقل' : 'No field boundary drawn yet'}</p>
+            <div className="mt-2 border-t border-[#384536]/10 pt-4">
+              <p className="font-black text-lg">{ar ? 'لسه ما رسمتش' : 'Nothing drawn yet'}</p>
               <p className="mt-1 text-xs font-bold text-[#576855]">
-                {ar ? 'من غير حدود مرسومة، الأرقام عن عينات توضيحية مش عن أرضك.' : 'Without a drawn boundary, numbers are about samples, not your land.'}
+                {ar ? 'الأرقام دلوقتي عن عينات، مش أرضك.' : 'Numbers are about samples, not your land.'}
               </p>
-              <Link href="/fields/new" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all mt-4">
+              <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all mt-4">
                 {ar ? 'ابدأ الرسم' : 'Start drawing'}
               </Link>
             </div>
           )}
 
           {custom.kind === 'corrupt' && (
-            <div className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] mt-4 p-4 sm:p-5" role="alert">
-              <p className="font-black text-lg text-[#A8382B]">{ar ? 'بيانات الحقل المحفوظة تالفة' : 'Saved field data is corrupt'}</p>
+            <div className="mt-2 border-t border-[#384536]/10 pt-4" role="alert">
+              <p className="font-black text-lg text-[#A8382B]">{ar ? 'بيانات الحقل تالفة' : 'Field data is corrupt'}</p>
               <p className="mt-1 text-xs font-bold text-[#576855]">
-                {ar ? 'المضلع المحفوظ مش صالح، فمش هيتعرض ولا هيتبني عليه أرقام.' : 'The stored polygon is invalid, so it will not be shown or used.'}
+                {ar ? 'مش هيتعرض ولا يتبني عليه أرقام.' : 'It will not be shown or used.'}
               </p>
               <div className="mt-4 flex gap-2 flex-wrap">
                 <button
                   type="button"
-                  className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
+                  className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
                   onClick={() => {
                     clearCustomField();
                     setCustom({ kind: 'none' });
                     setSelected(readSelectedPresetId());
                   }}
                 >
-                  {ar ? 'امسح البيانات التالفة' : 'Clear corrupt data'}
+                  {ar ? 'امسحها' : 'Clear it'}
                 </button>
-                <Link href="/fields/new" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'ارسم من جديد' : 'Draw again'}</Link>
+                <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'ارسم من جديد' : 'Draw again'}</Link>
               </div>
             </div>
           )}
 
           {custom.kind === 'ok' && (
-            <article className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] mt-4 p-4 sm:p-5">
+            <article className="mt-2 border-t border-[#384536]/10 pt-4">
               <div className="flex items-start justify-between gap-3">
                 <h3 className="font-black text-xl min-w-0">
                   <bdi>{custom.field.name || (ar ? 'حقلّي' : 'My field')}</bdi>
@@ -121,8 +121,8 @@ export default function FieldsPage() {
                 </p>
               </div>
               <p className="text-[11px] text-[#7E907C] font-medium mt-2 leading-relaxed">
-                {selected === 'custom' ? (ar ? 'الحقل الحالي · ' : 'Current field · ') : ''}
-                {ar ? 'حدود رسمتها على خريطة ' : 'Boundary you drew on '}
+                {selected === 'custom' ? (ar ? 'الحالي · ' : 'Current · ') : ''}
+                {ar ? 'رسمك على ' : 'Drawn on '}
                 <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">Esri</span>
                 {' · '}
                 <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{custom.field.polygon.length}</span>{' '}
@@ -134,22 +134,22 @@ export default function FieldsPage() {
                     <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{fmtDate(custom.field.savedAt)}</span>
                   </>
                 ) : ar ? (
-                  'تاريخ الحفظ غير مسجل (حفظ قديم)'
+                  'تاريخ الحفظ غير مسجل'
                 ) : (
-                  'Save date not recorded (older save)'
+                  'Save date not recorded'
                 )}
                 {ar ? ' · الجهاز ده بس' : ' · this device only'}
               </p>
               <div className="mt-4 flex gap-2 flex-wrap">
-                <button type="button" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all" onClick={openCustom}>
-                  {ar ? 'افتح الحقل' : 'Open field'}
+                <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all" onClick={openCustom}>
+                  {ar ? 'افتح' : 'Open'}
                 </button>
-                <Link href="/map" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'عدّل الحدود' : 'Edit boundary'}</Link>
+                <Link href="/map" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'عدّل' : 'Edit'}</Link>
                 {confirmDelete ? (
                   <>
                     <button
                       type="button"
-                      className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
+                      className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
                       onClick={() => {
                         clearCustomField();
                         setCustom({ kind: 'none' });
@@ -157,21 +157,21 @@ export default function FieldsPage() {
                         setSelected(readSelectedPresetId());
                       }}
                     >
-                      {ar ? 'أيوه، امسح الحقل' : 'Yes, delete field'}
+                      {ar ? 'أيوه، امسح' : 'Yes, delete'}
                     </button>
-                    <button type="button" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all" onClick={() => setConfirmDelete(false)}>
+                    <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all" onClick={() => setConfirmDelete(false)}>
                       {ar ? 'إلغاء' : 'Cancel'}
                     </button>
                   </>
                 ) : (
-                  <button type="button" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all" onClick={() => setConfirmDelete(true)}>
+                  <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all" onClick={() => setConfirmDelete(true)}>
                     {ar ? 'حذف' : 'Delete'}
                   </button>
                 )}
               </div>
               {confirmDelete && (
                 <p className="mt-2 text-xs font-bold text-[#A8382B]" role="alert">
-                  {ar ? 'الحذف نهائي؛ مفيش نسخة على خادم.' : 'Deletion is final; there is no server copy.'}
+                  {ar ? 'الحذف نهائي.' : 'Deletion is final.'}
                 </p>
               )}
             </article>
@@ -179,17 +179,17 @@ export default function FieldsPage() {
         </section>
 
         <section aria-labelledby="samples" className="mt-8">
-          <h2 id="samples" className="text-sm font-black">{ar ? 'عينات للتجربة' : 'Samples to try'}</h2>
+          <h2 id="samples" className="text-sm font-black">{ar ? 'عينات' : 'Samples'}</h2>
           <p className="mt-1 text-xs font-bold text-[#576855]">
-            {ar ? 'مضلعات يدوية بمحصول وتربة مفترضين — للتجربة بس، مش حدود رسمية.' : 'Hand-drawn polygons with assumed crop and soil — for trying only, not official boundaries.'}
+            {ar ? 'يدوية — للتجربة بس، مش رسمية.' : 'Hand-drawn — trying only, not official.'}
           </p>
-          <ul className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+          <ul className="mt-2 divide-y divide-[#384536]/10">
             {DEMO_FIELDS.map((f) => (
               <li
                 key={f.id}
-                className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] p-4 sm:p-5 flex flex-col gap-4"
+                className="py-4 flex items-center gap-4 min-w-0"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <h3 className="font-black leading-snug">
                     <bdi>{ar ? f.nameAr : f.nameEn}</bdi>{' '}
                     <span className="text-xs font-black text-[#B87314]">{ar ? 'عينة' : 'Sample'}</span>
@@ -197,7 +197,7 @@ export default function FieldsPage() {
                   <p className="text-[11px] text-[#7E907C] font-medium mt-1.5 leading-relaxed">
                     {ar ? f.locationAr : f.locationEn} · {ar ? f.cropNameAr : f.cropNameEn} · {ar ? f.soilTypeAr : f.soilTypeEn}
                   </p>
-                  <p className="mt-3">
+                  <p className="mt-1">
                     <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-2xl font-black text-[#2F6E3E]">
                       {calculatePolygonAreaFeddan(f.polygonBoundary).toFixed(1)}
                     </span>{' '}
@@ -206,7 +206,7 @@ export default function FieldsPage() {
                 </div>
                 <button
                   type="button"
-                  className={`mt-auto self-start ${selected === f.id ? 'inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-sm active:scale-95 transition-all' : 'inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all'}`}
+                  className={`shrink-0 ${selected === f.id ? 'inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-sm active:scale-95 transition-all' : 'inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all'}`}
                   onClick={() => openSample(f.id)}
                 >
                   {selected === f.id ? (ar ? 'الحالي — افتحه' : 'Current — open') : ar ? 'جرّبها' : 'Try it'}

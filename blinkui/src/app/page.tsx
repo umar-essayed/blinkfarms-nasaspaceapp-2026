@@ -1,21 +1,24 @@
 'use client';
 
-// Public landing. No account needed to read what the product does, where its
-// numbers come from, and what it does not promise. No invented stats, users,
-// savings, or screenshots of fake fields.
-//
-// Round 5: original composition restored. The original first screen was
-// the full-bleed deep-forest story screen (centred logo row, icon tile,
-// badge pill, headline, stat card, Next button at the bottom corner) —
-// the landing hero is that screen, with honest copy: the stat card says
-// «unavailable» instead of the old 14–28-day claim. Below, the original
-// dashboard card language: white rounded-3xl cards on cream, inner
-// #FAF7F2 rounded-2xl rows, max-w-7xl/1400 container.
+// Public landing, round 6: one quiet screen, short title, one action.
+// Below the hero only two fluid hairline lists — sources (descriptive
+// name + age/state) and limits. No explanatory sections, no cards,
+// no invented stats or claims.
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { Language } from '@/lib/types';
 import { readAuthProfile, readLang, writeLang } from '@/lib/flow';
+import {
+  AlertTriangleIcon,
+  DropletsIcon,
+  InfoIcon,
+  LayersIcon,
+  LeafIcon,
+  SatelliteIcon,
+  ShieldCheckIcon,
+  SunIcon,
+} from '@/components/Icons';
 
 export default function LandingPage() {
   const [lang, setLang] = useState<Language>('ar');
@@ -36,250 +39,139 @@ export default function LandingPage() {
     writeLang(next);
   };
 
-  const steps = ar
+  const sources = ar
     ? [
-        ['اعمل حسابك', 'بالبريد أو Google.'],
-        ['تعريف قصير', '٣ خطوات، قابل للتخطي والاستكمال.'],
-        ['ارسم حدود أرضك', 'المساحة من مضلعك، مش مربع مخترع.'],
-        ['قرار بمصدره', 'كل رقم معاه مصدره وتاريخه، أو «غير متاح».'],
+        { icon: <SunIcon className="w-5 h-5" size={20} />, name: 'طقس تاريخي', state: 'متأخر أيام' },
+        { icon: <SatelliteIcon className="w-5 h-5" size={20} />, name: 'صورة الخريطة', state: 'تاريخها غير معروف' },
+        { icon: <LeafIcon className="w-5 h-5" size={20} />, name: 'تقديرات ري ودورة', state: 'نموذج أولي، بلا معايرة' },
+        { icon: <DropletsIcon className="w-5 h-5" size={20} />, name: 'رطوبة التربة والحرارة', state: 'غير مهيأة — لا أرقام' },
       ]
     : [
-        ['Create your account', 'Email or Google.'],
-        ['Short onboarding', '3 steps, skippable and resumable.'],
-        ['Draw your boundary', 'Area from your polygon, not an invented box.'],
-        ['Decisions with sources', 'Every number sourced and dated, or \u201cunavailable\u201d.'],
-      ];
-
-  const sources: [string, string, string][] = ar
-    ? [
-        ['NASA POWER', 'طقس يومي للحقل', 'متأخر أيام عن يومه'],
-        ['Esri World Imagery', 'صورة الخريطة للرسم', 'تاريخ الالتقاط غير معروف'],
-        ['محرك BlinkFarms', 'تقديرات ري ودورة', 'نموذج أولي بلا معايرة ميدانية'],
-        ['SMAP / ECOSTRESS', 'رطوبة تربة وحرارة كانوبي', 'غير مهيأة حاليًا — لا أرقام منها'],
-      ]
-    : [
-        ['NASA POWER', 'Daily field weather', 'Published days late'],
-        ['Esri World Imagery', 'Basemap for drawing', 'Capture date unknown'],
-        ['BlinkFarms engine', 'Irrigation & rotation estimates', 'Prototype model, no field calibration'],
-        ['SMAP / ECOSTRESS', 'Soil moisture & canopy heat', 'Not configured — no numbers from them'],
+        { icon: <SunIcon className="w-5 h-5" size={20} />, name: 'Historical weather', state: 'Days late' },
+        { icon: <SatelliteIcon className="w-5 h-5" size={20} />, name: 'Map imagery', state: 'Date unknown' },
+        { icon: <LeafIcon className="w-5 h-5" size={20} />, name: 'Irrigation & rotation estimates', state: 'Prototype, uncalibrated' },
+        { icon: <DropletsIcon className="w-5 h-5" size={20} />, name: 'Soil moisture & heat', state: 'Not configured — no numbers' },
       ];
 
   const limits = ar
     ? [
-        'مش إنذار مبكر مثبت: مفيش دقة ميدانية موثقة لحد دلوقتي.',
-        'مش وعد توفير: أرقام الربح والمياه تقديرات نموذج.',
-        'العينات الجاهزة مش حدود رسمية.',
-        'بيانات حقلّك على جهازك حاليًا، مش متزامنة بين الأجهزة.',
+        { icon: <AlertTriangleIcon className="w-5 h-5" size={20} />, text: 'مش إنذار مبكر مثبت' },
+        { icon: <ShieldCheckIcon className="w-5 h-5" size={20} />, text: 'مش وعد توفير' },
+        { icon: <LayersIcon className="w-5 h-5" size={20} />, text: 'العينات مش حدود رسمية' },
+        { icon: <InfoIcon className="w-5 h-5" size={20} />, text: 'بياناتك على جهازك حاليًا' },
       ]
     : [
-        'Not a proven early warning: no validated field accuracy yet.',
-        'No savings promise: profit and water figures are model estimates.',
-        'Ready-made samples are not official boundaries.',
-        'Your field data lives on this device for now, not synced.',
+        { icon: <AlertTriangleIcon className="w-5 h-5" size={20} />, text: 'Not a proven early warning' },
+        { icon: <ShieldCheckIcon className="w-5 h-5" size={20} />, text: 'No savings promise' },
+        { icon: <LayersIcon className="w-5 h-5" size={20} />, text: 'Samples are not official' },
+        { icon: <InfoIcon className="w-5 h-5" size={20} />, text: 'Your data stays on this device' },
       ];
-
-  const card =
-    'rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 lg:p-6 shadow-[0_4px_24px_rgba(56,69,54,0.04)]';
-  const inner =
-    'bg-[#FAF7F2] p-3.5 rounded-2xl border border-[#384536]/8 min-w-0 hover:border-[#384536]/20 transition-all';
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] overflow-x-hidden font-sans">
-      {/* Hero: the original story screen, full-bleed deep forest */}
+      {/* Hero: original full-bleed deep-forest screen, quiet */}
       <section className="relative bg-[#172016] text-[#FAF7F2] overflow-hidden">
         <div
           aria-hidden="true"
           className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[560px] h-[560px] max-w-full bg-[#384536]/40 rounded-full blur-3xl pointer-events-none"
         />
         <div className="relative max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 min-h-dvh flex flex-col">
-          {/* Top row: brand + language / sign-in (the story's Skip slot) */}
           <header className="h-14 sm:h-16 flex items-center justify-between gap-3 shrink-0">
             <span className="flex items-center gap-2 min-w-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/logo.png" alt="" className="w-8 h-8 sm:w-9 sm:h-9 object-contain" />
               <span className="text-sm sm:text-base font-extrabold tracking-tight">BlinkFarms</span>
             </span>
-            <nav
-              className="flex items-center gap-2 shrink-0"
-              aria-label={ar ? 'روابط البداية' : 'Start links'}
-            >
+            <nav className="flex items-center gap-2 shrink-0" aria-label={ar ? 'روابط البداية' : 'Start links'}>
               <button
                 type="button"
                 onClick={toggleLang}
-                className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] text-xs font-bold transition-all active:scale-95"
+                className="inline-flex items-center min-h-[44px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] text-xs font-bold transition-all active:scale-95"
               >
                 {ar ? 'English' : 'عربي'}
               </button>
               {!authed && (
                 <Link
                   href="/login"
-                  className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] text-xs font-bold transition-all active:scale-95"
+                  className="inline-flex items-center min-h-[44px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] text-xs font-bold transition-all active:scale-95"
                 >
-                  {ar ? 'تسجيل الدخول' : 'Sign in'}
+                  {ar ? 'دخول' : 'Sign in'}
                 </Link>
               )}
             </nav>
           </header>
 
-          {/* Centred story block */}
           <div className="flex-1 flex flex-col items-center justify-center text-center py-10">
-            <div className="flex items-center gap-2 text-sm font-extrabold">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo.png" alt="" className="w-7 h-7 object-contain" />
-              <span>BlinkFarms</span>
-              <span className="text-[#EFDFC8]/50 font-bold" aria-hidden="true">×</span>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/blink-ai-logo.png"
-                alt=""
-                className="w-7 h-7 rounded-full object-cover border border-[#EFDFC8]/30"
-              />
-              <span className="text-[#EFDFC8]">BlinkAI</span>
-            </div>
-
-            <div className="mt-6 w-20 h-20 rounded-3xl bg-white/5 border border-white/10 shadow-xl flex items-center justify-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo.png" alt="" className="w-12 h-12 object-contain drop-shadow-md" />
-            </div>
-
-            <span className="mt-6 px-3 py-1 rounded-full bg-[#EFDFC8]/15 text-[#EFDFC8] text-[10px] font-black tracking-[0.18em] uppercase">
-              {ar ? 'نموذج أولي · دعم قرار' : 'Prototype · Decision support'}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="" className="w-16 h-16 sm:w-20 sm:h-20 object-contain drop-shadow-md" />
+            <span className="mt-5 px-3 py-1 rounded-full bg-[#EFDFC8]/15 text-[#EFDFC8] text-[10px] font-black tracking-[0.18em] uppercase">
+              {ar ? 'نموذج أولي' : 'Prototype'}
             </span>
-
             <h1 className="mt-4 text-3xl sm:text-5xl font-extrabold leading-tight max-w-2xl">
-              {ar
-                ? 'قرار الري والدورة، بمصدره'
-                : 'Irrigation and rotation decisions, with their source'}
+              {ar ? 'حقلّك، بمصدره' : 'Your field, sourced'}
             </h1>
-            <p className="mt-3 text-sm font-bold text-[#EFDFC8]">
+            <p className="mt-3 text-sm text-[#FAF7F2]/75 leading-relaxed max-w-md">
               {ar
-                ? 'ليه الرقم من غير مصدر بيخدع المزارع؟'
-                : 'Why does a number without a source deceive the farmer?'}
+                ? 'ارسم حدودك. كل رقم بمصدره — أو «غير متاح».'
+                : 'Draw your boundary. Every number sourced — or “unavailable”.'}
             </p>
-            <p className="mt-4 text-sm text-[#FAF7F2]/75 leading-relaxed max-w-xl">
-              {ar
-                ? 'ارسم حدود أرضك، وشوف طقسها وتقديرات الري والدورة — ولو البيانات مش موجودة، هتلاقي «غير متاح» بدل رقم متجمّل.'
-                : 'Draw your boundary and see its weather and irrigation/rotation estimates — when data is missing, you get “unavailable”, not a dressed-up number.'}
-            </p>
-
-            {/* Stat card slot: honest promise instead of the old lead-time claim */}
-            <div className="mt-8 w-full max-w-sm rounded-2xl bg-white/5 border border-white/10 shadow-xl px-6 py-5">
-              <div className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#EFDFC8]">
-                {ar ? '«غير متاح»' : '“Unavailable”'}
-              </div>
-              <p className="mt-1.5 text-xs text-[#FAF7F2]/70">
-                {ar
-                  ? 'بدل رقم مخترع لما البيانات تنقص — المصدر والحالة وتاريخ الرصد مع كل رقم'
-                  : 'Instead of an invented number when data is missing — source, state, and date with every figure'}
-              </p>
-            </div>
-          </div>
-
-          {/* Bottom row: limits link + Next-slot CTA */}
-          <div className="pb-8 flex items-center justify-between gap-3 flex-wrap shrink-0">
-            <a
-              href="#limits"
-              className="text-xs font-bold text-[#EFDFC8]/80 underline underline-offset-4 hover:text-[#EFDFC8]"
-            >
-              {ar ? 'إيه اللي مش بيعد بيه؟' : 'What does it not promise?'}
-            </a>
             <Link
               href={authed ? '/dashboard' : '/login?mode=register'}
-              className="px-6 py-3 rounded-2xl bg-[#384536] hover:bg-[#253024] border border-white/15 text-[#FAF7F2] text-sm font-extrabold shadow-xl active:scale-95 transition-all"
+              className="mt-8 inline-flex items-center min-h-[52px] px-8 rounded-2xl bg-[#384536] hover:bg-[#253024] border border-white/15 text-[#FAF7F2] text-sm font-extrabold shadow-xl active:scale-95 transition-all"
             >
-              {authed
-                ? ar
-                  ? 'افتح حقلّي ←'
-                  : 'Open my field →'
-                : ar
-                  ? 'ابدأ بحقلّك ←'
-                  : 'Start with your field →'}
+              {authed ? (ar ? 'افتح حقلّي' : 'Open my field') : ar ? 'ابدأ بحقلّك' : 'Start with your field'}
             </Link>
+          </div>
+
+          <div className="pb-6 shrink-0 text-center">
+            <a
+              href="#limits"
+              className="inline-flex items-center min-h-[44px] px-2 text-xs font-bold text-[#EFDFC8]/80 underline underline-offset-4 hover:text-[#EFDFC8]"
+            >
+              {ar ? 'المصادر والحدود ↓' : 'Sources & limits ↓'}
+            </a>
           </div>
         </div>
       </section>
 
-      {/* Below the story screen: original dashboard card language on cream */}
-      <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0 space-y-5">
-        <section aria-labelledby="how" className={card}>
-          <div className="flex items-center gap-2 pb-3 border-b border-[#384536]/8">
-            <span className="text-base" aria-hidden="true">🌱</span>
-            <h2 id="how" className="text-sm font-black text-[#243023]">
-              {ar ? 'إزاي بيشتغل' : 'How it works'}
+      {/* Sources + limits: fluid hairline rows, no cards */}
+      <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-12 w-full min-w-0">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-8">
+          <section aria-labelledby="sources-h">
+            <h2 id="sources-h" className="text-sm font-black">
+              {ar ? 'المصادر' : 'Sources'}
             </h2>
-          </div>
-          <ol className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {steps.map(([title, desc], i) => (
-              <li key={title} className={`${inner} space-y-1.5`}>
-                <span
-                  dir="ltr"
-                  className="inline-flex w-6 h-6 items-center justify-center rounded-full bg-[#EDE6D9] text-[#384536] text-xs font-black [unicode-bidi:isolate]"
-                >
-                  {i + 1}
-                </span>
-                <p className="text-xs font-black text-[#243023]">{title}</p>
-                <p className="text-[11px] text-[#7E907C] font-medium leading-snug">{desc}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
+            <ul className="mt-2 divide-y divide-[#384536]/10">
+              {sources.map((s) => (
+                <li key={s.name} className="py-3 flex items-center gap-3 min-w-0">
+                  <span className="text-[#576855] shrink-0" aria-hidden="true">{s.icon}</span>
+                  <span className="text-sm font-black min-w-0">{s.name}</span>
+                  <span className="ms-auto text-xs font-bold text-[#7E907C] text-end shrink-0">{s.state}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
 
-        <section id="sources" aria-labelledby="sources-h" className={`${card} scroll-mt-20`}>
-          <div className="flex items-center gap-2 pb-3 border-b border-[#384536]/8">
-            <span className="text-base" aria-hidden="true">🛰️</span>
-            <h2 id="sources-h" className="text-sm font-black text-[#243023]">
-              {ar ? 'مصادر البيانات' : 'Data sources'}
+          <section id="limits" aria-labelledby="limits-h" className="scroll-mt-20">
+            <h2 id="limits-h" className="text-sm font-black">
+              {ar ? 'الحدود' : 'Limits'}
             </h2>
-          </div>
-          <ul className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-            {sources.map(([name, what, state]) => (
-              <li key={name} className={`${inner} space-y-1`}>
-                <p className="text-xs font-black text-[#243023]">
-                  <span dir="auto" className="[unicode-bidi:isolate]">{name}</span>
-                  <span className="text-[#576855] font-bold"> — {what}</span>
-                </p>
-                <p className="text-[11px] text-[#7E907C] font-medium leading-snug">{state}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
+            <ul className="mt-2 divide-y divide-[#384536]/10">
+              {limits.map((l) => (
+                <li key={l.text} className="py-3 flex items-center gap-3 min-w-0">
+                  <span className="text-[#576855] shrink-0" aria-hidden="true">{l.icon}</span>
+                  <span className="text-sm font-bold min-w-0">{l.text}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
 
-        <section id="limits" aria-labelledby="limits-h" className={`${card} scroll-mt-20`}>
-          <div className="flex items-center gap-2 pb-3 border-b border-[#384536]/8">
-            <span className="text-base" aria-hidden="true">🛡️</span>
-            <h2 id="limits-h" className="text-sm font-black text-[#243023]">
-              {ar ? 'إيه اللي BlinkFarms مش بيعد بيه' : 'What BlinkFarms does not promise'}
-            </h2>
-          </div>
-          <ul className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-            {limits.map((line) => (
-              <li key={line} className={`${inner} text-xs font-bold text-[#243023] leading-relaxed`}>
-                {line}
-              </li>
-            ))}
-          </ul>
-          <div className="mt-5 flex items-center gap-4 flex-wrap">
-            <p className="text-xs font-bold text-[#576855] flex-1 min-w-[200px]">
-              {ar
-                ? 'تقدر تجرّب بعينة موسومة قبل ما ترسم حدودك.'
-                : 'You can try a labelled sample before drawing your boundary.'}
-            </p>
-            <Link
-              href={authed ? '/fields' : '/login?mode=register'}
-              className="px-6 py-3 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-extrabold shadow-sm active:scale-95 transition-all shrink-0"
-            >
-              {authed ? (ar ? 'حقولي' : 'My fields') : ar ? 'اعمل حسابك' : 'Create your account'}
-            </Link>
-          </div>
-        </section>
-
-        <footer className="pt-5 border-t border-[#384536]/10 flex items-start gap-2">
+        <footer className="mt-10 pt-5 border-t border-[#384536]/10 flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="" className="w-5 h-5 shrink-0 mt-0.5" />
-          <p className="text-[11px] text-[#7E907C] leading-relaxed">
-            {ar
-              ? 'BlinkFarms أداة دعم قرار استرشادية في مرحلة نموذج أولي. القرار النهائي للمزارع والمرشد المحلي.'
-              : 'BlinkFarms is a prototype decision-support tool. The final call is the farmer’s and local advisor’s.'}
+          <img src="/logo.png" alt="" className="w-5 h-5 shrink-0" />
+          <p className="text-[11px] text-[#7E907C]">
+            {ar ? 'دعم قرار استرشادي — القرار للمزارع.' : 'Decision support — the call is the farmer’s.'}
           </p>
         </footer>
       </main>

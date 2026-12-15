@@ -23,7 +23,7 @@ const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   loading: () => (
     <div className="w-full aspect-[16/9] min-h-[220px] max-h-[520px] rounded-3xl bg-neutral-900 animate-pulse flex flex-col items-center justify-center text-xs font-semibold text-neutral-400 gap-2" role="status" aria-busy="true">
       <span className="text-3xl animate-spin" aria-hidden="true">🛰️</span>
-      <span>تحميل خريطة الأقمار الصناعية...</span>
+      <span>تحميل الخريطة…</span>
     </div>
   ),
 });
@@ -78,17 +78,17 @@ export default function MapPage() {
                 <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums font-black text-[#2F6E3E]">
                   {calculatePolygonAreaFeddan(polygon).toFixed(2)}
                 </span>{' '}
-                {ar ? 'فدان من المضلع' : 'feddan from polygon'}
+                {ar ? 'فدان' : 'feddan'}
               </>
             )}
           </p>
           {/* One plain provenance line — no capsule row. */}
           <p className="mt-1 text-[13px] font-black">
             {isCustom && (
-              <span className="text-[#2F6E3E]">{ar ? 'حدود رسمتها بنفسك' : 'Your drawn boundary'}</span>
+              <span className="text-[#2F6E3E]">{ar ? 'رسمك' : 'Your drawing'}</span>
             )}
             {sample && !isCustom && (
-              <span className="text-[#B87314]">{ar ? 'عينة توضيحية — مش حدود رسمية' : 'Illustrative sample — not official'}</span>
+              <span className="text-[#B87314]">{ar ? 'عينة — مش رسمية' : 'Sample — not official'}</span>
             )}
             {(isCustom || sample) && <span className="text-[#7E907C]">{' · '}</span>}
             <span className="text-[#576855]">
@@ -100,42 +100,42 @@ export default function MapPage() {
         </div>
 
         {custom.kind === 'corrupt' && (
-          <div className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] mt-5 p-4 sm:p-5" role="alert">
-            <p className="font-black text-[#A8382B]">{ar ? 'بيانات الحقل المحفوظة تالفة' : 'Saved field data is corrupt'}</p>
+          <div className="mt-5 border-t border-[#384536]/10 pt-4" role="alert">
+            <p className="font-black text-[#A8382B]">{ar ? 'بيانات الحقل تالفة' : 'Field data is corrupt'}</p>
             <p className="mt-1 text-sm text-[#576855]">
-              {ar ? 'المضلع المحفوظ مش صالح ومش هيتعرض. امسحه وارسم من جديد.' : 'The stored polygon is invalid and will not be shown. Clear it and redraw.'}
+              {ar ? 'مش هيتعرض. امسحه وارسم من جديد.' : 'It will not be shown. Clear and redraw.'}
             </p>
             <button
               type="button"
-              className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all mt-3"
+              className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all mt-3"
               onClick={() => {
                 clearCustomField();
                 setCustom({ kind: 'none' });
                 setSelected(readSelectedPresetId());
               }}
             >
-              {ar ? 'امسح البيانات التالفة' : 'Clear corrupt data'}
+              {ar ? 'امسحها' : 'Clear it'}
             </button>
           </div>
         )}
 
         {!isCustom && !sample && custom.kind !== 'corrupt' && (
-          <div className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] mt-5 p-4 sm:p-5 text-center">
-            <p className="font-black text-[#243023]">{ar ? 'مفيش حقل مختار لسه' : 'No field selected yet'}</p>
-            <p className="mt-1.5 text-sm text-[#576855] max-w-md mx-auto leading-relaxed">
+          <div className="mt-5 border-t border-[#384536]/10 pt-4">
+            <p className="font-black text-[#243023]">{ar ? 'مفيش حقل مختار' : 'No field selected'}</p>
+            <p className="mt-1 text-sm text-[#576855]">
               {ar
-                ? 'الخريطة تحت نقطة بداية قرب طنطا بس. ارسم حدود أرضك أو جرّب عينة موسومة من صفحة حقولي.'
-                : 'The map below is only a starting point near Tanta. Draw your boundary or try a labelled sample from My fields.'}
+                ? 'نقطة بداية قرب طنطا بس.'
+                : 'Just a starting point near Tanta.'}
             </p>
-            <div className="mt-4 flex gap-2 justify-center flex-wrap">
-              <Link href="/fields/new" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all">{ar ? 'ارسم حدود حقلّي' : 'Draw my boundary'}</Link>
-              <Link href="/fields" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'حقولي والعينات' : 'My fields & samples'}</Link>
+            <div className="mt-4 flex gap-2 flex-wrap">
+              <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all">{ar ? 'ارسم حدودي' : 'Draw boundary'}</Link>
+              <Link href="/fields" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'حقولي' : 'My fields'}</Link>
             </div>
           </div>
         )}
 
         {notice && (
-          <p className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] mt-4 px-4 py-3 text-xs font-bold text-[#2F6E3E]" role="status">{notice}</p>
+          <p className="mt-4 text-xs font-bold text-[#2F6E3E]" role="status">{notice}</p>
         )}
 
         <div className="mt-5 w-full min-w-0">
@@ -161,16 +161,14 @@ export default function MapPage() {
               setNotice(
                 ar ? (
                   <>
-                    اتحفظت حدودك (<span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{coords.length}</span> نقاط،{' '}
-                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{areaFeddan.toFixed(2)}</span> فدان من
-                    المضلع) على الجهاز ده.
+                    اتحفظت (<span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{coords.length}</span> نقاط،{' '}
+                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{areaFeddan.toFixed(2)}</span> فدان) على الجهاز ده.
                   </>
                 ) : (
                   <>
-                    Your boundary is saved (
+                    Saved (
                     <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{coords.length}</span> points,{' '}
-                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{areaFeddan.toFixed(2)}</span> feddan
-                    from polygon) on this device.
+                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{areaFeddan.toFixed(2)}</span> feddan) on this device.
                   </>
                 )
               );
@@ -181,19 +179,19 @@ export default function MapPage() {
                     clearCustomField();
                     setCustom({ kind: 'none' });
                     setSelected(null);
-                    setNotice(ar ? 'اتمسحت الحدود المحفوظة من الجهاز ده.' : 'Saved boundary cleared from this device.');
+                    setNotice(ar ? 'اتمسحت الحدود.' : 'Boundary cleared.');
                   }
                 : undefined
             }
           />
         </div>
 
-        <dl className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] mt-5 grid grid-cols-2 sm:grid-cols-4 text-sm p-2">
+        <dl className="mt-5 border-t border-[#384536]/10 grid grid-cols-2 sm:grid-cols-4 text-sm">
           {(
             [
               [
-                ar ? 'مصدر الحدود' : 'Boundary source',
-                isCustom ? (ar ? 'رسمك' : 'Your drawing') : sample ? (ar ? 'عينة يدوية' : 'Hand-drawn sample') : '—',
+                ar ? 'الحدود' : 'Boundary',
+                isCustom ? (ar ? 'رسمك' : 'Yours') : sample ? (ar ? 'عينة يدوية' : 'Hand-drawn sample') : '—',
               ],
               [
                 ar ? 'اتحفظت' : 'Saved',
@@ -212,7 +210,7 @@ export default function MapPage() {
                 ),
               ],
               [
-                ar ? 'صورة الخريطة' : 'Imagery',
+                ar ? 'الصورة' : 'Imagery',
                 <span key="esri" dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
                   Esri World Imagery
                 </span>,
@@ -220,7 +218,7 @@ export default function MapPage() {
               [ar ? 'تاريخ الصورة' : 'Imagery date', ar ? 'غير معروف' : 'Unknown'],
             ] as [string, React.ReactNode][]
           ).map(([k, v]) => (
-            <div key={k} className="px-5 py-4">
+            <div key={k} className="py-3 pe-4 min-w-0">
               <dt className="text-[10px] font-bold text-[#7E907C]">{k}</dt>
               <dd className="font-black text-[#243023] mt-1">{v}</dd>
             </div>
