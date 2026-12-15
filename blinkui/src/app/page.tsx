@@ -97,14 +97,14 @@ export default function LandingPage() {
               <button
                 type="button"
                 onClick={toggleLang}
-                className="inline-flex items-center min-h-[44px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] text-xs font-bold transition-all active:scale-95"
+                className="inline-flex items-center min-h-[44px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] text-xs font-bold transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EFDFC8]"
               >
                 {ar ? 'English' : 'عربي'}
               </button>
               {!authed && (
                 <Link
                   href="/login"
-                  className="inline-flex items-center min-h-[44px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] text-xs font-bold transition-all active:scale-95"
+                  className="inline-flex items-center min-h-[44px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] text-xs font-bold transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EFDFC8]"
                 >
                   {ar ? 'دخول' : 'Sign in'}
                 </Link>
@@ -128,10 +128,17 @@ export default function LandingPage() {
             </p>
             <Link
               href={authed ? '/dashboard' : '/login?mode=register'}
-              className="mt-8 inline-flex items-center min-h-[52px] px-8 rounded-2xl bg-[#384536] hover:bg-[#253024] border border-white/15 text-[#FAF7F2] text-sm font-extrabold shadow-xl active:scale-95 transition-all"
+              className="mt-8 inline-flex items-center min-h-[52px] px-8 rounded-2xl bg-[#384536] hover:bg-[#253024] border border-white/15 text-[#FAF7F2] text-sm font-extrabold shadow-xl active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EFDFC8]"
             >
               {authed ? (ar ? 'افتح حقلّي' : 'Open my field') : ar ? 'ابدأ بحقلّك' : 'Start with your field'}
             </Link>
+            {!authed && (
+              <p className="mt-4 text-xs font-bold text-[#EFDFC8]/85">
+                {ar
+                  ? 'حساب ← ارسم حدود أرضك ← أرقام بمصدرها'
+                  : 'Account → draw your boundary → sourced numbers'}
+              </p>
+            )}
           </div>
 
           <div className="pb-6 shrink-0 text-center">
@@ -157,7 +164,7 @@ export default function LandingPage() {
                 <li key={s.name} className="py-3 flex items-center gap-3 min-w-0">
                   <span className="text-[#576855] shrink-0" aria-hidden="true">{s.icon}</span>
                   <span className="text-sm font-black min-w-0 flex-1">{s.name}</span>
-                  <span className="ms-auto text-xs font-bold text-[#7E907C] text-end max-w-[45%]">{s.state}</span>
+                  <span className="ms-auto text-xs font-bold text-[#576855] text-end max-w-[45%]">{s.state}</span>
                 </li>
               ))}
             </ul>
@@ -181,7 +188,7 @@ export default function LandingPage() {
         <footer className="mt-10 pt-5 border-t border-[#384536]/10 flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.svg" alt="" className="w-5 h-5 shrink-0" />
-          <p className="text-[11px] text-[#7E907C]">
+          <p className="text-[11px] font-semibold text-[#576855]">
             {ar ? 'دعم قرار استرشادي — القرار للمزارع.' : 'Decision support — the call is the farmer’s.'}
           </p>
         </footer>

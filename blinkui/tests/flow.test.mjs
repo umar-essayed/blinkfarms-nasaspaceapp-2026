@@ -12,7 +12,7 @@ import {
 
 test('corrupt onboarding state resolves to not_started, never invented', () => {
   assert.equal(parseOnboarding('{broken', false).status, 'not_started');
-  assert.equal(parseOnboarding('{"status":"done","step":99,"goal":"x"}', false).step, 2);
+  assert.equal(parseOnboarding('{"status":"done","step":99,"goal":"x"}', false).step, 1); // 2 steps since r12; old step 2 clamps
   assert.equal(parseOnboarding('{"status":"done","goal":"x"}', false).goal, null);
 });
 

@@ -96,6 +96,16 @@ export interface GisMapProps {
    * point — drawing hid behind the layers panel.
    */
   initialMode?: 'view' | 'draw';
+  /** Corners restored from a saved draft (draw mode); drawn as-is. */
+  initialDraft?: LatLon[];
+  /** Every draft change (tap, undo, drag end, cancel, confirm) so the
+   *  page can persist a resumable draft. Points only — no boundary is
+   *  claimed until the user confirms. */
+  onDraftChange?: (points: LatLon[]) => void;
+  /** Move the view to a searched/GPS point (nonce retriggers). */
+  focusPoint?: { lat: number; lon: number; zoom?: number; nonce: number } | null;
+  /** First-run drawing: hide the raw coordinates pill (technical noise). */
+  hideCoordsReadout?: boolean;
 }
 
 type Mode = 'view' | 'draw' | 'measure';
@@ -147,6 +157,10 @@ export default function GisMap({
   onBoundaryClear,
   variant = 'dashboard',
   initialMode = 'view',
+  initialDraft,
+  onDraftChange,
+  focusPoint,
+  hideCoordsReadout = false,
 }: GisMapProps) {
   const ar = lang === 'ar';
   const coordsValid = isValidCoordinate(lat, lon);
@@ -182,9 +196,11 @@ export default function GisMap({
   const [opacity, setOpacity] = useState(0.75);
   const [mode, setMode] = useState<Mode>(initialMode);
   const [draft, setDraft] = useState<LatLon[]>(() =>
-    initialMode === 'draw' && polygonBoundary && polygonBoundary.length >= 3
-      ? [...polygonBoundary]
-      : []
+    initialMode === 'draw' && initialDraft && initialDraft.length > 0
+      ? [...initialDraft]
+      : initialMode === 'draw' && polygonBoundary && polygonBoundary.length >= 3
+        ? [...polygonBoundary]
+        : []
   );
   const [measurePts, setMeasurePts] = useState<LatLon[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -208,6 +224,11 @@ export default function GisMap({
   modeRef.current = mode;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  const notifyDraft = useCallback((points: LatLon[]) => {
+    onDraftChangeRef.current?.(points.map((p) => [p[0], p[1]] as LatLon));
+  }, []);
   const measureRef = useRef(measurePts);
   measureRef.current = measurePts;
   const basemapRef = useRef(basemap);
@@ -355,15 +376,16 @@ export default function GisMap({
       const icon = L.divIcon({
         className: 'corner-drag-handle',
         html:
+          `<div style="width:44px;height:44px;display:flex;align-items:center;justify-content:center">` +
           `<div style="width:26px;height:26px;border-radius:50%;background:#FAF7F2;border:3px solid #2F6E3E;` +
           `box-shadow:0 2px 8px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;` +
-          `font-size:11px;font-weight:700;color:#2F6E3E">${idx + 1}</div>`,
-        iconSize: [26, 26],
-        iconAnchor: [13, 13],
+          `font-size:11px;font-weight:700;color:#2F6E3E">${idx + 1}</div></div>`,
+        iconSize: [44, 44],
+        iconAnchor: [22, 22],
       });
       const handle = L.marker(corner, { icon, draggable: true }).addTo(draftGroupRef.current);
       handle.on('drag', (e: any) => setVertex(idx, e.target.getLatLng()));
-      handle.on('dragend', () => drawDraft(L, draftRef.current));
+      handle.on('dragend', () => { drawDraft(L, draftRef.current); onDraftChangeRef.current?.(draftRef.current); });
     });
     // Midpoint handles: drag one to insert a vertex there (GIS editing).
     if (corners.length >= 2 && corners.length < 64) {
@@ -375,10 +397,11 @@ export default function GisMap({
         const icon = L.divIcon({
           className: 'midpoint-handle',
           html:
+            `<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center">` +
             `<div style="width:14px;height:14px;border-radius:50%;background:rgba(250,247,242,.85);` +
-            `border:2px solid #2F6E3E;box-shadow:0 1px 4px rgba(0,0,0,.4)"></div>`,
-          iconSize: [14, 14],
-          iconAnchor: [7, 7],
+            `border:2px solid #2F6E3E;box-shadow:0 1px 4px rgba(0,0,0,.4)"></div></div>`,
+          iconSize: [36, 36],
+          iconAnchor: [18, 18],
         });
         const handle = L.marker(mid, { icon, draggable: true }).addTo(draftGroupRef.current);
         let insertedAt = -1;
@@ -394,7 +417,7 @@ export default function GisMap({
             setVertex(insertedAt, pos);
           }
         });
-        handle.on('dragend', () => drawDraft(L, draftRef.current));
+        handle.on('dragend', () => { drawDraft(L, draftRef.current); onDraftChangeRef.current?.(draftRef.current); });
       }
     }
   }, []);
@@ -489,6 +512,7 @@ export default function GisMap({
           const updated = [...draftRef.current, [clickLat, clickLon] as LatLon];
           draftRef.current = updated;
           setDraft(updated);
+          notifyDraft(updated);
           setError(null);
           drawDraft(L, updated);
         } else if (modeRef.current === 'measure') {
@@ -520,6 +544,14 @@ export default function GisMap({
         map.on('unload', () => ro.disconnect());
       }
       drawBoundary(L, boundary, subParcels, layersOnRef.current.boundary);
+      if (modeRef.current === 'draw' && draftRef.current.length > 0) {
+        drawDraft(L, draftRef.current);
+        if (draftRef.current.length >= 2) {
+          try {
+            map.fitBounds(L.latLngBounds(draftRef.current), { padding: [48, 48], maxZoom: 16 });
+          } catch { /* validated points */ }
+        }
+      }
       if (boundary.length >= 3) {
         try {
           map.fitBounds(L.latLngBounds(boundary), { padding: [36, 36], maxZoom: 16 });
@@ -557,6 +589,20 @@ export default function GisMap({
       }
     }
   }, [lat, lon, boundary, subParcels, mode, layersOn.boundary, coordsValid, drawBoundary]);
+
+  // Searched / GPS point from the page: move the view there (the marker
+  // sync above only moves the pin). Drawing state is untouched.
+  const lastFocusNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!focusPoint || focusPoint.nonce === lastFocusNonceRef.current) return;
+    lastFocusNonceRef.current = focusPoint.nonce;
+    if (!isValidCoordinate(focusPoint.lat, focusPoint.lon)) return;
+    mapRef.current?.setView(
+      [focusPoint.lat, focusPoint.lon],
+      focusPoint.zoom ?? Math.max(mapRef.current.getZoom() || 15, 15)
+    );
+    markerRef.current?.setLatLng([focusPoint.lat, focusPoint.lon]);
+  }, [focusPoint]);
 
   // --- Analytical layers ---------------------------------------------------------
 
@@ -684,6 +730,7 @@ export default function GisMap({
     setMode('view');
     draftRef.current = [];
     setDraft([]);
+    notifyDraft([]);
     draftGroupRef.current?.clearLayers();
     if (L) drawBoundary(L, boundary, subParcels, layersOn.boundary);
   };
@@ -714,6 +761,7 @@ export default function GisMap({
     setMode('view');
     draftRef.current = [];
     setDraft([]);
+    notifyDraft([]);
     draftGroupRef.current?.clearLayers();
     const L = leafletRef.current;
     if (L) drawBoundary(L, draftValidation.ring, undefined, layersOn.boundary);
@@ -1071,20 +1119,20 @@ export default function GisMap({
       {mode !== 'view' && (
         <div className="pointer-events-none absolute inset-x-3 top-3 z-[1000] flex justify-center">
           <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full bg-[#FAF7F2]/95 py-1.5 pe-1.5 ps-3.5 shadow-lg">
-            <span className="text-[12px] font-black text-[#243023]">
+            <span className="text-[12px] font-black text-[#243023]" role="status" aria-live="polite">
               <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
                 {mode === 'draw' ? draft.length : measurePts.length}
               </span>{' '}
               {ar ? 'نقاط' : 'pts'}
               {(mode === 'draw' ? draftStats : measurePts.length >= 2 ? `${formatDistanceM(measureDistance, ar)}${measureArea ? ` · ${measureArea}` : ''}` : null) && (
-                <>
+                <span className="hidden min-[420px]:inline">
                   {' · '}
                   <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
                     {mode === 'draw'
                       ? draftStats
                       : `${formatDistanceM(measureDistance, ar)}${measureArea ? ` · ${measureArea}` : ''}`}
                   </span>
-                </>
+                </span>
               )}
             </span>
             {mode === 'draw' && draft.length >= 3 && !draftValidation.valid && (
@@ -1105,11 +1153,11 @@ export default function GisMap({
                   type="button"
                   onClick={saveDrawing}
                   disabled={!draftValidation.valid}
-                  aria-label={ar ? 'حفظ الحدود' : 'Save boundary'}
+                  aria-label={ar ? 'تثبيت الحدود' : 'Confirm boundary'}
                   className="flex min-h-11 items-center gap-1 rounded-full bg-[#2F6E3E] px-3.5 text-xs font-black text-white transition active:scale-95 disabled:opacity-40"
                 >
                   <CheckIcon className="h-4 w-4" />
-                  {ar ? 'حفظ' : 'Save'}
+                  {ar ? 'تثبيت' : 'Confirm'}
                 </button>
                 <button
                   type="button"
@@ -1117,6 +1165,7 @@ export default function GisMap({
                     const updated = draft.slice(0, -1);
                     draftRef.current = updated;
                     setDraft(updated);
+                    notifyDraft(updated);
                     const L = leafletRef.current;
                     if (L) drawDraft(L, updated);
                   }}
@@ -1330,7 +1379,7 @@ export default function GisMap({
         </div>
 
         <div className={`flex shrink-0 flex-col items-end gap-1.5 ${panelOpen ? 'hidden' : ''}`}>
-          {showReadout && (
+          {showReadout && !hideCoordsReadout && (
             <span
               dir="ltr"
               className="pointer-events-auto rounded-full bg-black/50 px-2.5 py-1 text-[10px] font-bold text-white tabular-nums [unicode-bidi:isolate]"

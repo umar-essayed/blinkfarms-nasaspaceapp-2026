@@ -10,6 +10,7 @@ import { UserProfile } from '@/components/AuthGateway';
 import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
 import { accountApi, type AccountUser } from '@/lib/accountClient';
 import { syncAccountSettings } from '@/lib/settingsClient';
+import { readOnboarding, routeAfterAuth, safeNextPath } from '@/lib/flow';
 
 declare global {
   interface Window {
@@ -39,7 +40,7 @@ declare global {
 //   browser bubbles only), show/hide password kept from the original.
 
 const inputCls =
-  'w-full min-h-[48px] px-3.5 rounded-xl bg-[#FAF7F2] text-base sm:text-sm font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-2 focus:ring-[#384536] border border-[#384536]/15 transition-shadow disabled:opacity-60';
+  'w-full min-h-[48px] px-3.5 rounded-xl bg-[#FAF7F2] text-base sm:text-sm font-medium text-[#243023] placeholder:text-[#576855] focus:outline-none focus:ring-2 focus:ring-[#384536] focus-visible:ring-2 border border-[#384536]/15 transition-shadow disabled:opacity-60';
 const labelCls = 'block text-xs font-bold text-[#576855] mb-1';
 
 function LoginForm() {
@@ -78,7 +79,7 @@ function LoginForm() {
     // Only the server session cookie (/api/auth/me) auto-redirects.
     accountApi.me().then(({ status, data }) => {
       if (status === 200 && data.user) {
-        router.replace(data.user.onboardingCompleted ? '/' : '/onboarding');
+        router.replace(landingAfterAuth(data.user.onboardingCompleted));
       }
     }).catch(() => undefined);
   }, [router]);
@@ -173,7 +174,21 @@ function LoginForm() {
     setAuthSuccess(null);
   };
 
-  const handleSuccessfulAuth = async (user: UserProfile & { onboardingCompleted?: boolean }) => {
+  // Where a signed-in user lands: unfinished onboarding first, then the
+  // page the gate sent them from (?next=, same-origin only), else the
+  // dashboard — never back on the public landing for another tap.
+  // A skipped onboarding on this device is a decision: never re-trap.
+  const landingAfterAuth = (onboardingCompleted?: boolean): string => {
+    if (onboardingCompleted) {
+      return safeNextPath(searchParams.get('next')) ?? '/dashboard';
+    }
+    return routeAfterAuth(readOnboarding(), searchParams.get('next'));
+  };
+
+  const handleSuccessfulAuth = async (
+    user: UserProfile & { onboardingCompleted?: boolean },
+    isNewAccount = false
+  ) => {
     // Display profile only. Authentication proof is the server-issued
     // httpOnly session cookie — never this localStorage entry.
     localStorage.setItem(
@@ -189,9 +204,9 @@ function LoginForm() {
     // gate retries on open).
     await Promise.race([
       syncAccountSettings({ force: true }),
-      new Promise((resolve) => setTimeout(resolve, 4000)),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
     ]).catch(() => undefined);
-    router.push(user.onboardingCompleted ? '/' : '/onboarding');
+    router.push(isNewAccount ? '/onboarding' : landingAfterAuth(user.onboardingCompleted));
   };
 
   const validate = (): boolean => {
@@ -226,8 +241,17 @@ function LoginForm() {
         ? await accountApi.register(email.trim(), password, name.trim())
         : await accountApi.login(email.trim(), password);
       if (!data.success || !data.user) {
+        if (data.error === 'email_already_registered') {
+          // Not a dead end: switch to sign-in keeping the email typed.
+          setIsRegisterMode(false);
+          setAuthError(
+            ar ? 'البريد ده مسجل — اكتب كلمة المرور وادخل' : 'Already registered — enter your password to sign in'
+          );
+          passwordRef.current?.focus();
+          return;
+        }
         const messages: Record<string, [string, string]> = {
-          invalid_credentials: ['البريد أو كلمة المرور غلط', 'Invalid email or password'],
+          invalid_credentials: ['البريد أو كلمة المرور غلط — راجعهم وجرّب «إظهار»', 'Invalid email or password — check them, try Show'],
           email_already_registered: ['البريد مسجل — سجّل دخول', 'Already registered — sign in'],
           invalid_email_or_password: ['بريد غير صحيح أو كلمة مرور أقل من 8 أحرف', 'Invalid email or password under 8 characters'],
           rate_limited: ['محاولات كتير — استنى شوية', 'Too many attempts — wait a bit'],
@@ -236,7 +260,7 @@ function LoginForm() {
         setAuthError(ar ? msg[0] : msg[1]);
         return;
       }
-      handleSuccessfulAuth(data.user as AccountUser & UserProfile);
+      handleSuccessfulAuth(data.user as AccountUser & UserProfile, isRegisterMode);
     } catch {
       setAuthError(ar ? 'مفيش اتصال بالخادم' : 'Could not reach the server');
     } finally {
@@ -374,7 +398,7 @@ function LoginForm() {
             </div>
             <div className="flex items-center gap-2.5" aria-hidden="true">
               <div className="h-px flex-1 bg-[#384536]/10" />
-              <span className="text-[11px] text-[#7E907C] font-bold">
+              <span className="text-[11px] text-[#576855] font-bold">
                 {ar ? 'أو بالبريد' : 'or with email'}
               </span>
               <div className="h-px flex-1 bg-[#384536]/10" />
@@ -468,7 +492,7 @@ function LoginForm() {
                 {fieldErrors.password}
               </p>
             ) : (
-              <p id="login-password-hint" className="mt-1 text-[11px] text-[#7E907C]">
+              <p id="login-password-hint" className="mt-1 text-[11px] font-semibold text-[#576855]">
                 {ar ? (
                   <>
                     <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">8</span> أحرف على الأقل
@@ -523,7 +547,7 @@ function LoginForm() {
       </div>
 
       {/* Footer (original) */}
-      <footer className="w-full max-w-sm sm:max-w-md mx-auto text-center text-[11px] text-[#7E907C] font-medium shrink-0 space-y-1">
+      <footer className="w-full max-w-sm sm:max-w-md mx-auto text-center text-[11px] text-[#576855] font-medium shrink-0 space-y-1">
         <Link
           href="/"
           className="inline-flex items-center min-h-[44px] px-2 font-bold text-[#576855] hover:text-[#243023] underline underline-offset-4"

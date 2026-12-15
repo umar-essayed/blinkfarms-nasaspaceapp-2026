@@ -1,11 +1,11 @@
 'use client';
 
-// Onboarding, round 6: three icon-first screens, almost no words.
-// 1) Shield + «أرقام بمصدرها» + three honesty chips → ابدأ
-// 2) «هدفك؟» + four icon tiles; tapping one picks it and moves on
-// 3) Map + «ارسم حقلّك» → draw, or try a sample
-// Skip is always on top. Logic unchanged: same persisted state, same
-// goal → first-screen routing, same field check.
+// Onboarding, r12: TWO screens, both ask for something.
+// 1) «هدفك؟» + four icon tiles; tapping one picks it and moves on.
+//    The honesty chips from the old first screen sit small underneath —
+//    same words, no extra tap.
+// 2) Map + «ارسم حقلّك» → draw, or try a sample.
+// Skip is always on top. Same persisted state and goal routing.
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -123,11 +123,8 @@ export default function OnboardingPage() {
     );
   }
 
-  const titles = ar
-    ? ['أرقام بمصدرها', 'هدفك؟', 'ارسم حقلّك']
-    : ['Sourced numbers', 'Your goal?', 'Draw your field'];
+  const titles = ar ? ['هدفك؟', 'ارسم حقلّك'] : ['Your goal?', 'Draw your field'];
   const icons = [
-    <ShieldCheckIcon key="s" className="w-12 h-12" size={48} />,
     <CompassIcon key="c" className="w-12 h-12" size={48} />,
     <MapIcon key="m" className="w-12 h-12" size={48} />,
   ];
@@ -151,44 +148,15 @@ export default function OnboardingPage() {
         ) : undefined
       }
       onNext={
-        step === 1
+        step === 0
           ? undefined // tapping a goal tile is the action
-          : isLast
-            ? () => finish(hasField ? goalRoute(state.goal) : '/fields/new')
-            : () => persist({ ...state, step: step + 1 })
+          : () => finish(hasField ? goalRoute(state.goal) : '/fields/new')
       }
       nextLabel={
-        step === 0
-          ? ar ? 'ابدأ' : 'Start'
-          : hasField
-            ? ar ? 'افتح حقلّي' : 'Open my field'
-            : ar ? 'ارسم' : 'Draw'
+        hasField ? (ar ? 'افتح حقلّي' : 'Open my field') : ar ? 'ارسم' : 'Draw'
       }
     >
       {step === 0 && (
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <span className={CHIP}>
-            <LeafIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />
-            {ar ? 'عينات موسومة' : 'Labelled samples'}
-          </span>
-          <span className={CHIP}>
-            <LayersIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />
-            {ar ? (
-              <>
-                خريطة <span dir="ltr" className="[unicode-bidi:isolate]">Esri</span>
-              </>
-            ) : (
-              'Esri map'
-            )}
-          </span>
-          <span className={CHIP}>
-            <ShieldCheckIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />
-            {ar ? 'غير المتاح يظهر' : 'Missing stays missing'}
-          </span>
-        </div>
-      )}
-
-      {step === 1 && (
         <div
           role="radiogroup"
           aria-label={ar ? 'هدفك' : 'Your goal'}
@@ -217,7 +185,24 @@ export default function OnboardingPage() {
         </div>
       )}
 
-      {step === 2 && (
+      {step === 0 && (
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <span className={CHIP}>
+            <ShieldCheckIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />
+            {ar ? 'أرقام بمصدرها' : 'Sourced numbers'}
+          </span>
+          <span className={CHIP}>
+            <LeafIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />
+            {ar ? 'عينات موسومة' : 'Labelled samples'}
+          </span>
+          <span className={CHIP}>
+            <LayersIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />
+            {ar ? 'غير المتاح يظهر' : 'Missing stays missing'}
+          </span>
+        </div>
+      )}
+
+      {step === 1 && (
         <div className="flex flex-wrap items-center justify-center gap-2">
           <span className={CHIP}>
             <MapIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />

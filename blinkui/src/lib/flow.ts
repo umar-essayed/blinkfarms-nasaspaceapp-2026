@@ -2,7 +2,7 @@
 // BlinkFarms — journey flow contract (single source of truth for routing state)
 //
 // Flow: landing (/) → register/login (/login) → onboarding (/onboarding,
-// 3 steps, skippable + resumable) → draw field boundary (/fields/new) →
+// 2 steps, skippable + resumable) → draw field boundary (/fields/new) →
 // dashboard (/dashboard) → rotation (/dashboard?tab=rotation) → chat (/chat).
 //
 // Honesty limits:
@@ -179,7 +179,10 @@ export interface OnboardingState {
   updatedAt: string | null;
 }
 
-export const ONBOARDING_STEP_COUNT = 3;
+// Two screens only (r12): goal, then draw. The old honesty-only first
+// screen repeated the landing and cost a tap with no input; its chips
+// now sit small under the goal tiles. Stored step 2 clamps to 1.
+export const ONBOARDING_STEP_COUNT = 2;
 export const USER_GOALS: UserGoal[] = ['irrigation', 'rotation', 'weather', 'chat'];
 
 const NOT_STARTED: OnboardingState = {
