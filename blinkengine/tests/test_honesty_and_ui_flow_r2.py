@@ -84,9 +84,12 @@ def test_login_register_never_fakes_session():
 
 def test_login_only_real_session_redirects():
     src = _read("blinkui/src/app/login/page.tsx")
-    # Only the server session cookie (/api/auth/me) auto-redirects.
-    assert "accountApi.me()" in src
-    assert "data.user" in src
+    # Only the server session cookie (/api/auth/me) auto-redirects, via
+    # restoreSessionProfile (r12) which asks the server and restores the
+    # display profile; a localStorage profile alone never redirects.
+    assert "restoreSessionProfile()" in src
+    restore = _read("blinkui/src/lib/sessionRestore.ts")
+    assert "accountApi.me()" in restore
 
 
 def test_dashboard_guard_and_field_setup_step():
