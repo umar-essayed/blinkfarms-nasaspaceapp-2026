@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import { CheckIcon, LeafIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, PencilIcon, RefreshIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, UserIcon, VolumeIcon, XIcon } from '@/components/Icons';
+import { CheckIcon, LeafIcon, MenuIcon, MessageCircleIcon, MicIcon, PencilIcon, RefreshIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, UserIcon, VolumeIcon, XIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import { useVoiceInput } from '@/lib/useVoiceInput';
 import {
@@ -219,7 +219,13 @@ export default function DedicatedChatPage() {
   const areaUnit = useAreaUnit();
   const [lang, setLang] = useState<Language>('ar');
   const [bootReady, setBootReady] = useState(false);
-  const [lastFailed, setLastFailed] = useState<{ sessionId: string; text: string } | null>(null);
+  const [lastFailed, setLastFailed] = useState<{ sessionId: string; text: string; turnKey: string; message: string } | null>(null);
+  const [loadingElapsed, setLoadingElapsed] = useState(0);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
   const [owner, setOwner] = useState<string | null>(null);
   const ownerRef = useRef<string | null>(null);
   const [field, setField] = useState<FieldSnapshot>(NO_FIELD);
@@ -711,9 +717,24 @@ export default function DedicatedChatPage() {
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
   const isChatLoading = loadingSessionId !== null && loadingSessionId === activeSession?.id;
 
-  // Auto scroll to bottom
+  // Elapsed seconds while waiting: a live-data reply can take ~7s, and a
+  // frozen «بيجهّز الرد…» reads as stuck (r12).
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!loadingSessionId) { setLoadingElapsed(0); return; }
+    const t0 = Date.now();
+    const iv = setInterval(() => setLoadingElapsed(Math.floor((Date.now() - t0) / 1000)), 500);
+    return () => clearInterval(iv);
+  }, [loadingSessionId]);
+
+  // Auto-scroll only when already near the bottom; never yank the view
+  // away from someone reading an earlier reply (r12).
+  useEffect(() => {
+    if (nearBottomRef.current) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      setShowJump(false);
+    } else if (activeSession?.messages.length) {
+      setShowJump(true);
+    }
   }, [activeSession?.messages, isChatLoading]);
 
   // Composer grows with Shift+Enter lines, capped (then it scrolls).
@@ -776,20 +797,33 @@ export default function DedicatedChatPage() {
     }
   };
 
-  const QUICK_PROMPTS =
-    lang === 'ar'
+  // Contextual starters (r12): with a field, the four questions the brain
+  // can actually answer for it; without one, questions that work anyway.
+  const QUICK_PROMPTS = field.source === 'none'
+    ? lang === 'ar'
+      ? ['يعني إيه NDVI؟', 'امتى أزرع القمح؟', 'إزاي أعالج انضغاط باطن التربة؟', 'تقدر تعمل إيه؟']
+      : ['What is NDVI?', 'When do I plant wheat?', 'Fix subsoil compaction?', 'What can you do?']
+    : lang === 'ar'
       ? [
           'أروي النهاردة ولا لأ؟',
+          'إيه حالة حقلّي دلوقتي؟',
           'إيه بدائل الدورة بعد محصولي؟',
           'طقس حقلّي مناسب للرش؟',
-          'إزاي أعالج انضغاط باطن التربة؟',
         ]
       : [
           'Should I irrigate today?',
+          'How is my field doing?',
           'Rotation after my crop?',
           'Safe to spray today?',
-          'Fix subsoil compaction?',
         ];
+  // Follow-ups under the latest reply, minus the question just asked.
+  const FOLLOW_UPS = (lang === 'ar'
+    ? ['أروي النهاردة ولا لأ؟', 'إيه حالة حقلّي دلوقتي؟', 'إيه بدائل الدورة بعد محصولي؟', 'حالة العطش والرطوبة؟']
+    : ['Should I irrigate today?', 'How is my field doing?', 'Rotation after my crop?', 'Thirst and moisture status?']
+  ).filter((q) => {
+    const lastUser = [...(activeSession?.messages || [])].reverse().find((m) => m.sender === 'user');
+    return !lastUser || lastUser.content !== q;
+  }).slice(0, 3);
 
   const handleVoiceNewMessage = (userText: string, assistantReply: string) => {
     const sessionId = activeSession?.id;
@@ -879,7 +913,16 @@ export default function DedicatedChatPage() {
     }
   };
 
-  const handleSendMessage = async (textToSend?: string, opts?: { appendUser?: boolean }) => {
+  const mintTurnKey = () =>
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `t-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+
+  const cancelSend = () => {
+    abortRef.current?.abort();
+  };
+
+  const handleSendMessage = async (textToSend?: string, opts?: { appendUser?: boolean; turnKey?: string }) => {
     const q = (textToSend ?? inputText).trim();
     const session = activeSession;
     if (!q || !session || loadingSessionId === session.id) return;
@@ -912,6 +955,12 @@ export default function DedicatedChatPage() {
     if (appendUser && textToSend === undefined) setInputText('');
     setLastFailed(null);
     setLoadingSessionId(sessionId);
+    nearBottomRef.current = true;
+    // One turn key per attempt, reused verbatim on retry so the server
+    // stores the question once even after a lost response (r12).
+    const turnKey = opts?.turnKey || mintTurnKey();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     const appendBotMessage = (content: string, extra: Partial<ChatMessage> = {}) => {
       const botMsg: ChatMessage = {
@@ -936,8 +985,10 @@ export default function DedicatedChatPage() {
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json', ...authHeaders(),
+          'x-chat-turn-key': turnKey,
           ...conversationCreateHeaders(ownerRef.current, sessionId, q),
         },
         body: JSON.stringify({
@@ -963,13 +1014,15 @@ export default function DedicatedChatPage() {
       // A non-OK response (e.g. 503, 429, 401) is shown as an error — never
       // rendered as a normal assistant reply, and nothing is harvested.
       if (!res.ok || !data.reply) {
-        setLastFailed({ sessionId, text: q });
-        appendBotMessage(
-          lang === 'ar'
-            ? `تعذر الرد (خطأ ${res.status}). حاول تاني.`
-            : `No reply (error ${res.status}). Try again.`,
-          { toolsUsed: Array.isArray(data.invokedTools) ? data.invokedTools : [] }
-        );
+        // Failure lives in the retry bar only — never as a fake assistant
+        // bubble polluting the thread and the model history (r12).
+        const message =
+          res.status === 429
+            ? lang === 'ar' ? 'طلبات كتير بسرعة — استنى دقيقة وحاول تاني.' : 'Too many requests — wait a minute and retry.'
+            : res.status === 401 || res.status === 403
+              ? lang === 'ar' ? 'الجلسة انتهت — سجّل دخولك تاني.' : 'Session expired — sign in again.'
+              : lang === 'ar' ? 'مفيش رد على آخر سؤال.' : 'No reply to your last question.';
+        setLastFailed({ sessionId, text: q, turnKey, message });
         return;
       }
       const learnedList: string[] = Array.isArray(data.learnedMemory)
@@ -981,16 +1034,31 @@ export default function DedicatedChatPage() {
         learnedMemory: learnedList,
       });
       if (ttsAutoplayRef.current) handleSpeakMessage(botMsgId, rawBotReply);
-    } catch (err) {
-      setLastFailed({ sessionId, text: q });
-      console.error('Chat error:', err);
-      appendBotMessage(
-        lang === 'ar'
-          ? 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول تاني.'
-          : 'Could not reach the server. Check your connection and try again.'
-      );
+    } catch (err: any) {
+      const cancelled = err?.name === 'AbortError';
+      setLastFailed({
+        sessionId, text: q, turnKey,
+        message: cancelled
+          ? lang === 'ar' ? 'وقفت الرد. السؤال محفوظ — حاول تاني لما تحب.' : 'Reply stopped. Your question is saved — retry anytime.'
+          : lang === 'ar' ? 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول تاني.' : 'Could not reach the server. Check your connection and try again.',
+      });
+      if (!cancelled) console.error('Chat error:', err);
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setLoadingSessionId((prev) => (prev === sessionId ? null : prev));
+    }
+  };
+
+  const copyMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(msgId);
+      setTimeout(() => setCopiedId((prev) => (prev === msgId ? null : prev)), 2000);
+    } catch {
+      setVoiceNotice({
+        text: lang === 'ar' ? 'النسخ مش متاح في المتصفح ده.' : 'Copy is not available in this browser.',
+        kind: 'error', retry: false,
+      });
     }
   };
 
@@ -1095,8 +1163,15 @@ export default function DedicatedChatPage() {
             {sessions.map((s) => (
               <div
                 key={s.id}
+                role="button"
+                tabIndex={0}
+                aria-current={activeSessionId === s.id ? 'true' : undefined}
+                aria-label={displayChatTitle(s.title, lang)}
                 onClick={() => selectSession(s)}
-                className={`group flex items-center justify-between p-2.5 rounded-xl cursor-pointer text-xs font-semibold transition-all ${
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectSession(s); }
+                }}
+                className={`group flex items-center justify-between p-2.5 rounded-xl cursor-pointer text-xs font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-[#384536] ${
                   activeSessionId === s.id
                     ? 'bg-[#EDE6D9] text-[#384536] border border-[#384536]/15 font-bold shadow-xs'
                     : 'hover:bg-[#EDE6D9]/50 text-[#576855]'
@@ -1125,7 +1200,7 @@ export default function DedicatedChatPage() {
                     onClick={(e) => startRename(s, e)}
                     title={lang === 'ar' ? 'إعادة تسمية' : 'Rename'}
                     aria-label={lang === 'ar' ? 'إعادة تسمية المحادثة' : 'Rename chat'}
-                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[#576855] hover:bg-[#384536]/10 text-xs transition-opacity"
+                    className="opacity-60 hover:opacity-100 focus:opacity-100 p-1.5 rounded text-[#576855] hover:bg-[#384536]/10 text-xs transition-opacity"
                   >
                     <PencilIcon className="w-3.5 h-3.5" />
                   </button>
@@ -1133,7 +1208,7 @@ export default function DedicatedChatPage() {
                     onClick={(e) => handleDeleteSession(s.id, e)}
                     title={lang === 'ar' ? 'حذف' : 'Delete'}
                     aria-label={lang === 'ar' ? 'حذف المحادثة' : 'Delete chat'}
-                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[#A8382B] hover:bg-[#A8382B]/10 text-xs transition-opacity"
+                    className="opacity-60 hover:opacity-100 focus:opacity-100 p-1.5 rounded text-[#A8382B] hover:bg-[#A8382B]/10 text-xs transition-opacity"
                   >
                     <TrashIcon className="w-4 h-4" />
                   </button>
@@ -1195,7 +1270,7 @@ export default function DedicatedChatPage() {
       {/* =========================================================================
           2. MAIN CHAT WORKSPACE
          ========================================================================= */}
-      <main className="flex-1 flex flex-col h-full min-h-0 overflow-hidden min-w-0 bg-[#F8F5EE]">
+      <main className="relative flex-1 flex flex-col h-full min-h-0 overflow-hidden min-w-0 bg-[#F8F5EE]">
         {/* Top Header Bar */}
         <header className="h-14 sm:h-16 px-3 sm:px-6 bg-[#FAF7F2] border-b border-[#384536]/10 flex items-center gap-2 shrink-0 shadow-xs">
           <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
@@ -1297,7 +1372,7 @@ export default function DedicatedChatPage() {
                   <span className="truncate tabular-nums">
                     {fieldCropLabel(field.cropId, lang === 'ar')}
                     {field.plantingDate && (
-                      <> · <span dir="ltr" className="[unicode-bidi:isolate]">{field.plantingDate}</span></>
+                      <span className="hidden sm:inline"> · <span dir="ltr" className="[unicode-bidi:isolate]">{field.plantingDate}</span></span>
                     )}
                     {field.areaFeddan !== null && (
                       <> · <span dir="ltr" className="[unicode-bidi:isolate]">{formatAreaValue(field.areaFeddan, areaUnit)}</span>{' '}
@@ -1351,9 +1426,23 @@ export default function DedicatedChatPage() {
           )}
 
         {/* Messages List Area (Scrolling ONLY here) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-8 space-y-3.5 lg:space-y-5 scrollbar-thin">
+        <div
+          ref={scrollRef}
+          role="log"
+          aria-live="polite"
+          aria-label={lang === 'ar' ? 'المحادثة' : 'Conversation'}
+          onScroll={() => {
+            const el = scrollRef.current;
+            if (!el) return;
+            nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+            if (nearBottomRef.current) setShowJump(false);
+          }}
+          className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-8 space-y-3.5 lg:space-y-5 scrollbar-thin"
+        >
           <div className="max-w-4xl lg:max-w-5xl mx-auto space-y-4">
-            {activeSession?.messages.map((m, mIdx) => (
+            {activeSession?.messages
+              .filter((m) => !m.id.startsWith('welcome_'))
+              .map((m, mIdx) => (
               <div
                 key={m.id}
                 className={`flex gap-2.5 lg:gap-3.5 ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
@@ -1376,11 +1465,7 @@ export default function DedicatedChatPage() {
                 >
                   {/* Tool Execution Badges (status shown honestly inside each badge) */}
                   {m.sender === 'assistant' && m.toolsUsed && m.toolsUsed.length > 0 && (
-                    <div className="mb-2 pb-2 border-b border-[#384536]/8 space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#576855]">
-                        <LightningIcon className="w-3.5 h-3.5" />
-                        <span>{lang === 'ar' ? 'الأدوات:' : 'Tools:'}</span>
-                      </div>
+                    <div className="mb-2">
                       <div className="flex flex-wrap gap-1.5">
                         {m.toolsUsed.map((tool, idx) => (
                           <ToolExecutionBadge key={idx} tool={tool} lang={lang} />
@@ -1444,21 +1529,51 @@ export default function DedicatedChatPage() {
                   )}
 
                   <div className="flex items-center justify-between mt-1.5 pt-1 border-t border-[#384536]/8">
-                    {m.sender === 'assistant' ? (
-                      <button
-                        onClick={() => handleSpeakMessage(m.id, m.content || m.text || '')}
-                        className="text-[11px] p-1 rounded-lg hover:bg-[#FAF7F2] text-[#576855] hover:text-[#384536] transition-all flex items-center gap-1 font-medium"
-                        title={speakingMessageId === m.id
-                          ? (lang === 'ar' ? 'إيقاف الصوت' : 'Stop audio')
-                          : (lang === 'ar' ? 'استمع للإجابة' : 'Listen to the reply')}
-                      >
-                        {speakingMessageId === m.id ? <StopIcon className="w-4 h-4" /> : <VolumeIcon className="w-4 h-4" />}
-                        <span className="text-[10px] hidden sm:inline">
-                          {speakingMessageId === m.id
-                            ? (lang === 'ar' ? 'إيقاف' : 'Stop')
-                            : (lang === 'ar' ? 'استمع' : 'Listen')}
-                        </span>
-                      </button>
+                    {m.sender === 'assistant' && !m.id.startsWith('welcome_') ? (
+                      <span className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleSpeakMessage(m.id, m.content || m.text || '')}
+                          aria-label={speakingMessageId === m.id
+                            ? (lang === 'ar' ? 'إيقاف الصوت' : 'Stop audio')
+                            : (lang === 'ar' ? 'استمع للإجابة' : 'Listen to the reply')}
+                          className="text-[11px] min-h-[36px] px-2 rounded-lg hover:bg-[#FAF7F2] text-[#576855] hover:text-[#384536] transition-all flex items-center gap-1 font-bold"
+                        >
+                          {speakingMessageId === m.id ? <StopIcon className="w-4 h-4" /> : <VolumeIcon className="w-4 h-4" />}
+                          <span className="text-[10px] hidden sm:inline">
+                            {speakingMessageId === m.id
+                              ? (lang === 'ar' ? 'إيقاف' : 'Stop')
+                              : (lang === 'ar' ? 'استمع' : 'Listen')}
+                          </span>
+                        </button>
+                        <button
+                          onClick={() => void copyMessage(m.id, m.content || m.text || '')}
+                          aria-label={lang === 'ar' ? 'نسخ الرد' : 'Copy reply'}
+                          className="text-[11px] min-h-[36px] px-2 rounded-lg hover:bg-[#FAF7F2] text-[#576855] hover:text-[#384536] transition-all flex items-center gap-1 font-bold"
+                        >
+                          {copiedId === m.id && <CheckIcon className="w-4 h-4" />}
+                          <span className="text-[10px]">
+                            {copiedId === m.id
+                              ? (lang === 'ar' ? 'اتنسخ' : 'Copied')
+                              : (lang === 'ar' ? 'نسخ' : 'Copy')}
+                          </span>
+                        </button>
+                        {mIdx === activeSession.messages.length - 1 && !isChatLoading && (
+                          <button
+                            onClick={() => {
+                              const lastUser = [...activeSession.messages].reverse()
+                                .find((x) => x.sender === 'user');
+                              if (lastUser) void handleSendMessage(lastUser.content, { appendUser: false });
+                            }}
+                            aria-label={lang === 'ar' ? 'إعادة الرد على آخر سؤال' : 'Regenerate reply to last question'}
+                            className="text-[11px] min-h-[36px] px-2 rounded-lg hover:bg-[#FAF7F2] text-[#576855] hover:text-[#384536] transition-all flex items-center gap-1 font-bold"
+                          >
+                            <RefreshIcon className="w-4 h-4" />
+                            <span className="text-[10px] hidden sm:inline">
+                              {lang === 'ar' ? 'إعادة' : 'Retry'}
+                            </span>
+                          </button>
+                        )}
+                      </span>
                     ) : <div />}
 
                     <span
@@ -1489,9 +1604,21 @@ export default function DedicatedChatPage() {
                     <div className="w-1.5 h-1.5 rounded-full bg-[#384536] animate-bounce" style={{ animationDelay: '150ms' }} />
                     <div className="w-1.5 h-1.5 rounded-full bg-[#384536] animate-bounce" style={{ animationDelay: '300ms' }} />
                   </div>
-                  <span className="text-[11px] font-semibold text-[#576855] animate-pulse">
-                    {lang === 'ar' ? 'بيجهّز الرد…' : 'Replying…'}
+                  <span className="text-[11px] font-semibold text-[#576855]">
+                    {loadingElapsed >= 4
+                      ? lang === 'ar'
+                        ? `بيجلب بيانات حقلّك الحية… ${loadingElapsed} ث`
+                        : `Fetching your live field data… ${loadingElapsed}s`
+                      : lang === 'ar' ? 'بيجهّز الرد…' : 'Replying…'}
                   </span>
+                  <button
+                    type="button"
+                    onClick={cancelSend}
+                    aria-label={lang === 'ar' ? 'وقف الرد' : 'Stop reply'}
+                    className="min-h-[36px] px-2.5 rounded-full bg-[#EDE6D9] hover:bg-[#A8382B] hover:text-white text-[#243023] text-[11px] font-bold active:scale-95 transition-all"
+                  >
+                    {lang === 'ar' ? 'وقف' : 'Stop'}
+                  </button>
                 </div>
               </div>
             )}
@@ -1525,28 +1652,72 @@ export default function DedicatedChatPage() {
               </div>
             )}
 
+            {!isChatLoading &&
+              (activeSession?.messages.length ?? 0) > 2 &&
+              activeSession?.messages[activeSession.messages.length - 1]?.sender === 'assistant' && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {FOLLOW_UPS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => void handleSendMessage(q)}
+                      className="inline-flex items-center min-h-[40px] rounded-full bg-[#EDE6D9]/70 hover:bg-[#EDE6D9] text-[#384536] text-xs font-bold px-3.5 active:scale-95 transition-all"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+
             <div ref={chatEndRef} />
           </div>
         </div>
+
+        {showJump && (
+          <button
+            type="button"
+            onClick={() => {
+              nearBottomRef.current = true;
+              setShowJump(false);
+              chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }}
+            className="absolute bottom-28 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 z-30 px-4 min-h-[40px] rounded-full bg-[#384536] text-[#FAF7F2] text-xs font-bold shadow-lg active:scale-95 transition-all"
+          >
+            {lang === 'ar' ? 'آخر رسالة ↓' : 'Latest ↓'}
+          </button>
+        )}
 
         {/* Fixed Bottom Input Bar */}
         <div className="shrink-0 bg-[#FAF7F2] border-t border-[#384536]/15 p-3 sm:p-4 lg:p-5 shadow-lg z-20">
           {lastFailed && lastFailed.sessionId === activeSession?.id && !isChatLoading && (
             <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 text-sm font-bold text-[#A8382B] flex items-center justify-between gap-2 flex-wrap" role="alert">
-              <span>{lang === 'ar' ? 'مفيش رد على آخر سؤال.' : 'No reply to your last question.'}</span>
+              <span>{lastFailed.message}</span>
               <button
                 type="button"
                 className="px-3 py-1.5 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] text-xs font-bold active:scale-95 transition-all"
                 onClick={() => {
-                  const q = lastFailed.text;
+                  const { text: q, turnKey } = lastFailed;
                   setLastFailed(null);
-                  // The question is already in the thread; retry must not
-                  // duplicate it in the history sent to the model.
-                  void handleSendMessage(q, { appendUser: false });
+                  // Same question, same turn key: no duplicate locally,
+                  // in model history, or in server storage (r12).
+                  void handleSendMessage(q, { appendUser: false, turnKey });
                 }}
               >
                 {lang === 'ar' ? 'حاول تاني' : 'Retry'}
               </button>
+              <button
+                type="button"
+                onClick={() => setLastFailed(null)}
+                aria-label={lang === 'ar' ? 'إخفاء' : 'Dismiss'}
+                className="p-1.5 rounded-full hover:bg-[#EDE6D9] text-[#384536] active:scale-95 transition-all"
+              >
+                <XIcon className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+          {dictation.isActive && voiceNotice?.kind === 'info' && (
+            <div className="max-w-4xl lg:max-w-5xl mx-auto mb-1.5 text-xs font-bold text-[#576855]" role="status">
+              {voiceNotice.text}
             </div>
           )}
           {dictation.isActive ? (
@@ -1621,7 +1792,7 @@ export default function DedicatedChatPage() {
               title={lang === 'ar' ? 'محادثة صوتية بالضغط والتحدث (تسجيل دفعة واحدة)' : 'Push-to-talk voice chat (batch recording)'}
               aria-label={lang === 'ar' ? 'محادثة صوتية' : 'Voice chat'}
             >
-              <VolumeIcon className="w-5 h-5" />
+              <MicIcon className="w-5 h-5" />
               <span className="hidden sm:inline">{lang === 'ar' ? 'صوت' : 'Voice'}</span>
             </button>
 
@@ -1675,10 +1846,9 @@ export default function DedicatedChatPage() {
                   void handleSendMessage();
                 }
               }}
-              placeholder={dictation.phase === 'transcribing' ? (lang === 'ar' ? 'بيفرّغ الصوت…' : 'Transcribing…') : isDictating ? (lang === 'ar' ? 'بيسمعك…' : 'Listening…') : (lang === 'ar' ? 'اسأل عن حقلّك…' : 'Ask about your field…')}
+              placeholder={dictation.phase === 'transcribing' ? (lang === 'ar' ? 'بيفرّغ الصوت…' : 'Transcribing…') : isDictating ? (lang === 'ar' ? 'بيسمعك…' : 'Listening…') : isChatLoading ? (lang === 'ar' ? 'اكتب سؤالك التالي…' : 'Type your next question…') : (lang === 'ar' ? 'اسأل عن حقلّك…' : 'Ask about your field…')}
               aria-label={lang === 'ar' ? 'اكتب سؤالك' : 'Type your question'}
-              disabled={isChatLoading}
-              className="flex-1 min-h-11 lg:min-h-12 max-h-[120px] resize-none overflow-y-auto px-4 lg:px-5 py-2.5 lg:py-3 rounded-2xl bg-white text-xs sm:text-sm lg:text-base leading-relaxed font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-2 focus:ring-[#384536] border border-[#384536]/15 shadow-sm min-w-0 disabled:opacity-60"
+              className="flex-1 min-h-11 lg:min-h-12 max-h-[120px] resize-none overflow-y-auto px-4 lg:px-5 py-2.5 lg:py-3 rounded-2xl bg-white text-xs sm:text-sm lg:text-base leading-relaxed font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-2 focus:ring-[#384536] border border-[#384536]/15 shadow-sm min-w-0"
             />
 
             {/* 4. Send Message Button */}
@@ -1687,6 +1857,7 @@ export default function DedicatedChatPage() {
               disabled={isChatLoading || !inputText.trim()}
               className="h-11 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-[#384536] hover:bg-[#253024] disabled:opacity-40 text-[#FAF7F2] shadow-sm active:scale-95 transition-all shrink-0 flex items-center justify-center font-bold text-xs lg:text-sm"
               title={lang === 'ar' ? 'إرسال' : 'Send'}
+              aria-label={lang === 'ar' ? 'إرسال' : 'Send'}
             >
               <SendIcon className="w-4 h-4 lg:w-5 lg:h-5 rtl:rotate-180" />
             </button>

@@ -310,7 +310,7 @@ test('formatToolResult: yield ratio shown as percent, NaN listed unavailable', (
   }, 'ar');
   assert.match(out, /85%/);
   assert.doesNotMatch(out, /0\.85/);
-  assert.match(out, /غير متاح من الأداة/);
+  assert.match(out, /غير متاح:/);
   assert.doesNotMatch(out, /NaN/);
 });
 
@@ -743,4 +743,91 @@ test('formatToolResult r11: depth range + calibration + NDVI basis labelled ar/e
   assert.match(en, /sensitivity range/);
   assert.match(en, /uncalibrated model/);
   assert.match(en, /sample mean inside the field boundary/);
+});
+
+// --- r12 chat UX -------------------------------------------------------------
+import { humanizeToolDetails, classifyIntents as classifyR12 } from '../.test-dist/ai/deterministicChat.js';
+
+test('r12: natural field-status phrasings understood ar/en', async () => {
+  const ctx = { fieldName: 'حقل طنطا', areaFeddan: 5, currentCropId: 'wheat', plantingDate: '2026-11-20', soilType: 'clay', irrigationType: 'flood', previousCrop: 'maize' };
+  const ar = await det('إيه حالة حقلّي دلوقتي؟', ctx);
+  assert.equal(ar.intent, 'field_status');
+  assert.match(ar.reply, /حقل طنطا/);
+  assert.match(ar.reply, /طينية/);
+  assert.match(ar.reply, /غمر/);
+  assert.doesNotMatch(ar.reply, /clay|flood|maize/);
+  const en = await det('How is my field doing?', ctx, 'en');
+  assert.equal(en.intent, 'field_status');
+  assert.match(en.reply, /Wheat/);
+});
+
+test('r12: quick-prompt rotation + compaction how-to + market price routing', async () => {
+  assert.equal(classifyR12('إيه بدائل الدورة بعد محصولي؟')[0].kind, 'rotation');
+  assert.equal(classifyR12('Rotation after my crop?')[0].kind, 'rotation');
+  const fix = await det('إزاي أعالج انضغاط باطن التربة؟', { soilType: 'clay' });
+  assert.equal(fix.intent, 'concept');
+  assert.match(fix.reply, /افحص عمق/);
+  assert.equal(fix.calls.length, 0);
+  const price = await det('سعر الطماطم النهاردة كام؟');
+  assert.equal(price.intent, 'market');
+  assert.match(price.reply, /أسعار السوق غير متصلة/);
+  assert.equal(price.calls.length, 0);
+});
+
+test('r12: irrigation with coordinates runs live field data, not theta calculator', async () => {
+  const withCoords = classifyR12('أروي النهاردة ولا لأ؟', [], { lat: 30.85, lon: 31.05, areaFeddan: 5 });
+  assert.equal(withCoords[0].kind, 'irrigation');
+  assert.equal(withCoords[0].tool, 'fetch_nasa_drought_telemetry');
+  const noCoords = classifyR12('أروي النهاردة ولا لأ؟', [], { areaFeddan: 5 });
+  assert.equal(noCoords[0].tool, 'get_smart_irrigation_prescription');
+  const withTheta = classifyR12('أروي النهاردة؟', [], { lat: 30.85, lon: 31.05, thetaCurrent: 0.21 });
+  assert.equal(withTheta[0].tool, 'get_smart_irrigation_prescription');
+});
+
+test('r12: no internal runtime name in visible text', () => {
+  assert.doesNotMatch(cleanVisible('بيانات الحقل من محرك Python وصلت', 'ar'), /Python/);
+  assert.doesNotMatch(cleanVisible('Field Telemetry (Python engine)', 'en'), /Python/);
+});
+
+test('r12: telemetry reply is capped and decision-first', () => {
+  const out = formatToolResult({
+    name: 'fetch_nasa_drought_telemetry', labelAr: 'x', labelEn: 'x', status: 'success', input: {},
+    output: {
+      provenance: 'python_engine', observationDate: null, rootZoneMoistureMm: null,
+      prescribedIrrigationMmToday: null, irrigationDepthRangeLowMm: null,
+      irrigationDepthRangeHighMm: null, irrigationCalibration: 'uncalibrated_model',
+      measurementAgeDays: null, splitRemainderMm: null, saturationWarning: false,
+      irrigationDepthDegraded: false, evaporativeStressIndex: null,
+      esiUnavailableReason: 'other', currentNDVI: 0.575, ndviBasis: 'point',
+      ndviCoveragePercent: null, ndviAgeDays: 2,
+    },
+    summaryAr: 'بيانات حقلّك الحية: جرعة ري اليوم غير متاحة دلوقتي. المعايرة: نموذج غير معاير ميدانيًا.',
+    summaryEn: 'x',
+  }, 'ar');
+  assert.match(out, /0\.575/);
+  assert.doesNotMatch(out, /سبب غير مصنف|باقي الجرعة|عمر القياس الميداني|تغطية عينات/);
+  assert.ok(out.split('\n').filter(Boolean).length <= 7, out);
+});
+
+test('r12: badge details are human rows, never raw JSON/codes', () => {
+  const rows = humanizeToolDetails({
+    name: 'get_smart_irrigation_prescription', labelAr: 'x', labelEn: 'x',
+    status: 'not_available', input: {},
+    output: {
+      status: 'not_available', reason: 'No real soil-moisture inputs',
+      error: { code: 'not_available', message: 'No real soil-moisture inputs', retryable: false },
+      meta: { generatedAt: '2026-12-15T16:45:05.843Z', contextSource: 'client_supplied_unverified' },
+    },
+    summaryAr: 'غير متاح', summaryEn: 'x',
+  }, 'ar');
+  assert.deepEqual(rows, []);
+  const ok = humanizeToolDetails({
+    name: 'fetch_nasa_drought_telemetry', labelAr: 'x', labelEn: 'x',
+    status: 'success', input: {},
+    output: { currentNDVI: 0.575, ndviAgeDays: 2, evaporativeStressIndex: null, meta: {} },
+    summaryAr: 'x', summaryEn: 'x',
+  }, 'ar');
+  assert.ok(ok.some((r) => /NDVI/.test(r.label) && r.value === '0.575'));
+  assert.ok(ok.some((r) => /غير متاح/.test(r.value)));
+  assert.doesNotMatch(JSON.stringify(ok), /generatedAt|client_supplied|not_available/);
 });

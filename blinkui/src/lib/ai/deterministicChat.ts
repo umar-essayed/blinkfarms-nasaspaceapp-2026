@@ -111,6 +111,11 @@ export function cleanVisible(
     .replace(/Space\s*Apps(\s*Challenge)?/gi, '')
     .replace(/\bNASA\b/gi, ar ? 'بيانات مناخية' : 'climate data')
     .replace(/ناسا/g, 'بيانات مناخية')
+    // Internal implementation names are not an answer (r12): the farmer
+    // reads «المحرك» / "the engine", never the runtime it is written in.
+    .replace(/محرك\s*Python/gi, 'المحرك')
+    .replace(/Python\s+engine/gi, 'engine')
+    .replace(/\bPython\b/g, ar ? 'المحرك' : 'engine')
     // Sequence arrows point with the reading direction.
     .replace(/[➔➜→]/g, ar ? '←' : '→')
     .replace(EMOJI_RE, '')
@@ -296,7 +301,23 @@ const ENUM_VALUE_LABEL: Record<string, [string, string]> = {
   other: ['سبب غير مصنف من المحرك', 'unclassified engine reason'],
 };
 
-const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', 'topicRequested', 'cropName', 'cropNameAr', 'note', 'meta']);
+const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', 'topicRequested', 'cropName', 'cropNameAr', 'note', 'meta',
+  // Meaningless alone (r12 telemetry wall): the unclassified ESI reason.
+  // Calibration stays a row unless the summary already states it.
+  'esiUnavailableReason']);
+/** Null keys that are noise in an «unavailable» list, not missing facts. */
+const UNAVAILABLE_SKIP = new Set([
+  'splitRemainderMm', 'measurementAgeDays', 'ndviCoveragePercent',
+  'fertilizerSavingsEgp',
+  'irrigationDepthRangeLowMm', 'irrigationDepthRangeHighMm',
+  'saturationWarning', 'irrigationDepthDegraded',
+]);
+/** Decision numbers first; the reply is scanned top-down (r12). */
+const ROW_PRIORITY = [
+  'prescribedIrrigationMmToday', 'currentNDVI', 'evaporativeStressIndex',
+  'rootZoneMoistureMm', 'observationDate', 'ndviAgeDays',
+  'sixSeasonSequenceAr', 'totalWaterSavedPercent', 'overall_score',
+];
 // Disclaimer is shown once, in the reply language (both keys exist in output).
 const DISCLAIMER_KEYS = new Set(['disclaimerAr', 'disclaimerEn']);
 
@@ -352,7 +373,7 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: Are
   const lines: string[] = [cleanVisible(ar ? tool.summaryAr : tool.summaryEn, lang)];
   const out = tool.output && typeof tool.output === 'object' ? tool.output : {};
   const unavailableKeys: string[] = [];
-  const rows: string[] = [];
+  const rows: Array<{ key: string; text: string }> = [];
   let prosePerFeddan = false;
   const labelFor = (k: string): string => {
     const base = FIELD_LABEL[k]?.[ar ? 0 : 1] || k;
@@ -368,18 +389,19 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: Are
 
   const walk = (obj: Record<string, any>, depth: number) => {
     for (const [k, v] of Object.entries(obj)) {
-      if (rows.length >= 14 || SKIP_KEYS.has(k)) continue;
+      if (rows.length >= 10 || SKIP_KEYS.has(k)) continue;
+      if (k === 'irrigationCalibration' && /معاير|calibrat/i.test(lines[0])) continue;
       // Catalog money never renders (r11 econ): even if a tool emitted a
       // per-feddan cost/revenue/profit estimate, profit exists only from
       // user-entered inputs echoed as such.
       if (/(Profit|Revenue|Cost)PerFeddanEgp$|EgpEstimate$/.test(k)) continue;
       if (DISCLAIMER_KEYS.has(k) && k !== (ar ? 'disclaimerAr' : 'disclaimerEn')) continue;
       if (v === null || v === undefined) {
-        if (depth === 0) unavailableKeys.push(labelFor(k));
+        if (depth === 0 && !UNAVAILABLE_SKIP.has(k)) unavailableKeys.push(labelFor(k));
         continue;
       }
       if (typeof v === 'number' && !Number.isFinite(v)) {
-        if (depth === 0) unavailableKeys.push(labelFor(k));
+        if (depth === 0 && !UNAVAILABLE_SKIP.has(k)) unavailableKeys.push(labelFor(k));
       } else if (typeof v === 'number') {
         const basis = perAreaBasis(k);
         const shown =
@@ -390,27 +412,35 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: Are
               : basis
                 ? (formatQuantity(convertPerArea(v, basis, unit)) ?? fmtDisplayNum(v))
                 : `${fmtDisplayNum(v)}${/Percent$/.test(k) ? '%' : ''}`;
-        rows.push(`• ${labelFor(k)}: **${shown}**`);
+        rows.push({ key: k, text: `- ${labelFor(k)}: **${shown}**` });
       } else if (typeof v === 'boolean') {
         // Absence of a warning is not a fact row (keeps the reply scannable).
         if (!v && (k === 'saturationWarning' || k === 'irrigationDepthDegraded')) continue;
-        rows.push(`• ${labelFor(k)}: **${v ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no'}**`);
+        rows.push({ key: k, text: `- ${labelFor(k)}: **${v ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no'}**` });
       } else if (typeof v === 'string' && v.trim() && v.length <= 600) {
         if (k === 'fertilizationScheduleAr' || k === 'fertilizationScheduleEn') {
           prosePerFeddan = true;
         }
         const enumText = ENUM_VALUE_LABEL[v.trim()]?.[ar ? 0 : 1];
+        if (v.trim().length > 12 && lines[0].includes(v.trim().slice(0, 40))) continue;
         const text = k === 'expectedYieldPerFeddan'
           ? convertYieldString(v.trim(), unit, ar)
           : enumText ?? v.trim();
-        rows.push(`• ${labelFor(k)}: ${cleanVisible(text, lang)}`);
+        rows.push({ key: k, text: `- ${labelFor(k)}: ${cleanVisible(text, lang)}` });
       } else if (v && typeof v === 'object' && !Array.isArray(v) && depth < 1) {
         walk(v, depth + 1);
       }
     }
   };
   if (tool.status === 'success') walk(out, 0);
-  if (rows.length) lines.push(rows.join('\n'));
+  if (rows.length) {
+    const rank = (k: string) => {
+      const i = ROW_PRIORITY.indexOf(k);
+      return i === -1 ? ROW_PRIORITY.length : i;
+    };
+    const shown = [...rows].sort((a, b) => rank(a.key) - rank(b.key)).slice(0, 8);
+    lines.push(shown.map((r) => r.text).join('\n'));
+  }
   // Catalog prose doses are written per feddan and contain percentages
   // and counts that must NOT scale, so they stay verbatim and labelled
   // with the exact factor instead of a blind rewrite.
@@ -426,7 +456,11 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: Are
     );
   }
   if (unavailableKeys.length) {
-    lines.push(ar ? `• غير متاح من الأداة: ${unavailableKeys.join('، ')}` : `• Unavailable from the tool: ${unavailableKeys.join(', ')}`);
+    // Short, capped: the missing facts that matter, not a wall (r12).
+    const shown = unavailableKeys.slice(0, 4);
+    const extra = unavailableKeys.length - shown.length;
+    const tail = extra > 0 ? (ar ? ` (+${extra} غيرها)` : ` (+${extra} more)`) : '';
+    lines.push('', ar ? `غير متاح: ${shown.join('، ')}${tail}.` : `Unavailable: ${shown.join(', ')}${tail}.`);
   }
   const prov = typeof out.provenance === 'string' ? PROVENANCE_LABEL[out.provenance] : null;
   if (prov) lines.push(ar ? `المصدر: ${prov[0]}.` : `Source: ${prov[1]}.`);
@@ -443,6 +477,26 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: Are
  * label list (other replies join it), `unavailableByGroup` is the
  * same labels grouped one short line per group.
  */
+/** Stored enum codes in the reply language, never raw (r12: clay/flood/maize). */
+const ENUM_FACT_LABEL: Record<string, [string, string]> = {
+  clay: ['طينية', 'clay'], sandy: ['رملية', 'sandy'], loam: ['طميية', 'loam'],
+  silt: ['غرينية', 'silty'], clay_loam: ['طينية طميية', 'clay loam'],
+  flood: ['غمر', 'flood'], drip: ['تنقيط', 'drip'], sprinkler: ['رش', 'sprinkler'],
+  pivot: ['محوري', 'pivot'], furrow: ['خطوط', 'furrow'],
+  normal: ['طبيعية', 'normal'], low: ['خفيفة', 'low'],
+  moderate: ['متوسطة', 'moderate'], high: ['عالية', 'high'], severe: ['شديدة', 'severe'],
+  wheat: ['قمح', 'wheat'], maize: ['ذرة', 'maize'], rice: ['أرز', 'rice'],
+  clover: ['برسيم', 'clover'], clover_berseem: ['برسيم', 'clover'],
+  potato: ['بطاطس', 'potato'], tomato: ['طماطم', 'tomato'], onion: ['بصل', 'onion'],
+  cotton: ['قطن', 'cotton'], faba_bean: ['فول بلدي', 'faba bean'],
+  sugar_beet: ['بنجر سكر', 'sugar beet'], barley: ['شعير', 'barley'],
+};
+export function enumLabel(value: unknown, lang: ChatLang): string {
+  const v = str(value);
+  if (!v) return '';
+  return ENUM_FACT_LABEL[v.toLowerCase()]?.[lang === 'ar' ? 0 : 1] ?? v;
+}
+
 export function fieldFacts(
   ctx: Record<string, any>,
   lang: ChatLang
@@ -496,13 +550,17 @@ export function fieldFacts(
     plantingDate && dap !== null && dap >= 0
       ? ar ? `${plantingDate} (منذ ${dap} يوم)` : `${plantingDate} (${dap} days ago)`
       : null);
-  add(1, 'المحصول السابق', 'Previous crop', str(ctx.previousCrop));
-  add(2, 'نوع التربة', 'Soil type', str(ctx.soilType));
-  add(2, 'الملوحة المسجلة', 'Recorded salinity', str(ctx.salinityRiskLevel));
+  add(1, 'المحصول السابق', 'Previous crop',
+    str(ctx.previousCrop) ? enumLabel(ctx.previousCrop, lang) : null);
+  add(2, 'نوع التربة', 'Soil type',
+    str(ctx.soilType) ? enumLabel(ctx.soilType, lang) : null);
+  add(2, 'الملوحة المسجلة', 'Recorded salinity',
+    str(ctx.salinityRiskLevel) ? enumLabel(ctx.salinityRiskLevel, lang) : null);
   add(2, 'EC مقاسة (dS/m)', 'Measured EC (dS/m)',
     num(ctx.ecSalinity) !== null && ctx.ecSalinity >= 0 && ctx.ecSalinity <= 30
       ? fmtDisplayNum(ctx.ecSalinity) : null);
-  add(2, 'نظام الري', 'Irrigation', str(ctx.irrigationType));
+  add(2, 'نظام الري', 'Irrigation',
+    str(ctx.irrigationType) ? enumLabel(ctx.irrigationType, lang) : null);
   add(2, 'طبقة صماء (إجاباتك)', 'Hardpan (your answers)',
     typeof ctx.hardpanDetected === 'boolean'
       ? ctx.hardpanDetected ? (ar ? 'مشتبه بها' : 'suspected') : ar ? 'غير مشتبه بها' : 'not suspected'
@@ -554,7 +612,7 @@ export function disclosureFooter(lang: ChatLang, disclosure: DeterministicDisclo
         : disclosure === 'groq_unreachable'
           ? 'تعذر الوصول لنموذج المحادثة'
           : 'رُفض رد بلا مصدر';
-    return `\n\n— وضع حتمي (${why}). الأرقام من الأدوات فقط.`;
+    return `\n\n— وضع حتمي (${why}): الأرقام من الأدوات فقط.`;
   }
   const why =
     disclosure === 'not_configured'
@@ -562,13 +620,13 @@ export function disclosureFooter(lang: ChatLang, disclosure: DeterministicDisclo
       : disclosure === 'groq_unreachable'
         ? 'model unreachable'
         : 'unsourced reply rejected';
-  return `\n\n— Deterministic mode (${why}). Numbers from tools only.`;
+  return `\n\n— Deterministic mode (${why}): numbers from tools only.`;
 }
 
 const CAPABILITIES_AR =
-  'اسألني عن:\nالري · العطش والرطوبة · الدورة الزراعية · تجربة محصول · المواعيد والتسميد والآفات · درجة الحقل · تاريخ الحقل\nالناقص = «غير متاح»، من غير تخمين.';
+  'جرّب: «أروي النهاردة ولا لأ؟» · «حالة حقلّي؟» · «بدائل الدورة بعد محصولي؟»\nالناقص = «غير متاح»، من غير تخمين.';
 const CAPABILITIES_EN =
-  'Ask me:\nirrigation · thirst/moisture · rotation · crop trial · planting/fertilizer/pests · field score · field history\nMissing = "unavailable", never guessed.';
+  'Try: "Should I irrigate today?" · "How is my field?" · "Rotation after my crop?"\nMissing = "unavailable", never guessed.';
 
 // ==============================================================================
 // Deterministic intent routing — the programmatic brain.
@@ -588,7 +646,7 @@ export type IntentKind =
   | 'update_field' | 'what_if' | 'what_if_clarify' | 'rotation' | 'irrigation'
   | 'guidance' | 'guidance_clarify' | 'explain_crop' | 'crop_trial'
   | 'field_score' | 'field_history' | 'weather' | 'telemetry' | 'field_status'
-  | 'soil' | 'concept' | 'clarify' | 'unknown';
+  | 'soil' | 'concept' | 'clarify' | 'market' | 'unknown';
 
 export interface PlannedIntent {
   kind: IntentKind;
@@ -681,6 +739,9 @@ const CONCEPTS: Array<[string, RegExp, string, string]> = [
   ['drip', /تنقيط|drip/i,
     'الري بالتنقيط بيوصل المياه نقطة نقطة جنب النبات بدل غمر الأرض كلها، فبيقلل الهدر غالبًا لكنه محتاج شبكة وصيانة.',
     'Drip irrigation delivers water drop by drop beside the plant instead of flooding the whole field, usually wasting less but needing a network and upkeep.'],
+  ['compaction_fix', /انضغاط|طبقة صماء|compaction|hardpan/i,
+    'علاج الانضغاط يبدأ بالتأكد: افحص عمق الطبقة المضغوطة في الأرض الأول، لأن التفتيت العميق بلا فحص ممكن يضر. عمومًا: متشتغلش والأرض مبلولة زيادة، قلّل مرور المعدات الثقيلة، وزوّد مادة عضوية/غطاء نباتي مع الوقت. دي إرشادات عامة مش وصفة لحقلّك — العمق والرطوبة عندك غير متاحين هنا.',
+    'Fixing compaction starts with checking: confirm the compacted layer depth in the ground first, because deep loosening without a check can harm. Generally: avoid working very wet soil, reduce heavy machinery passes, and build organic matter/cover over time. This is general guidance, not a prescription for your field — your depth and moisture are unavailable here.'],
   ['topsis', /topsis|دورة زراعية/i,
     'الدورة الزراعية ترتيب محاصيل على مواسم متتالية عشان التربة والمياه والمخاطر يتوازنوا؛ الربح غير متاح بلا سعرك وتكلفتك ومحصولك. ترتيب التطبيق تقدير نموذج من مدخلاتك، مش وعد بنتيجة.',
     'A crop rotation sequences crops across seasons to balance soil, water, and risk; profit is unavailable without your price, cost, and yield. The app ordering is a model estimate from your inputs, not a promised outcome.'],
@@ -829,8 +890,21 @@ export function classifyIntents(
     }
   }
 
-  // 6) Rotation plan.
-  const rotationAt = at(/دورة زراعية|خطة زراعية|rotation|أزرع ايه|ازرع ايه|أزرع إيه/);
+  // 5b) Market prices are not connected: say so, never route a price
+  // question into crop guidance just because a crop was named (r12).
+  if (/سعر|أسعار|price|prices|market/.test(q) && !/ربح|تكلفة|profit|cost/.test(q)) {
+    return [{ kind: 'market', at: 0 }];
+  }
+
+  // 5c) «How do I fix compaction?» is a how-to, not a soil-facts dump.
+  if (/(أعالج|اعالج|علاج|أصلح|اصلح|fix|treat|حل مشكلة)/.test(q) &&
+      /انضغاط|طبقة صماء|compaction|hardpan/.test(q)) {
+    push({ kind: 'concept', concept: 'compaction_fix', at: 0 });
+    return intents;
+  }
+
+  // 6) Rotation plan (natural phrasings included, r12).
+  const rotationAt = at(/دورة زراعية|بدائل الدورة|الدورة بعد|بعد محصولي|أزرع بعد|ازرع بعد|خطة زراعية|rotation|أزرع ايه|ازرع ايه|أزرع إيه/);
   if (rotationAt >= 0 && !CONCEPT_ASK_RE.test(q)) {
     const goal = /توفير (مياه|ماء)|water saving|save water/.test(q)
       ? 'water_saving'
@@ -845,13 +919,25 @@ export function classifyIntents(
   // 7) Irrigation BEFORE any generic «امتى/ميعاد» reading (the defect).
   const irrigationAt = at(IRRIGATION_RE);
   const followUpWhen = /^\s*(طب\s*)?(و)?(امتى|إمتى|متى)\s*[؟?]?\s*$/.test(q);
+  // «Should I irrigate today?» with a real field location runs the live
+  // field-data path (same decision as the dashboard); the moisture-input
+  // calculator only runs when real moisture inputs were passed, or when
+  // there is no location to fetch live data for (r12: the quick prompt
+  // used to dead-end on missing theta despite known coordinates).
+  const hasCoords = num(context.lat) !== null && num(context.lon) !== null;
+  const hasTheta = num(context.thetaCurrent) !== null;
+  const irrigationTool = hasCoords && !hasTheta
+    ? 'fetch_nasa_drought_telemetry'
+    : 'get_smart_irrigation_prescription';
   if (irrigationAt >= 0 && !intents.some((i) => i.kind === 'update_confirm_request' && /ري/.test(q) && irrigationAt > updateAt && !/[؟?]/.test(q))) {
     push({
-      kind: 'irrigation', tool: 'get_smart_irrigation_prescription', crop, at: irrigationAt,
-      args: { ...(str(context.irrigationType) ? { irrigation_type: context.irrigationType } : {}) },
+      kind: 'irrigation', tool: irrigationTool, crop, at: irrigationAt,
+      args: irrigationTool === 'fetch_nasa_drought_telemetry'
+        ? { include_14day_forecast: false }
+        : { ...(str(context.irrigationType) ? { irrigation_type: context.irrigationType } : {}) },
     });
   } else if (followUpWhen && lastUserTopic(history) === 'irrigation') {
-    push({ kind: 'irrigation', tool: 'get_smart_irrigation_prescription', crop, at: 0, args: {} });
+    push({ kind: 'irrigation', tool: irrigationTool, crop, at: 0, args: {} });
   }
 
   // 8) Per-crop guidance topics. Planting requires an explicit planting
@@ -911,7 +997,7 @@ export function classifyIntents(
   if ((telemetryAt >= 0 || (moistureAt >= 0 && !CONCEPT_ASK_RE.test(q))) && !intents.some((i) => i.kind === 'irrigation')) {
     push({ kind: 'telemetry', tool: 'fetch_nasa_drought_telemetry', args: { include_14day_forecast: false }, at: telemetryAt >= 0 ? telemetryAt : moistureAt });
   }
-  const statusAt = at(/حالة الحقل|بيانات الحقل|ملخص الحقل|field status|field data|summary/);
+  const statusAt = at(/حالة الحقل|حالة حقل|الحقل عامل|أخبار الحقل|اخبار الحقل|بيانات الحقل|بيانات حقل|ملخص الحقل|ملخص حقل|field status|field data|how is my field|how's my field|my field doing|summary/);
   if (statusAt >= 0) push({ kind: 'field_status', at: statusAt });
   const soilAt = at(/تربة|ملوحة|صماء|انضغاط|soil|salinity|hardpan/);
   if (soilAt >= 0 && !CONCEPT_ASK_RE.test(q) && !intents.some((i) => i.kind === 'crop_trial' || i.kind === 'update_confirm_request')) {
@@ -1043,8 +1129,8 @@ export async function deterministicReply(opts: {
             ? `${cleanVisible(summary, lang)}\nالمصدر: بيانات التطبيق · التاريخ: غير متاح`
             : `${cleanVisible(summary, lang)}\nSource: app data · date: unavailable`
           : ar
-            ? 'الطقس غير متاح هنا — افتح بطاقة الطقس في التطبيق.'
-            : 'Weather unavailable here — open the weather card in the app.');
+            ? 'طقس اليوم غير متاح في الشات دلوقتي. شوف [بطاقة الطقس والرش في الرادار](/dashboard) — قرار الرش بيتوقف على الرياح والمطر المتوقع، ودول غير متاحين هنا فمش هخمن.'
+            : 'Today\'s weather is unavailable in chat right now. See the [weather & spray card on the Radar](/dashboard) — spraying depends on wind and expected rain, which are unavailable here, so I will not guess.');
         break;
       }
       case 'field_status': {
@@ -1064,23 +1150,26 @@ export async function deterministicReply(opts: {
         const salinity = str(ctx.salinityRiskLevel);
         const ec = num(ctx.ecSalinity);
         sections.push([
-          ar ? `• التربة: ${soilType ? `**${soilType}**` : 'غير متاح'}` : `• Soil: ${soilType ? `**${soilType}**` : 'unavailable'}`,
+          ar ? `• التربة: ${soilType ? `**${enumLabel(soilType, lang)}**` : 'غير متاح'}` : `• Soil: ${soilType ? `**${enumLabel(soilType, lang)}**` : 'unavailable'}`,
           ar
-            ? `• الملوحة: ${salinity ? `**${salinity}**` : 'غير متاح'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'غير متاح (محتاج قياس عينة)'}`
-            : `• Salinity: ${salinity ? `**${salinity}**` : 'unavailable'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'unavailable (needs a sample measurement)'}`,
+            ? `• الملوحة: ${salinity ? `**${enumLabel(salinity, lang)}**` : 'غير متاح'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'غير متاح (محتاج قياس عينة)'}`
+            : `• Salinity: ${salinity ? `**${enumLabel(salinity, lang)}**` : 'unavailable'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'unavailable (needs a sample measurement)'}`,
           ar
             ? `• الطبقة الصماء: ${typeof ctx.hardpanDetected === 'boolean' ? (ctx.hardpanDetected ? 'مشتبه بها (إجاباتك) — بلا عمق مقاس' : 'غير مشتبه بها (إجاباتك)') : 'غير متاح'}`
             : `• Hardpan: ${typeof ctx.hardpanDetected === 'boolean' ? (ctx.hardpanDetected ? 'suspected (your answers) — no measured depth' : 'not suspected (your answers)') : 'unavailable'}`,
         ].join('\n'));
         break;
       }
-      case 'unknown': {
-        const { unavailable } = fieldFacts(ctx, lang);
+      case 'market':
         sections.push(ar
-          ? `غير متاح — لن أخمن.\n${CAPABILITIES_AR}${unavailable.length ? `\nناقص: ${unavailable.join('، ')}.` : ''}`
-          : `Unavailable — no guessing.\n${CAPABILITIES_EN}${unavailable.length ? `\nMissing: ${unavailable.join(', ')}.` : ''}`);
+          ? 'أسعار السوق غير متصلة هنا، فالسعر غير متاح ومش هخمنه. أقدر أحسب ربحك من سعرك وتكلفتك ومحصولك لو دخلتهم في [الدورة الزراعية](/rotation).'
+          : 'Market prices are not connected here, so the price is unavailable and I will not guess it. I can compute profit from your own price, cost, and yield in [Crop rotation](/rotation).');
         break;
-      }
+      case 'unknown':
+        sections.push(ar
+          ? `مش فاهم السؤال ده كفاية عشان أجاوب من غير تخمين.\n${CAPABILITIES_AR}`
+          : `I do not understand that well enough to answer without guessing.\n${CAPABILITIES_EN}`);
+        break;
       default:
         // Tool-backed intents: what_if, rotation, irrigation, guidance,
         // explain_crop, crop_trial, field_score, field_history, telemetry,
@@ -1108,4 +1197,57 @@ export async function deterministicReply(opts: {
     intents: plan.map((p) => p.kind),
     invokedTools,
   };
+}
+
+/**
+ * Human rows for the tool badge details (r12): label/value pairs in the
+ * reply language. Raw JSON, English reason codes, meta/generatedAt and
+ * duplicated error objects never reach the farmer. Unknown keys are
+ * skipped rather than dumped; nested objects flatten one level.
+ */
+export function humanizeToolDetails(
+  tool: ToolResultLike,
+  lang: ChatLang
+): Array<{ label: string; value: string }> {
+  const ar = lang === 'ar';
+  const rows: Array<{ label: string; value: string }> = [];
+  const seen = new Set<string>();
+  const pushRow = (key: string, value: unknown) => {
+    if (rows.length >= 8 || seen.has(key)) return;
+    const label = FIELD_LABEL[key]?.[ar ? 0 : 1];
+    if (!label) return; // unknown key: skip, never dump raw codes
+    if (value === null || value === undefined) {
+      if (UNAVAILABLE_SKIP.has(key)) return;
+      seen.add(key);
+      rows.push({ label, value: ar ? 'غير متاح' : 'unavailable' });
+      return;
+    }
+    seen.add(key);
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      rows.push({ label, value: `${fmtDisplayNum(value)}${/Percent$/.test(key) ? '%' : ''}` });
+    } else if (typeof value === 'boolean') {
+      rows.push({ label, value: value ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no' });
+    } else if (typeof value === 'string' && value.trim()) {
+      const enumText = ENUM_VALUE_LABEL[value.trim()]?.[ar ? 0 : 1];
+      rows.push({ label, value: cleanVisible(enumText ?? enumLabel(value, lang), lang) });
+    }
+  };
+  const out = tool.output && typeof tool.output === 'object' ? tool.output : {};
+  const keys = Object.keys(out).sort((a, b) => {
+    const rank = (k: string) => {
+      const i = ROW_PRIORITY.indexOf(k);
+      return i === -1 ? ROW_PRIORITY.length : i;
+    };
+    return rank(a) - rank(b);
+  });
+  for (const k of keys) {
+    if (SKIP_KEYS.has(k)) continue;
+    const v = (out as Record<string, unknown>)[k];
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [nk, nv] of Object.entries(v as Record<string, unknown>)) pushRow(nk, nv);
+    } else {
+      pushRow(k, v);
+    }
+  }
+  return rows;
 }
