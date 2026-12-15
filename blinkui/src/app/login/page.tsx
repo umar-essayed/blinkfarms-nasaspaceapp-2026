@@ -527,6 +527,17 @@ function LoginForm() {
             )}
           </div>
 
+          {!isRegisterMode && (
+            <div className="flex justify-end">
+              <Link
+                href="/forgot-password"
+                className="inline-flex items-center min-h-[44px] px-2 -me-2 text-xs font-bold text-[#576855] hover:text-[#243023] underline underline-offset-4"
+              >
+                {ar ? 'نسيت كلمة المرور؟' : 'Forgot your password?'}
+              </Link>
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={busy}

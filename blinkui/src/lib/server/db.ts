@@ -307,6 +307,32 @@ const MIGRATIONS: Array<{ version: number; name: string; statements: (kind: DbKi
       'CREATE INDEX IF NOT EXISTS idx_idempotency_expiry ON idempotency_keys(expires_at)',
     ],
   },
+  {
+    // Password-reset tokens (r13). Only sha256(token) is stored — the raw
+    // token exists solely in the emailed link, exactly like session ids.
+    // Short-lived (30 min, see passwordReset.ts), single-use (used_at),
+    // and a fresh request deletes the user's earlier tokens, so at most
+    // one live token per account exists at any moment.
+    version: 5,
+    name: 'password_reset_tokens',
+    statements: (kind) => [
+      createTableSql(
+        kind,
+        'password_reset_tokens',
+        [
+          { name: 'token_hash', type: 'text', constraints: 'PRIMARY KEY' },
+          { name: 'user_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'created_at', type: 'text', constraints: 'NOT NULL' },
+          { name: 'expires_at', type: 'text', constraints: 'NOT NULL' },
+          // NULL until consumed; a consumed row is kept so reuse is
+          // rejected as used, not mistaken for a fresh token.
+          { name: 'used_at', type: 'text' },
+        ],
+        ['FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE']
+      ),
+      'CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id)',
+    ],
+  },
 ];
 
 async function runMigrations(db: Db): Promise<void> {

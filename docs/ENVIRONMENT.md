@@ -54,6 +54,10 @@
 | `NASA_API_KEY` (في كود الواجهة) | **لا تعتمد عليه** | — | كود العميل لا يقرأ متغيرات خادمية؛ وجوده مضلل |
 | `BLINKFARMS_ALLOW_PUBLIC_PROXIES` | اختياري، الافتراضي مقفول | لا | `1` يفتح بروكسيات البيانات (decision/telemetry/simulate/live-data/weather/gis) بلا جلسة لديمو عام — قرار مشغّل صريح، لا تضبطه في الإنتاج بلا قصد. البلاطات عامة دائمًا بمعدل على cache-miss |
 | `BLINKFARMS_REQUIRE_AUTH` | اختياري | لا | `1` يفرض توكنًا صالحًا على `/api/chat` و`/api/voice/transcribe` حتى بلا جلسة داخلية |
+| `RESEND_API_KEY` + `MAIL_FROM` | لاستعادة كلمة المرور بالبريد | الأول **نعم، خادمي فقط** | مزود Resend عبر HTTPS. بديله SMTP أدناه؛ Resend يكسب لو الاثنان مضبوطان. بلا أي مزود: صفحة `/forgot-password` تقول صراحة إن الإرسال غير مهيأ، ورد الطلب لا يكشف وجود الحساب أبدًا |
+| `SMTP_HOST` (+ `SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_SECURE`/`SMTP_STARTTLS`) + `MAIL_FROM` | بديل Resend | `SMTP_PASS` **نعم** | عميل SMTP مدمج بلا اعتماد جديد: STARTTLS على منافذ الإرسال (587 افتراضيًا، 465 مع `SMTP_SECURE=1`)، و`SMTP_STARTTLS=0` لمرحّل محلي موثوق فقط |
+| `APP_BASE_URL` | **مطلوب في الإنتاج** مع البريد | لا | الأصل العام داخل رابط الاستعادة المُرسل. بدونه يُشتق الرابط من Host الطلب القابل للتزوير |
+| `BLINKFARMS_DEV_RESET_LINK_LOG` | تطوير محلي فقط | لا | `1` يطبع رابط الاستعادة في سجل الخادم لإثبات الرحلة بلا مزود بريد؛ يُتجاهل تمامًا عند `NODE_ENV=production`. لا تضبطه في الإنتاج |
 
 ## سطح المكتب (desktop_visualizer)
 
