@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   if (!email || !password) {
     return NextResponse.json(
       { success: false, error: 'invalid_email_or_password',
-        message: 'A valid email and a password of at least 8 characters are required.' },
+        message: 'Valid email + password (8+ chars) required.' },
       { status: 400 });
   }
   await recordAttempt('register_ip', ip);

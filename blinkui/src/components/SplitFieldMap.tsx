@@ -443,8 +443,8 @@ export default function SplitFieldMap({
     return (
       <div className="flex min-h-[280px] w-full items-center justify-center rounded-3xl border border-red-300 bg-red-50 p-5 text-center text-sm font-bold text-red-800">
         {ar
-          ? 'إحداثيات الحقل غير صالحة (خط العرض بين -90 و90، وخط الطول بين -180 و180). صححها قبل عرض الخريطة.'
-          : 'Invalid field coordinates (latitude -90..90, longitude -180..180). Fix them before showing the map.'}
+          ? '⚠️ إحداثيات غير صالحة — صححها.'
+          : '⚠️ Invalid coordinates — fix them.'}
       </div>
     );
   }
@@ -452,19 +452,19 @@ export default function SplitFieldMap({
   const provenanceLabel =
     boundary.length < 3
       ? ar
-        ? 'لا توجد حدود مرسومة بعد'
-        : 'No boundary drawn yet'
+        ? 'لا حدود بعد'
+        : 'No boundary yet'
       : boundaryProvenance === 'user_drawn'
         ? ar
-          ? 'حدود رسمها المستخدم'
-          : 'User-drawn boundary'
+          ? '✏️ حدودك'
+          : '✏️ Your boundary'
         : boundaryProvenance === 'illustrative_sample'
           ? ar
-            ? 'مضلع عينة توضيحية — ليس حدودًا رسمية'
-            : 'Illustrative sample polygon — not official'
+            ? '📐 عينة توضيحية — ليست رسمية'
+            : '📐 Illustrative sample — not official'
           : ar
-            ? 'مضلع معروض بمصدر غير مؤكد — تحقق قبل الاعتماد'
-            : 'Polygon of unverified origin — verify before relying on it';
+            ? '⚠️ مصدر غير مؤكد — تحقق'
+            : '⚠️ Unverified origin — check first';
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="relative h-[400px] w-full select-none overflow-hidden rounded-3xl border border-[#384536]/15 bg-[#243023] shadow-md sm:h-[440px] lg:h-[480px]">
@@ -634,9 +634,7 @@ export default function SplitFieldMap({
           </div>
         </div>
         <p className="pointer-events-auto rounded-xl bg-black/55 px-2.5 py-1.5 text-[10px] font-semibold leading-relaxed text-white/95">
-          {ar
-            ? 'صور Esri World Imagery (Esri وMaxar وEarthstar Geographics) — تاريخ التقاط الصورة غير معروف، وليست صورة NASA أو Sentinel.'
-            : 'Esri World Imagery (Esri, Maxar, Earthstar Geographics) — capture date unknown; not NASA or Sentinel imagery.'}
+          {ar ? '🛰️ Esri World Imagery · تاريخ الصورة غير معروف' : '🛰️ Esri World Imagery · capture date unknown'}
         </p>
       </div>
     </div>
@@ -646,16 +644,14 @@ export default function SplitFieldMap({
 function draftErrorMessage(error: string, ar: boolean): string {
   switch (error) {
     case 'too_few_points':
-      return ar ? 'ارسم 3 نقاط على الأقل قبل الحفظ.' : 'Draw at least 3 points before saving.';
+      return ar ? 'ارسم 3 نقاط على الأقل.' : 'Draw at least 3 points.';
     case 'self_intersecting':
-      return ar
-        ? 'الحدود متقاطعة مع نفسها (شكل فراشة). رتّب النقاط حول محيط الأرض.'
-        : 'The boundary crosses itself (bow-tie). Order points around the perimeter.';
+      return ar ? '⚠️ الحدود متقاطعة — رتّب النقاط حول المحيط.' : '⚠️ Boundary crosses itself — reorder points.';
     case 'invalid_coordinate':
       return ar ? 'فيه نقطة بإحداثيات غير صالحة.' : 'A point has invalid coordinates.';
     case 'area_out_of_range':
-      return ar ? 'مساحة المضلع خارج نطاق معقول لحقل. راجع النقاط.' : 'Polygon area is outside a plausible field range. Check the points.';
+      return ar ? '⚠️ مساحة غير معقولة — راجع النقاط.' : '⚠️ Implausible area — check points.';
     default:
-      return ar ? 'مساحة المضلع صفر. حرّك النقاط لتكوين شكل حقيقي.' : 'Polygon area is zero. Move points to form a real shape.';
+      return ar ? '⚠️ المساحة صفر — حرّك النقاط.' : '⚠️ Zero area — move points.';
   }
 }

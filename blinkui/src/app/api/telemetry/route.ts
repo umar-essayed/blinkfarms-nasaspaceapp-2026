@@ -143,7 +143,7 @@ async function runTelemetry(request: Request, input: TelemetryInput) {
       {
         success: false,
         error: 'engine_unavailable',
-        message: 'The telemetry engine did not return a result. No fallback telemetry was substituted.',
+        message: 'Engine unavailable — no fallback substituted.',
       },
       { status: 502 }
     );
@@ -153,7 +153,7 @@ async function runTelemetry(request: Request, input: TelemetryInput) {
 export async function GET(request: Request) {
   if (isRateLimited(request)) {
     return NextResponse.json(
-      { success: false, error: 'rate_limited', message: 'Too many telemetry requests; retry in a minute.' },
+      { success: false, error: 'rate_limited', message: 'Too many requests — retry in a minute.' },
       { status: 429 }
     );
   }
@@ -178,14 +178,14 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (isRateLimited(request)) {
     return NextResponse.json(
-      { success: false, error: 'rate_limited', message: 'Too many telemetry requests; retry in a minute.' },
+      { success: false, error: 'rate_limited', message: 'Too many requests — retry in a minute.' },
       { status: 429 }
     );
   }
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > MAX_BODY_BYTES) {
     return NextResponse.json(
-      { success: false, error: 'payload_too_large', message: 'Request body exceeds the size limit.' },
+      { success: false, error: 'payload_too_large', message: 'Request too large.' },
       { status: 413 }
     );
   }

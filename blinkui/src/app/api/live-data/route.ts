@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   const source = searchParams.get('source');
   if (!lat || !lon || Number.isNaN(Number(lat)) || Number.isNaN(Number(lon))) {
     return NextResponse.json(
-      { success: false, error: 'Query parameters lat and lon (numeric) are required' },
+      { success: false, error: 'lat/lon required' },
       { status: 400 }
     );
   }
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
       {
         success: false,
         status: 'not_configured',
-        error: 'ENGINE_API_URL is not configured; live-data sources are unavailable',
+        error: 'Data sources unavailable',
       },
       { status: 503 }
     );
@@ -39,12 +39,12 @@ export async function GET(request: Request) {
       cache: 'no-store',
     });
     const body = await upstream.json().catch(() => null);
-    return NextResponse.json(body ?? { success: false, error: 'Engine returned non-JSON' }, {
+    return NextResponse.json(body ?? { success: false, error: 'Engine error' }, {
       status: upstream.status,
     });
   } catch (error: any) {
     return NextResponse.json(
-      { success: false, status: 'unavailable', error: `Engine unreachable: ${error.message}` },
+      { success: false, status: 'unavailable', error: 'Engine unreachable' },
       { status: 502 }
     );
   }

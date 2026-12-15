@@ -53,7 +53,7 @@ async function checkAuth(request: Request): Promise<{ ok: boolean; status?: numb
   }
   if (!supabaseUrl || !supabaseAnon) {
     return requireAuth
-      ? { ok: false, status: 503, error: 'Auth is required but not configured on the server' }
+      ? { ok: false, status: 503, error: 'Auth unavailable' }
       : { ok: true };
   }
   try {
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
   try {
     if (rateLimited(clientIp(request))) {
       return NextResponse.json(
-        { success: false, error: 'Rate limit exceeded. Please wait a minute and try again.' },
+        { success: false, error: 'Too many requests — retry in a minute.' },
         { status: 429, headers: { 'Retry-After': '60' } }
       );
     }
@@ -99,7 +99,7 @@ export async function POST(request: Request) {
     const file = formData.get('file');
     if (!file || !(file instanceof Blob)) {
       return NextResponse.json(
-        { success: false, error: 'Audio file is required in form-data field "file".' },
+        { success: false, error: 'Audio file required.' },
         { status: 400 }
       );
     }

@@ -143,7 +143,7 @@ export async function POST(request: Request) {
         success: false,
         error: 'google_auth_not_configured',
         message:
-          'Google sign-in is disabled: set GOOGLE_CLIENT_ID (and NEXT_PUBLIC_GOOGLE_CLIENT_ID to the same value).',
+          'Google sign-in unavailable.',
       },
       { status: 503 }
     );
@@ -163,7 +163,7 @@ export async function POST(request: Request) {
       {
         success: false,
         error: 'missing_credential',
-        message: 'A Google ID token credential is required.',
+        message: 'Google credential required.',
       },
       { status: 400 }
     );
@@ -181,7 +181,7 @@ export async function POST(request: Request) {
       {
         success: false,
         error: 'invalid_credential',
-        message: 'Google credential could not be verified.',
+        message: 'Google credential invalid.',
       },
       { status: 401 }
     );
@@ -200,7 +200,7 @@ export async function POST(request: Request) {
     success: true,
     user,
     sessionIssued: true,
-    message: 'Authenticated successfully with Google OAuth',
+    message: 'Signed in.',
   });
   for (const cookie of await createSession(request, dbUser.id)) {
     response.headers.append('Set-Cookie', cookie);

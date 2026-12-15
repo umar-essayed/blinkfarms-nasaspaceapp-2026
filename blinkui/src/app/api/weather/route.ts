@@ -21,7 +21,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: 'Query parameters lat and lon are required',
+        error: 'lat/lon required',
       },
       { status: 400 }
     );
@@ -53,7 +53,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: error.message || 'Failed to fetch NASA POWER observation',
+        error: 'Historical weather unavailable',
       },
       { status: 500 }
     );

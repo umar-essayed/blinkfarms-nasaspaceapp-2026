@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { ToolInvocation, Language } from '@/lib/types';
+import { cleanVisible } from '@/lib/ai/deterministicChat';
 
 interface ToolExecutionBadgeProps {
   tool: ToolInvocation;
@@ -29,18 +30,19 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
     }
   };
 
-  const label = lang === 'ar' ? tool.labelAr : tool.labelEn;
-  const summary = lang === 'ar' ? tool.summaryAr : tool.summaryEn;
+  const label = cleanVisible(lang === 'ar' ? tool.labelAr : tool.labelEn, lang);
+  const rawSummary = lang === 'ar' ? tool.summaryAr : tool.summaryEn;
+  const summary = rawSummary ? cleanVisible(rawSummary, lang) : rawSummary;
   // Honest status: success / not_available / error are visually distinct and
   // a failed or unavailable tool never looks like a successful execution.
   const status = (tool as any).status as string | undefined;
   const statusText =
     status === 'success'
-      ? lang === 'ar' ? 'تم التنفيذ' : 'executed'
+      ? lang === 'ar' ? '✅ تم' : '✅ done'
       : status === 'not_available'
-        ? lang === 'ar' ? 'غير متاح' : 'not available'
+        ? lang === 'ar' ? 'غير متاح' : 'unavailable'
         : status === 'error'
-          ? lang === 'ar' ? 'فشل التنفيذ' : 'failed'
+          ? lang === 'ar' ? '⚠️ فشل' : '⚠️ failed'
           : '';
   const statusClasses =
     status === 'success'
@@ -60,7 +62,7 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
             ? 'bg-[#384536] text-[#FAF7F2] border-[#384536] shadow-xs'
             : 'bg-[#EDE6D9] hover:bg-[#E2D8C6] text-[#384536] border-[#384536]/15'
         }`}
-        title={lang === 'ar' ? 'اضغط لعرض مدخلات ومخرجات الأداة' : 'Click to inspect tool telemetry'}
+        title={lang === 'ar' ? 'التفاصيل' : 'Details'}
       >
         <span className="text-xs" aria-hidden="true">{getToolIcon(tool.name)}</span>
         <span className="truncate">{label}</span>
@@ -89,7 +91,7 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
                 {lang === 'ar' ? 'المدخلات:' : 'Inputs:'}
               </span>
               <pre className="p-2 rounded-xl bg-white border border-[#384536]/10 text-[10px] font-mono overflow-x-auto text-[#243023]">
-                {JSON.stringify(tool.input, null, 2)}
+                {cleanVisible(JSON.stringify(tool.input, null, 2), lang)}
               </pre>
             </div>
           )}
@@ -100,7 +102,7 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
                 {lang === 'ar' ? 'المخرجات:' : 'Outputs:'}
               </span>
               <pre className="p-2 rounded-xl bg-white border border-[#384536]/10 text-[10px] font-mono overflow-x-auto text-[#243023]">
-                {JSON.stringify(tool.output, null, 2)}
+                {cleanVisible(JSON.stringify(tool.output, null, 2), lang)}
               </pre>
             </div>
           )}

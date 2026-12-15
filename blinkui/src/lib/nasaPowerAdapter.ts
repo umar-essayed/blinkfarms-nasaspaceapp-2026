@@ -35,11 +35,12 @@ interface PowerApiResponse {
   };
 }
 
-const POWER_SOURCE_NAME = 'NASA POWER';
-const POWER_SOURCE_PRODUCT = 'NASA POWER daily point (MERRA-2/GEOS assimilation)';
-const POWER_SOURCE_URL = 'https://power.larc.nasa.gov/';
+// Visible source labels are generic/descriptive only; the upstream
+// endpoint stays internal. Observation date + age carry the honesty.
+const POWER_SOURCE_NAME = 'طقس تاريخي';
+const POWER_SOURCE_PRODUCT = 'بيانات مناخية يومية (نموذج شبكي متأخر)';
 const POWER_LIMITATIONS =
-  'Delayed daily gridded assimilation (~50 km cell), not a live feed and not an in-field sensor; does not resolve field microclimate.';
+  '🕐 بيانات يومية شبكية متأخرة (~50km) — ليست قياسًا في الحقل.';
 /** Requested window ends this many days before the as-of date. */
 const REQUEST_LAG_DAYS = 2;
 const WINDOW_DAYS = 10;
@@ -139,7 +140,7 @@ export async function fetchNasaPowerDaily(
   }
   const url = `https://power.larc.nasa.gov/api/temporal/daily/point?${params.toString()}`;
 
-  let fallbackReason = 'NASA POWER endpoint unreachable or timed out';
+  let fallbackReason = 'مصدر الطقس التاريخي لا يرد';
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4500);
@@ -147,7 +148,7 @@ export async function fetchNasaPowerDaily(
     try {
       res = await fetch(url, {
         signal: controller.signal,
-        headers: { 'User-Agent': 'BlinkFarms-NASA-SpaceApps/2.1' },
+        headers: { 'User-Agent': 'BlinkFarms/2.1' },
         next: { revalidate: 21600 },
       } as RequestInit);
     } finally {
@@ -155,7 +156,7 @@ export async function fetchNasaPowerDaily(
     }
 
     if (!res.ok) {
-      fallbackReason = `NASA POWER endpoint returned HTTP ${res.status}`;
+      fallbackReason = `مصدر الطقس رجّع HTTP ${res.status}`;
     } else {
       const data: PowerApiResponse = await res.json();
       const parameters = data.properties?.parameter;
@@ -237,17 +238,16 @@ export async function fetchNasaPowerDaily(
             data_state: field.substituted ? 'DEGRADED' : 'DELAYED',
             source_name: POWER_SOURCE_NAME,
             source_product: POWER_SOURCE_PRODUCT,
-            source_url: POWER_SOURCE_URL,
             retrieved_at: retrievedAt,
             observation_time: isoDate,
             observation_age_days: observationAgeDays,
             latency_days: observationAgeDays,
-            spatial_resolution: '0.5° × 0.625° grid cell (~50km)',
-            temporal_resolution: 'Daily, published with multi-day latency',
+            spatial_resolution: 'شبكة ~50km',
+            temporal_resolution: 'يومي متأخر',
             quality_status: field.substituted ? 'provisional' : 'modeled_derived',
             processing_method: field.substituted
               ? `Substituted value: ${field.reason}`
-              : 'NASA POWER daily assimilation value as published',
+              : 'قيمة مناخية يومية كما نُشرت',
             limitations: POWER_LIMITATIONS,
             substituted: field.substituted,
             substitution_reason: field.reason,
@@ -257,7 +257,6 @@ export async function fetchNasaPowerDaily(
           const provenance: UnifiedProvenance = {
             source_name: POWER_SOURCE_NAME,
             source_product: POWER_SOURCE_PRODUCT,
-            source_url: POWER_SOURCE_URL,
             data_state: isDegraded ? 'DEGRADED' : 'DELAYED',
             quality_status: isDegraded ? 'provisional' : 'modeled_derived',
             observation_time: isoDate,
@@ -266,10 +265,10 @@ export async function fetchNasaPowerDaily(
             latency_days: observationAgeDays,
             is_degraded: isDegraded,
             degraded_reasons: degradedReasons,
-            spatial_resolution: '0.5° × 0.625° grid cell (~50km)',
-            temporal_resolution: 'Daily, published with multi-day latency',
+            spatial_resolution: 'شبكة ~50km',
+            temporal_resolution: 'يومي متأخر',
             processing_method:
-              'NASA POWER daily point assimilation values as published; substituted fields are flagged per-variable.',
+              'بيانات مناخية يومية كما نُشرت؛ المستبدَل موسوم لكل متغير.',
             limitations: POWER_LIMITATIONS,
           };
 
@@ -297,9 +296,9 @@ export async function fetchNasaPowerDaily(
           memoryCache.set(cacheKey, { timestamp: Date.now(), data: observation });
           return observation;
         }
-        fallbackReason = 'NASA POWER response contained no valid non-fill observation day';
+        fallbackReason = 'لا يوم رصد صالح في رد مصدر الطقس';
       } else {
-        fallbackReason = 'NASA POWER response had an unexpected payload structure';
+        fallbackReason = 'رد مصدر الطقس غير متوقع';
       }
     }
   } catch (_e) {
@@ -333,24 +332,23 @@ function generateLocalEstimateFallback(
   const retrievedAt = new Date().toISOString();
   const todayStr = retrievedAt.split('T')[0];
   const limitations =
-    `Local latitude/season formula estimate because ${reason}. ` +
-    'No external observation was fetched; this is not NASA data, not climatology data, and not a measurement. Uncertainty is not quantified.';
+    `📐 تقدير محلي — ${reason}. لا رصد خارجي، وليس قياسًا.`;
 
   const createEstRecord = (val: number, unit: string, variable: string): ProvenanceRecord<number> => ({
     value: Number(val.toFixed(2)),
     unit,
     variable,
     data_state: 'ESTIMATED',
-    source_name: 'BlinkFarms local estimate',
-    source_product: 'Local latitude/season estimate (no observation fetched)',
+    source_name: 'تقدير محلي',
+    source_product: 'تقدير خط عرض/موسم (بلا رصد)',
     retrieved_at: retrievedAt,
     observation_time: `${todayStr} (estimate date; no observation)`,
     observation_age_days: null,
     latency_days: null,
-    spatial_resolution: 'Latitude band only',
-    temporal_resolution: 'Seasonal local estimate',
+    spatial_resolution: 'نطاق خط عرض فقط',
+    temporal_resolution: 'تقدير موسمي محلي',
     quality_status: 'estimated_local',
-    processing_method: 'Latitude/season formula in nasaPowerAdapter.ts',
+    processing_method: 'معادلة خط عرض/موسم محلية',
     uncertainty_description: 'Not quantified',
     limitations,
     substituted: true,
@@ -359,8 +357,8 @@ function generateLocalEstimateFallback(
   });
 
   const provenance: UnifiedProvenance = {
-    source_name: 'BlinkFarms local estimate',
-    source_product: 'Local latitude/season estimate (no observation fetched)',
+    source_name: 'تقدير محلي',
+    source_product: 'تقدير خط عرض/موسم (بلا رصد)',
     data_state: 'ESTIMATED',
     quality_status: 'estimated_local',
     observation_time: null,
@@ -369,9 +367,9 @@ function generateLocalEstimateFallback(
     latency_days: null,
     is_degraded: true,
     degraded_reasons: [reason],
-    spatial_resolution: 'Latitude band only',
-    temporal_resolution: 'Seasonal local estimate',
-    processing_method: 'Latitude/season formula in nasaPowerAdapter.ts',
+    spatial_resolution: 'نطاق خط عرض فقط',
+    temporal_resolution: 'تقدير موسمي محلي',
+    processing_method: 'معادلة خط عرض/موسم محلية',
     uncertainty_description: 'Not quantified',
     limitations,
   };
