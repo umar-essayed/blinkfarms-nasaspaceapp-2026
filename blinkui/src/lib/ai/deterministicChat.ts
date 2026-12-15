@@ -303,22 +303,39 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
   return cleanVisible(lines.join('\n'), lang);
 }
 
-/** Available vs unavailable field facts, exactly as passed by the app. */
-export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { available: string[]; unavailable: string[] } {
+/**
+ * Available vs unavailable field facts, exactly as passed by the app.
+ * Round 10 display only: same values, same «غير متاح» set, same
+ * warnings — grouped under short headings with short labels so the
+ * reply scans line by line instead of one dense block. `available`
+ * carries the grouped display lines; `unavailable` stays the flat
+ * label list (other replies join it), `unavailableByGroup` is the
+ * same labels grouped one short line per group.
+ */
+export function fieldFacts(
+  ctx: Record<string, any>,
+  lang: ChatLang
+): { available: string[]; unavailable: string[]; unavailableByGroup: string[] } {
   const ar = lang === 'ar';
-  const available: string[] = [];
-  const unavailable: string[] = [];
-  const add = (labelAr: string, labelEn: string, value: string | null) => {
-    const label = ar ? labelAr : labelEn;
-    if (value !== null) available.push(`• ${label}: **${value}**`);
-    else unavailable.push(label);
+  type Entry = { group: number; label: string; value: string | null };
+  const entries: Entry[] = [];
+  const add = (group: number, labelAr: string, labelEn: string, value: string | null) => {
+    entries.push({ group, label: ar ? labelAr : labelEn, value });
   };
+  const GROUPS: Array<[string, string]> = [
+    ['الحقل', 'Field'],
+    ['المحصول', 'Crop'],
+    ['التربة والري', 'Soil & irrigation'],
+    ['الطقس والمؤشرات', 'Weather & indices'],
+  ];
   const lat = num(ctx.lat);
   const lon = num(ctx.lon);
-  add('اسم الحقل', 'Field name', str(ctx.fieldName));
-  add('المساحة (فدان)', 'Area (feddans)',
-    num(ctx.areaFeddan) !== null && ctx.areaFeddan > 0 ? fmtDisplayNum(ctx.areaFeddan) : null);
-  add('إحداثيات الحقل', 'Field coordinates',
+  add(0, 'الاسم', 'Name', str(ctx.fieldName));
+  add(0, 'المساحة', 'Area',
+    num(ctx.areaFeddan) !== null && ctx.areaFeddan > 0
+      ? `${fmtDisplayNum(ctx.areaFeddan)} ${ar ? 'فدان' : 'feddans'}`
+      : null);
+  add(0, 'الإحداثيات', 'Coordinates',
     lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
       ? ar ? 'متاحة' : 'available'
       : null);
@@ -338,39 +355,59 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
     mango: ['مانجو', 'Mango'], banana: ['موز', 'Banana'],
   };
   const cropId = str(ctx.currentCropId);
-  add('المحصول الحالي', 'Current crop',
+  add(1, 'المحصول الحالي', 'Current crop',
     cropId ? (CROP_LABEL[cropId]?.[ar ? 0 : 1] ?? cropId) : null);
   const plantingDate = str(ctx.plantingDate);
   const dap = plantingDate && /^\d{4}-\d{2}-\d{2}$/.test(plantingDate)
     ? Math.floor((Date.now() - new Date(`${plantingDate}T00:00:00Z`).getTime()) / 86_400_000)
     : null;
-  add('تاريخ الزراعة', 'Planting date',
+  add(1, 'تاريخ الزراعة', 'Planting date',
     plantingDate && dap !== null && dap >= 0
       ? ar ? `${plantingDate} (منذ ${dap} يوم)` : `${plantingDate} (${dap} days ago)`
       : null);
-  add('المحصول السابق', 'Previous crop', str(ctx.previousCrop));
-  add('نوع التربة', 'Soil type', str(ctx.soilType));
-  add('مستوى الملوحة المسجل', 'Recorded salinity level', str(ctx.salinityRiskLevel));
-  add('الملوحة المقاسة EC (dS/m)', 'Measured salinity EC (dS/m)',
+  add(1, 'المحصول السابق', 'Previous crop', str(ctx.previousCrop));
+  add(2, 'نوع التربة', 'Soil type', str(ctx.soilType));
+  add(2, 'الملوحة المسجلة', 'Recorded salinity', str(ctx.salinityRiskLevel));
+  add(2, 'EC مقاسة (dS/m)', 'Measured EC (dS/m)',
     num(ctx.ecSalinity) !== null && ctx.ecSalinity >= 0 && ctx.ecSalinity <= 30
       ? fmtDisplayNum(ctx.ecSalinity) : null);
-  add('نظام الري', 'Irrigation system', str(ctx.irrigationType));
-  add('طبقة صماء (من إجاباتك)', 'Hardpan (your answers)',
+  add(2, 'نظام الري', 'Irrigation', str(ctx.irrigationType));
+  add(2, 'طبقة صماء (إجاباتك)', 'Hardpan (your answers)',
     typeof ctx.hardpanDetected === 'boolean'
       ? ctx.hardpanDetected ? (ar ? 'مشتبه بها' : 'suspected') : ar ? 'غير مشتبه بها' : 'not suspected'
       : null);
-  add('ملخص الطقس', 'Weather summary', str(ctx.weatherSummary) ? cleanVisible(str(ctx.weatherSummary)!, lang) : null);
-  add('رطوبة التربة الحالية (θ)', 'Current soil moisture (θ)',
+  add(3, 'الطقس', 'Weather', str(ctx.weatherSummary) ? cleanVisible(str(ctx.weatherSummary)!, lang) : null);
+  add(3, 'رطوبة التربة θ', 'Soil moisture θ',
     num(ctx.thetaCurrent) !== null && ctx.thetaCurrent >= 0 && ctx.thetaCurrent <= 0.8
       ? fmtDisplayNum(ctx.thetaCurrent) : null);
-  add('مؤشر خضرة النبات NDVI (أعلى = أخضر أكثر)', 'Greenness index NDVI (higher = greener)',
+  add(3, 'NDVI (أعلى = أخضر أكثر)', 'NDVI (higher = greener)',
     num(ctx.currentNDVI) !== null && ctx.currentNDVI >= -1 && ctx.currentNDVI <= 1
       ? fmtDisplayNum(ctx.currentNDVI) : null);
-  add('مؤشر إجهاد العطش ESI (أقل = عطشان أكثر)', 'Stress index ESI (lower = thirstier)',
+  add(3, 'ESI (أقل = عطشان أكثر)', 'ESI (lower = thirstier)',
     num(ctx.currentESI) !== null && ctx.currentESI >= 0 && ctx.currentESI <= 1
       ? fmtDisplayNum(ctx.currentESI) : null);
-  add('فرق حرارة الغطاء (°C)', 'Canopy temp anomaly (°C)', num(ctx.canopyTempAnomalyC) !== null ? fmtDisplayNum(ctx.canopyTempAnomalyC) : null);
-  return { available, unavailable };
+  add(3, 'فرق حرارة الغطاء (°C)', 'Canopy anomaly (°C)', num(ctx.canopyTempAnomalyC) !== null ? fmtDisplayNum(ctx.canopyTempAnomalyC) : null);
+
+  const available: string[] = [];
+  const unavailableByGroup: string[] = [];
+  GROUPS.forEach(([gAr, gEn], gi) => {
+    const inGroup = entries.filter((e) => e.group === gi);
+    const shown = inGroup.filter((e) => e.value !== null);
+    if (shown.length) {
+      available.push(`**${ar ? gAr : gEn}**`);
+      for (const e of shown) available.push(`• ${e.label}: **${e.value}**`);
+    }
+    const missing = inGroup.filter((e) => e.value === null).map((e) => e.label);
+    // Two labels per short line max — never one dense unavailable line.
+    for (let i = 0; i < missing.length; i += 2) {
+      const pair = missing.slice(i, i + 2).join(ar ? '، ' : ', ');
+      unavailableByGroup.push(
+        i === 0 ? `• ${ar ? gAr : gEn}: ${pair}` : `• ${pair}`
+      );
+    }
+  });
+  const unavailable = entries.filter((e) => e.value === null).map((e) => e.label);
+  return { available, unavailable, unavailableByGroup };
 }
 
 export function disclosureFooter(lang: ChatLang, disclosure: DeterministicDisclosure): string {
@@ -853,11 +890,13 @@ export async function deterministicReply(opts: {
         break;
       }
       case 'field_status': {
-        const { available, unavailable } = fieldFacts(ctx, lang);
+        const { available, unavailableByGroup } = fieldFacts(ctx, lang);
         const parts = [ar ? 'بيانات الحقل:' : 'Field data:'];
         parts.push(available.length ? available.join('\n') : ar ? '• لا بيانات بعد.' : '• No data yet.');
-        if (unavailable.length) {
-          parts.push(ar ? `غير متاح: ${unavailable.join('، ')}.` : `Unavailable: ${unavailable.join(', ')}.`);
+        if (unavailableByGroup.length) {
+          parts.push(
+            [ar ? 'غير متاح:' : 'Unavailable:', ...unavailableByGroup].join('\n')
+          );
         }
         sections.push(parts.join('\n'));
         break;

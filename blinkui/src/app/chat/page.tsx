@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import { GlobeIcon, LeafIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
+import { LeafIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, UserIcon, VolumeIcon, XIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import ToolExecutionBadge from '@/components/ToolExecutionBadge';
@@ -600,21 +600,6 @@ export default function DedicatedChatPage() {
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [inputText]);
 
-  const toggleLang = () => {
-    const nextLang = lang === 'ar' ? 'en' : 'ar';
-    setLang(nextLang);
-    localStorage.setItem('blinkfarms_lang', nextLang);
-    document.documentElement.lang = nextLang;
-    document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
-
-    if (field.source === 'sample') {
-      const preset = DEMO_FIELDS.find((f) => sampleFieldKey(f.id) === field.key);
-      if (preset) {
-        setField((prev) => ({ ...prev, name: nextLang === 'en' ? preset.nameEn : preset.nameAr }));
-      }
-    }
-  };
-
   const handleDeleteSession = (sessionIdToDelete: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const remaining = sessionsRef.current.filter((x) => x.id !== sessionIdToDelete);
@@ -1099,15 +1084,15 @@ export default function DedicatedChatPage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={toggleLang}
-              aria-label={lang === 'ar' ? 'Switch to English' : 'التبديل للعربية'}
-              title={lang === 'ar' ? 'English' : 'عربي'}
-              className="inline-flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] text-xs font-bold px-2.5 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] active:scale-95 transition-all"
+            {/* One profile icon: language/settings/account/usage on /profile */}
+            <Link
+              href="/profile"
+              aria-label={lang === 'ar' ? 'حسابي' : 'Profile'}
+              title={lang === 'ar' ? 'حسابي' : 'Profile'}
+              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] active:scale-95 transition-all"
             >
-              <GlobeIcon className="w-4 h-4" />
-              <span dir={lang === 'ar' ? 'ltr' : 'rtl'}>{lang === 'ar' ? 'EN' : 'ع'}</span>
-            </button>
+              <UserIcon className="w-5 h-5" />
+            </Link>
             <Link
               href="/dashboard"
               className="text-xs font-bold rounded-full bg-[#EDE6D9] text-[#576855] hover:bg-[#384536] hover:text-white active:scale-95 transition-all flex items-center justify-center w-11 h-11"

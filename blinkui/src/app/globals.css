@@ -586,8 +586,8 @@ a.bf-chip:hover {
 
 /*
  * ---------- App chrome: the original top bar + mobile bottom nav ----------
- * d8cfd16 had NO sidebar: a sticky cream/85 blur-2xl header (logo +
- * name, segmented pill nav on md+, forest language pill) and, on
+ * Round 10: header = brand + icon-only pill nav (md+) + ONE profile
+ * icon; language/settings/account/usage live on /profile. On
  * mobile, a fixed #FAF7F2/95 bottom nav whose active item is forest
  * text on forest/10, rounded-2xl. Restored verbatim in composition.
  * .bf-mobile-header* / .bf-sidebar* names stay as aliases so nothing
@@ -705,9 +705,10 @@ a.bf-chip:hover {
 .bf-nav-item {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  justify-content: center;
   min-height: var(--bf-touch);
-  padding: 0.375rem 0.75rem; /* px-3 py-1.5 */
+  min-width: var(--bf-touch);
+  padding: 0.375rem; /* icon-only (round 10): label in aria-label/title */
   border-radius: var(--bf-radius-sm);
   color: var(--text-secondary);
   text-decoration: none;
@@ -730,31 +731,35 @@ a.bf-chip:hover {
   font-weight: 800;
   box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
 }
-/* Language pill: the original forest header button */
-.bf-lang-btn {
+/* Profile icon: the header's single account entry point (round 10).
+   Language/settings/account/usage live on /profile. */
+.bf-profile-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.25rem;
   min-height: var(--bf-touch);
   min-width: var(--bf-touch);
-  padding: 0.375rem 0.625rem;
-  border-radius: var(--bf-radius);
-  background: var(--forest-ruin);
-  color: var(--cream-on-forest);
-  border: none;
-  font-size: 0.75rem;
-  font-weight: 700;
+  padding: 0.375rem;
+  border-radius: 999px;
+  background: var(--cream-track);
+  color: var(--text-primary);
+  border: 1px solid var(--forest-ink-10);
   cursor: pointer;
+  text-decoration: none;
   box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   transition: all 0.15s ease;
   flex-shrink: 0;
 }
-.bf-lang-btn:hover {
-  background: var(--forest-deep);
+.bf-profile-btn:hover {
+  background: var(--forest-ruin);
+  color: var(--cream-on-forest);
 }
-.bf-lang-btn:active {
+.bf-profile-btn:active {
   transform: scale(0.95);
+}
+.bf-profile-btn[aria-current='page'] {
+  background: var(--forest-ruin);
+  color: var(--cream-on-forest);
 }
 /* Mobile bottom nav: original fixed cream bar, active = forest/10 pill */
 .bf-bottomnav {

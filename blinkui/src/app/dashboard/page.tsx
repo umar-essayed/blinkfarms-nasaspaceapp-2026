@@ -40,19 +40,15 @@ import {
   setupChecklist,
 } from '@/lib/flow';
 import { accountApi } from '@/lib/accountClient';
-import { clearChatLocalData, ownerScopeKey } from '@/lib/chatScope';
 import { PageLoading } from '@/components/AppNav';
-import { supabase } from '@/lib/supabaseClient';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
-import ProfileModal from '@/components/ProfileModal';
 import { UserProfile } from '@/components/AuthGateway';
 import CropRotationPlanner from '@/components/CropRotationPlanner';
 import LiveDataList from '@/components/LiveDataList';
 import FarmerMorningVitals from '@/components/FarmerMorningVitals';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
 import {
-  GlobeIcon,
   InfoIcon,
   LightningIcon,
   RefreshIcon,
@@ -87,7 +83,6 @@ export default function BlinkFarmsApp() {
   const [bootReady, setBootReady] = useState(false);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   const [currentLat, setCurrentLat] = useState(30.85);
   const [currentLon, setCurrentLon] = useState(31.05);
@@ -513,17 +508,6 @@ export default function BlinkFarmsApp() {
     bootReady,
   ]);
 
-  const toggleLang = () => {
-    const nextLang: Language = lang === 'ar' ? 'en' : 'ar';
-    setLang(nextLang);
-    localStorage.setItem('blinkfarms_lang', nextLang);
-    document.documentElement.lang = nextLang;
-    document.documentElement.dir = dirFor(nextLang);
-    if (selectedPresetId !== 'custom' && activePreset) {
-      setCurrentFieldName(nextLang === 'ar' ? activePreset.nameAr : activePreset.nameEn);
-    }
-  };
-
   const validCoords = (lat: number, lon: number) =>
     Number.isFinite(lat) &&
     Number.isFinite(lon) &&
@@ -740,14 +724,15 @@ export default function BlinkFarmsApp() {
       type="button"
       onClick={() => setActiveTab(tab)}
       aria-current={activeTab === tab ? 'page' : undefined}
-      className={`min-h-11 px-3 rounded-full transition-all flex items-center gap-1.5 ${
+      aria-label={label}
+      title={label}
+      className={`min-h-11 min-w-11 justify-center rounded-full transition-all flex items-center ${
         activeTab === tab
           ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold'
           : 'text-[#576855] hover:text-[#243023]'
       }`}
     >
       {icon}
-      <span>{label}</span>
     </button>
   );
 
@@ -806,31 +791,11 @@ export default function BlinkFarmsApp() {
         />
       )}
 
-      {/* Profile Modal */}
-      <ProfileModal
-        isOpen={isProfileModalOpen}
-        onClose={() => setIsProfileModalOpen(false)}
-        user={currentUser}
-        lang={lang}
-        farmAcreage={currentAreaFeddan > 0 ? currentAreaFeddan : null}
-        fieldName={displayFieldName}
-        dataStatus={telemetryStatus}
-        onLogout={() => {
-          // End the server session and clear chat-local data so the next
-          // user on this device inherits nothing (see chatScope contract).
-          void accountApi.logout().catch(() => undefined);
-          void supabase?.auth.signOut().catch(() => undefined);
-          try { clearChatLocalData(localStorage, ownerScopeKey(currentUser)); } catch {}
-          localStorage.removeItem('blinkfarms_auth_user');
-          setCurrentUser(null);
-          setIsProfileModalOpen(false);
-          router.push('/');
-        }}
-        onOpenFarmSetup={() => setAppStep('farm_setup')}
-      />
-
-      {/* Top bar: logo + field picker + nav + profile. The picker flexes
-          into whatever room is left so its name is never cut off. */}
+      {/* Top bar (round 10 declutter): logo + field picker + icon nav +
+          ONE profile icon. Language/settings/account/usage live on
+          /profile. The picker stays: it switches the field the map and
+          every number below belong to, so it cannot move off-page.
+          It flexes into whatever room is left so its name is never cut. */}
       <header className="sticky top-0 z-40 w-full border-b border-[#384536]/10 bg-[#F8F5EE]/85 backdrop-blur-2xl">
         <div className="mx-auto flex h-14 w-full max-w-[1400px] items-center gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
@@ -898,44 +863,24 @@ export default function BlinkFarmsApp() {
             {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
             <Link
               href="/chat"
-              className="flex min-h-11 items-center gap-1.5 rounded-full px-3 font-bold text-[#576855] transition hover:text-[#384536] active:scale-95"
+              aria-label={lang === 'ar' ? 'المساعد' : 'Assistant'}
+              title={lang === 'ar' ? 'المساعد' : 'Assistant'}
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-full font-bold text-[#576855] transition hover:text-[#384536] active:scale-95"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/blink-ai-logo.png" alt="" className="w-4 h-4 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
-              <span dir="ltr" className="[unicode-bidi:isolate]">BlinkAI</span>
+              <img src="/blink-ai-logo.png" alt="" className="w-5 h-5 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
             </Link>
           </nav>
 
-          {/* Right Controls: Profile Button + Language Switcher */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsProfileModalOpen(true)}
-              className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full bg-[#EDE6D9] px-0 sm:px-3 text-xs font-bold text-[#243023] transition active:scale-95"
-              title={d.profile}
-              aria-label={d.profile}
-            >
-              <UserIcon className="h-5 w-5" />
-              <span className="hidden sm:inline max-w-[120px] truncate">
-                {currentUser?.name
-                  ? currentUser.name.split(' ')[0]
-                  : lang === 'ar'
-                    ? 'حسابي'
-                    : 'Profile'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleLang}
-              aria-label={lang === 'ar' ? 'Switch to English' : 'التبديل للعربية'}
-              title={d.languageToggle}
-              className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full bg-[#384536] px-2.5 text-xs font-bold text-[#FAF7F2] shadow-sm transition active:scale-95"
-            >
-              <GlobeIcon className="h-4 w-4" />
-              <span dir={lang === 'ar' ? 'ltr' : 'rtl'}>{lang === 'ar' ? 'EN' : 'ع'}</span>
-            </button>
-          </div>
+          {/* One profile icon: language/settings/account/usage on /profile */}
+          <Link
+            href="/profile"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-[#EDE6D9] text-[#243023] ring-1 ring-[#384536]/10 transition hover:bg-[#384536] hover:text-[#FAF7F2] active:scale-95"
+            title={d.profile}
+            aria-label={d.profile}
+          >
+            <UserIcon className="h-5 w-5" />
+          </Link>
         </div>
       </header>
 

@@ -30,7 +30,7 @@ const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
 });
 
 export default function MapPage() {
-  const { ready, lang, toggleLang } = useAppGate('/map');
+  const { ready, lang } = useAppGate('/map');
   const ar = lang === 'ar';
   const [custom, setCustom] = useState<CustomFieldResult>({ kind: 'none' });
   const [selected, setSelected] = useState<string | null>(null);
@@ -67,7 +67,7 @@ export default function MapPage() {
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
-      <AppHeader active="fields" lang={lang} onToggleLang={toggleLang} />
+      <AppHeader active="fields" lang={lang} />
       <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[#243023]">{ar ? 'خريطة الحقل' : 'Field map'}</h1>

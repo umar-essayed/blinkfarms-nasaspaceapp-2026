@@ -12,7 +12,7 @@
     "test:decision": "tsc src/lib/decisionCache.ts src/lib/liveDecision.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/decision-cache.test.mjs tests/live-decision.test.mjs",
     "test:gis": "tsc src/lib/gis.ts src/lib/fieldPresets.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/gis.test.mjs",
     "test:e2e-fields": "node scripts/e2e-two-fields.mjs",
-    "test:boundaries": "node --test tests/boundaries.test.mjs",
+    "test:boundaries": "node --test tests/boundaries.test.mjs tests/header-nav.test.mjs",
     "test:tools": "tsc src/lib/ai/toolContracts.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/tool-contracts.test.mjs",
     "test:economics": "tsc src/lib/fieldShiftEngine.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --resolveJsonModule --esModuleInterop --types node && node --test tests/economics-honest.test.mjs"
   },
