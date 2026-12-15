@@ -69,6 +69,16 @@ import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
 import { UserProfile } from '@/components/AuthGateway';
 import CropRotationPlanner from '@/components/CropRotationPlanner';
+import RotationAssumptions from '@/components/RotationAssumptions';
+import {
+  hasInlineOverrides,
+  inlineOverridesStorageKey,
+  memoryPatchForInputs,
+  parseInlineOverrides,
+  prioritiesForInputs,
+  resolveRotationInputs,
+  type InlineRotationOverrides,
+} from '@/lib/rotationDefaults';
 import LiveDataList from '@/components/LiveDataList';
 import FarmerMorningVitals from '@/components/FarmerMorningVitals';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
@@ -154,8 +164,12 @@ export default function BlinkFarmsApp() {
     return currentFieldName;
   }, [selectedPresetId, activePreset, lang, currentFieldName]);
 
-  const [isWizardCompleted, setIsWizardCompleted] = useState(false);
+  // The wizard is an optional refinement, never a gate: the planner
+  // renders immediately from known field data + declared assumptions.
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardAnswers, setWizardAnswers] = useState<WizardAnswers | null>(null);
+  const [inlineOverrides, setInlineOverrides] =
+    useState<InlineRotationOverrides>({});
   const [customMemoryOverrides, setCustomMemoryOverrides] =
     useState<Partial<FieldMemoryState> | null>(null);
   const [priorities, setPriorities] = useState<UserPriorities>(DEFAULT_PRIORITIES);
@@ -306,7 +320,6 @@ export default function BlinkFarmsApp() {
           WizardAnswers | undefined;
         if (answers) {
           setWizardAnswers(answers);
-          setIsWizardCompleted(true);
           if (scoped?.overrides) {
             setCustomMemoryOverrides(
               scoped.overrides as Partial<FieldMemoryState>);
@@ -324,7 +337,6 @@ export default function BlinkFarmsApp() {
           try {
             const parsed = JSON.parse(savedWizard);
             setWizardAnswers(parsed);
-            setIsWizardCompleted(true);
             localStorage.setItem(rotationWizardStorageKey(fieldKey),
               JSON.stringify({ answers: parsed, priorities: null, overrides: null }));
           } catch {
@@ -658,45 +670,80 @@ export default function BlinkFarmsApp() {
 
   const unifiedVitals = liveTelemetry ? serverVitals : null;
 
-  const fieldMemory = useMemo<FieldMemoryState>(() => {
-    const base = deriveFieldMemoryFromCoords(currentLat, currentLon);
-    if (customMemoryOverrides) return { ...base, ...customMemoryOverrides };
-    if (wizardAnswers) {
-      return {
-        ...base,
-        previousCropId: wizardAnswers.previousCrop,
-        hardpanDetected: wizardAnswers.subsoilIssue === 'hardpan',
-        salinityRiskLevel:
-          wizardAnswers.subsoilIssue === 'salinity' ? 'moderate' : 'normal',
-        carryoverWaterFraction:
-          wizardAnswers.irrigationType === 'drip'
-            ? 0.7
-            : wizardAnswers.irrigationType === 'pivot'
-              ? 0.6
-              : 0.45,
-        soilErrorIndex:
-          wizardAnswers.subsoilIssue === 'hardpan'
-            ? 1.45
-            : wizardAnswers.subsoilIssue === 'salinity'
-              ? 1.3
-              : 0.85,
-      };
+  // What drives the recommendation, with provenance: inline edits >
+  // saved wizard answers > declared assumptions/defaults. The planner
+  // renders from this immediately; nothing waits for setup.
+  const baseFieldMemory = useMemo(
+    () => deriveFieldMemoryFromCoords(currentLat, currentLon),
+    [currentLat, currentLon]
+  );
+  const rotationInputs = useMemo(
+    () => resolveRotationInputs({
+      wizardAnswers, overrides: inlineOverrides, baseMemory: baseFieldMemory,
+    }),
+    [wizardAnswers, inlineOverrides, baseFieldMemory]
+  );
+  const effectivePriorities = useMemo(
+    () => prioritiesForInputs(rotationInputs, priorities),
+    [rotationInputs, priorities]
+  );
+
+  const fieldMemory = useMemo<FieldMemoryState>(() => ({
+    ...baseFieldMemory,
+    ...(customMemoryOverrides ?? {}),
+    // User-stated values only; assumptions stay in the labelled base.
+    ...memoryPatchForInputs(rotationInputs),
+  }), [baseFieldMemory, customMemoryOverrides, rotationInputs]);
+
+  // Inline edits are device-local per field (account id, else sample id,
+  // else the single device field slot by name) and reload on field switch
+  // — never carried across fields.
+  const inlineFieldKey = accountFieldId
+    ? `account:${accountFieldId}`
+    : selectedPresetId !== 'custom'
+      ? `preset:${selectedPresetId}`
+      : `custom-name:${currentFieldName}`;
+  useEffect(() => {
+    if (!bootReady) return;
+    try {
+      setInlineOverrides(parseInlineOverrides(
+        localStorage.getItem(inlineOverridesStorageKey(inlineFieldKey))));
+    } catch {
+      setInlineOverrides({});
     }
-    return base;
-  }, [currentLat, currentLon, wizardAnswers, customMemoryOverrides]);
+  }, [bootReady, inlineFieldKey]);
+
+  const handleInlineOverride = (
+    key: keyof InlineRotationOverrides, value: string | null
+  ) => {
+    setInlineOverrides((prev) => {
+      const next = { ...prev };
+      if (value === null) delete next[key];
+      else (next as Record<string, string>)[key] = value;
+      try {
+        if (hasInlineOverrides(next)) {
+          localStorage.setItem(
+            inlineOverridesStorageKey(inlineFieldKey), JSON.stringify(next));
+        } else {
+          localStorage.removeItem(inlineOverridesStorageKey(inlineFieldKey));
+        }
+      } catch { /* storage unavailable: edits still apply this session */ }
+      return next;
+    });
+  };
 
   // Local rotation simulation exists only as a labelled fallback.
   const localStrategies = useMemo(
     () =>
       simulateRotationStrategies(
         fieldMemory,
-        priorities,
+        effectivePriorities,
         currentLat,
         currentLon,
         whatIfWaterCutPercent,
         whatIfHeatwaveC
       ),
-    [fieldMemory, priorities, currentLat, currentLon, whatIfWaterCutPercent, whatIfHeatwaveC]
+    [fieldMemory, effectivePriorities, currentLat, currentLon, whatIfWaterCutPercent, whatIfHeatwaveC]
   );
   const strategies = liveStrategies ?? localStrategies;
 
@@ -709,7 +756,7 @@ export default function BlinkFarmsApp() {
         const res = await fetchSimulationFromPython({
           lat: currentLat,
           lon: currentLon,
-          priorities,
+          priorities: effectivePriorities,
           fieldMemory,
           whatIfWaterCutPercent,
           whatIfHeatwaveC,
@@ -719,8 +766,8 @@ export default function BlinkFarmsApp() {
             selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels,
           lang,
           allowedCategories:
-            wizardAnswers?.cropCategory && wizardAnswers.cropCategory !== 'all'
-              ? [wizardAnswers.cropCategory]
+            rotationInputs.cropCategory.value !== 'all'
+              ? [rotationInputs.cropCategory.value]
               : undefined,
         });
         if (cancelled) return;
@@ -742,7 +789,7 @@ export default function BlinkFarmsApp() {
     };
   }, [
     fieldMemory,
-    priorities,
+    effectivePriorities,
     currentLat,
     currentLon,
     whatIfWaterCutPercent,
@@ -752,7 +799,7 @@ export default function BlinkFarmsApp() {
     activePreset,
     selectedPresetId,
     lang,
-    wizardAnswers,
+    rotationInputs,
     retryNonce,
     bootReady,
   ]);
@@ -772,7 +819,6 @@ export default function BlinkFarmsApp() {
       localStorage.getItem(rotationWizardStorageKey(fieldKey)));
     if (scoped) {
       setWizardAnswers(scoped.answers as unknown as WizardAnswers);
-      setIsWizardCompleted(true);
       setCustomMemoryOverrides(
         (scoped.overrides as Partial<FieldMemoryState> | null) ?? null);
       if (scoped.priorities) {
@@ -780,7 +826,6 @@ export default function BlinkFarmsApp() {
       }
     } else {
       setWizardAnswers(null);
-      setIsWizardCompleted(false);
       setCustomMemoryOverrides(null);
       setPriorities(DEFAULT_PRIORITIES);
     }
@@ -1020,7 +1065,6 @@ export default function BlinkFarmsApp() {
     setPriorities(updatedPriorities);
     setCustomMemoryOverrides(updatedMemory);
     if (answers.areaFeddan > 0) setCurrentAreaFeddan(answers.areaFeddan);
-    setIsWizardCompleted(true);
     const custom = readCustomField();
     const fieldKey = rotationWizardFieldKey({
       accountFieldId,
@@ -1032,11 +1076,22 @@ export default function BlinkFarmsApp() {
       answers, priorities: updatedPriorities, overrides: updatedMemory,
     }));
 
+    // Full answers supersede inline edits — cleared only once the save
+    // actually succeeded, so a failed account save keeps both the wizard
+    // (with its error) and the inline edits intact.
+    const finishWizardUi = () => {
+      setInlineOverrides({});
+      try {
+        localStorage.removeItem(inlineOverridesStorageKey(inlineFieldKey));
+      } catch { /* ignore */ }
+      setWizardOpen(false);
+    };
+
     // Account copy, addressed by record id. A device-only custom field
     // is first saved to the account (one step) so its answers have a
     // record to live on; a sample stays honestly local-only. A failed
     // account save is an error, never a faked success.
-    if (selectedPresetId !== 'custom') return;
+    if (selectedPresetId !== 'custom') { finishWizardUi(); return; }
     let recordId = accountFieldId;
     let existingWizard: Record<string, unknown> = {};
     const known = accountFields.find((f) => f.id === recordId);
@@ -1090,6 +1145,7 @@ export default function BlinkFarmsApp() {
     }
     setAccountFields((prev) =>
       prev.map((f) => (f.id === data.field!.id ? data.field! : f)));
+    finishWizardUi();
   };
 
   const openScience = (
@@ -1462,23 +1518,45 @@ export default function BlinkFarmsApp() {
 
         {activeTab === 'rotation' && (
           <div className="mx-auto w-full max-w-7xl space-y-6 px-4 pb-16 pt-6 animate-fadeIn sm:px-6">
-            {!isWizardCompleted ? (
+            {wizardOpen ? (
               <AgronomicWizard
                 lang={lang}
                 onComplete={handleWizardComplete}
+                onCancel={() => setWizardOpen(false)}
                 initialAnswers={wizardAnswers}
                 lat={currentLat}
                 lon={currentLon}
                 fieldName={displayFieldName}
                 polygonBoundary={activePolygonBoundary}
+                initialAreaFeddan={currentAreaFeddan}
               />
-            ) : simulationStatus === 'loading' ? (
-              <div role="status" aria-busy="true" className="flex items-center gap-2.5 py-4">
-                <RefreshIcon className="h-5 w-5 shrink-0 animate-spin text-[#576855]" />
-                <p className="text-sm font-black text-[#243023]">{d.rotationLoading}</p>
-              </div>
             ) : (
               <div className="space-y-4">
+                <RotationAssumptions
+                  lang={lang}
+                  inputs={rotationInputs}
+                  overrides={inlineOverrides}
+                  onOverride={handleInlineOverride}
+                  onOpenWizard={() => setWizardOpen(true)}
+                  hasWizardAnswers={wizardAnswers !== null}
+                  currentCrop={
+                    selectedPresetId === 'custom'
+                      ? fieldCropLabel(customCrop.cropId, ar)
+                        ? { label: fieldCropLabel(customCrop.cropId, ar)!, source: 'known' as const }
+                        : null
+                      : activePreset && fieldCropLabel(activePreset.assumedCropId, ar)
+                        ? { label: fieldCropLabel(activePreset.assumedCropId, ar)!, source: 'sample' as const }
+                        : null
+                  }
+                  areaFeddan={currentAreaFeddan}
+                />
+                {simulationStatus === 'loading' && (
+                  <p role="status" aria-busy="true" className="flex items-center gap-2 text-xs font-bold text-[#576855]">
+                    <RefreshIcon className="h-4 w-4 shrink-0 animate-spin" />
+                    {d.rotationLoading}
+                    {ar ? ' — المعروض تحت محاكاة محلية تقريبية لحد ما يوصل.' : ' — the local approximation below shows until it arrives.'}
+                  </p>
+                )}
                 {simulationStatus === 'local' && (
                   <p role="status" className="text-xs font-bold leading-relaxed text-[#B87314]">
                     {d.rotationLocalSim}
@@ -1491,10 +1569,7 @@ export default function BlinkFarmsApp() {
                   areaFeddan={currentAreaFeddan}
                   fieldName={displayFieldName}
                   lang={lang}
-                  onOpenWizard={() => {
-                    setIsWizardCompleted(false);
-                    localStorage.setItem('blinkfarms_wizard_completed', 'false');
-                  }}
+                  onOpenWizard={() => setWizardOpen(true)}
                   whatIfWaterCutPercent={whatIfWaterCutPercent}
                   setWhatIfWaterCutPercent={setWhatIfWaterCutPercent}
                   whatIfHeatwaveC={whatIfHeatwaveC}

@@ -206,6 +206,8 @@ export interface FieldMemoryState {
   previousCropId: string;         // Last harvested crop
   hardpanDetected: boolean;       // Extracted from Xi_soil_error < 0.70
   salinityRiskLevel: 'normal' | 'moderate' | 'severe';
+  /** User-stated soil texture id only; absent = not stated, never assumed here. */
+  soilType?: string;
 }
 
 export interface RotationSeason {

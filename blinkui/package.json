@@ -25,7 +25,8 @@
     "test:e2e-idempotency": "node scripts/e2e-idempotency-proxy.mjs",
     "test:user-economics": "tsc src/lib/userEconomics.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/user-economics.test.mjs",
     "test:first-run": "tsc src/lib/fieldDraft.ts src/lib/geocode.ts src/lib/flow.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/field-draft.test.mjs tests/geocode.test.mjs tests/flow.test.mjs",
-    "test:states": "node --test tests/states-session.test.mjs"
+    "test:states": "node --test tests/states-session.test.mjs",
+    "test:rotation": "node --test tests/rotation-defaults.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

@@ -18,17 +18,18 @@ import {
   formatAreaValue,
 } from '@/lib/units';
 import { useAreaUnit } from '@/lib/useAreaUnit';
+import {
+  CROP_CATEGORY_OPTIONS,
+  GOAL_OPTIONS,
+  IRRIGATION_OPTIONS,
+  PREVIOUS_CROP_OPTIONS,
+  PRIORITY_WEIGHTS,
+  SOIL_OPTIONS,
+  SUBSOIL_OPTIONS,
+  type RotationWizardAnswers,
+} from '@/lib/rotationDefaults';
 
-export interface WizardAnswers {
-  cropCategory: string;
-  primaryPriority: 'water' | 'profit' | 'soil' | 'resilience';
-  previousCrop: string;
-  soilType: string;
-  irrigationType: string;
-  subsoilIssue: string;
-  areaFeddan: number;
-  marketTarget: 'local' | 'export';
-}
+export type WizardAnswers = RotationWizardAnswers;
 
 interface AgronomicWizardProps {
   lang: Language;
@@ -51,16 +52,6 @@ interface AgronomicWizardProps {
 type Priority = WizardAnswers['primaryPriority'];
 type SubmitState = 'idle' | 'submitting' | 'error' | 'done';
 
-// Profit weight is always 0: catalog prices are unverified estimates (no
-// source, no date), so profit is unavailable and never enters the rotation
-// ranking. The 'profit' goal keeps its id for saved answers but ranks on
-// its former non-financial shares, renormalised — and says so in the UI.
-const PRIORITY_WEIGHTS: Record<Priority, UserPriorities> = {
-  profit: { profitWeight: 0, waterWeight: 0.2 / 0.45, soilHealthWeight: 0.15 / 0.45, climateRiskWeight: 0.1 / 0.45 },
-  water: { profitWeight: 0, waterWeight: 0.55 / 0.85, soilHealthWeight: 0.15 / 0.85, climateRiskWeight: 0.15 / 0.85 },
-  soil: { profitWeight: 0, waterWeight: 0.2 / 0.85, soilHealthWeight: 0.55 / 0.85, climateRiskWeight: 0.1 / 0.85 },
-  resilience: { profitWeight: 0, waterWeight: 0.25 / 0.85, soilHealthWeight: 0.15 / 0.85, climateRiskWeight: 0.45 / 0.85 },
-};
 
 const TOTAL_STEPS = 5;
 
@@ -414,17 +405,7 @@ export default function AgronomicWizard({
             </h4>
           </div>
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
-            {[
-              { id: 'all', ar: 'الكل', en: 'All' },
-              { id: 'cereals', ar: 'حبوب', en: 'Cereals' },
-              { id: 'vegetables', ar: 'خضروات', en: 'Vegetables' },
-              { id: 'fruits', ar: 'فاكهة وبساتين', en: 'Fruits & orchards' },
-              { id: 'legumes', ar: 'بقوليات', en: 'Legumes' },
-              { id: 'forages', ar: 'أعلاف', en: 'Forages' },
-              { id: 'sugar_crops', ar: 'محاصيل سكرية', en: 'Sugar crops' },
-              { id: 'oil_fiber', ar: 'زيتية وألياف', en: 'Oil & fiber' },
-              { id: 'medicinal_aromatic', ar: 'طبية وعطرية', en: 'Medicinal & aromatic' },
-            ].map((cat) => (
+            {CROP_CATEGORY_OPTIONS.map((cat) => (
               <button key={cat.id} type="button" aria-pressed={cropCategory === cat.id} onClick={() => setCropCategory(cat.id)} className={optionClass(cropCategory === cat.id)}>
                 <span className="text-sm font-bold leading-tight">{ar ? cat.ar : cat.en}</span>
                 {cropCategory === cat.id && <CheckIcon className="w-4 h-4 shrink-0" size={16} />}
@@ -442,14 +423,7 @@ export default function AgronomicWizard({
             </h4>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {(
-              [
-                { id: 'profit', ar: 'أعلى عائد — غير متاح', en: 'Top return — unavailable', descAr: 'يحتاج سعرك وتكلفتك ومحصولك؛ الترتيب بمياه/تربة/مخاطر', descEn: 'Needs your price/cost/yield; ranked on water/soil/risk' },
-                { id: 'water', ar: 'توفير المياه', en: 'Save water', descAr: 'مياه أولًا', descEn: 'Water first' },
-                { id: 'soil', ar: 'تحسين التربة', en: 'Soil improvement', descAr: 'تربة أولًا', descEn: 'Soil first' },
-                { id: 'resilience', ar: 'صمود', en: 'Resilience', descAr: 'مخاطر أقل أولًا', descEn: 'Lower risk first' },
-              ] as const
-            ).map((p) => (
+            {GOAL_OPTIONS.map((p) => (
               <button key={p.id} type="button" aria-pressed={primaryPriority === p.id} onClick={() => setPrimaryPriority(p.id)} className={optionClass(primaryPriority === p.id)}>
                 <span className="flex items-center gap-3.5">
                   <span>
@@ -474,16 +448,7 @@ export default function AgronomicWizard({
             </h4>
           </div>
           <div className="grid grid-cols-2 gap-2.5">
-            {[
-              { id: 'berseem', ar: 'برسيم', en: 'Berseem / alfalfa' },
-              { id: 'maize', ar: 'ذرة شامية', en: 'Maize' },
-              { id: 'wheat', ar: 'قمح', en: 'Wheat' },
-              { id: 'cotton', ar: 'قطن', en: 'Cotton' },
-              { id: 'tomato', ar: 'طماطم / خضروات', en: 'Tomato / vegetables' },
-              { id: 'fallow', ar: 'بور / راحة', en: 'Fallow / rest' },
-              { id: 'other', ar: 'محصول آخر', en: 'Other crop' },
-              { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
-            ].map((c) => (
+            {PREVIOUS_CROP_OPTIONS.map((c) => (
               <button key={c.id} type="button" aria-pressed={previousCrop === c.id} onClick={() => setPreviousCrop(c.id)} className={optionClass(previousCrop === c.id)}>
                 <span className="flex items-center gap-3.5">
                   <span className="text-sm font-bold">{ar ? c.ar : c.en}</span>
@@ -509,37 +474,19 @@ export default function AgronomicWizard({
                 label: ar ? 'الري *' : 'Irrigation *',
                 value: irrigationType,
                 set: setIrrigationType,
-                options: [
-                  { id: 'drip', ar: 'تنقيط', en: 'Drip' },
-                  { id: 'pivot', ar: 'محوري', en: 'Pivot' },
-                  { id: 'sprinkler', ar: 'رش ثابت', en: 'Sprinkler' },
-                  { id: 'flood', ar: 'غمر', en: 'Flood' },
-                  { id: 'other', ar: 'طريقة أخرى', en: 'Other' },
-                  { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
-                ],
+                options: IRRIGATION_OPTIONS,
               },
               {
                 label: ar ? 'التربة *' : 'Soil *',
                 value: soilType,
                 set: setSoilType,
-                options: [
-                  { id: 'clay_loam', ar: 'طميية', en: 'Loam' },
-                  { id: 'sandy', ar: 'رملية', en: 'Sandy' },
-                  { id: 'heavy_clay', ar: 'طينية ثقيلة', en: 'Heavy clay' },
-                  { id: 'calcareous', ar: 'كلسية', en: 'Calcareous' },
-                  { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
-                ],
+                options: SOIL_OPTIONS,
               },
               {
                 label: ar ? 'تحت التربة *' : 'Subsoil *',
                 value: subsoilIssue,
                 set: setSubsoilIssue,
-                options: [
-                  { id: 'none', ar: 'سليم', en: 'None' },
-                  { id: 'hardpan', ar: 'طبقة صماء', en: 'Hardpan' },
-                  { id: 'salinity', ar: 'ملوحة', en: 'Salinity' },
-                  { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
-                ],
+                options: SUBSOIL_OPTIONS,
               },
             ] as const
           ).map((group) => (

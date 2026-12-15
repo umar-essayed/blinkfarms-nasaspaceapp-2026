@@ -281,8 +281,8 @@ export default function CropRotationPlanner({
                 type="button"
                 onClick={onOpenWizard}
                 className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-2xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] shadow-xs transition-all shrink-0 active:scale-95"
-                aria-label={lang === 'ar' ? 'تعديل محددات الأرض ونوع التربة' : 'Reconfigure soil and preferences'}
-                title={lang === 'ar' ? 'تعديل محددات الأرض ونوع التربة' : 'Reconfigure soil and preferences'}
+                aria-label={lang === 'ar' ? 'دقّق التوصية' : 'Refine recommendation'}
+                title={lang === 'ar' ? 'دقّق التوصية' : 'Refine recommendation'}
               >
                 <SlidersIcon className="w-5 h-5" size={20} />
               </button>
