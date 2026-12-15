@@ -30,18 +30,28 @@ export async function GET(request: Request) {
   ).replace(/\/$/, '');
   const path = source ? `/api/v1/live-data/${encodeURIComponent(source)}` : '/api/v1/live-data';
   try {
+    // Bounded wait: this route previously had no timeout at all, so a hung
+    // engine hung the dashboard list forever. The engine bundle fetches
+    // its sources in parallel with per-source timeouts; 25 s is headroom,
+    // and a timeout is reported as 504, distinct from unreachable (502).
     const upstream = await fetch(`${engineUrl}${path}?lat=${lat}&lon=${lon}`, {
       headers: process.env.ENGINE_API_KEY ? { 'X-API-Key': process.env.ENGINE_API_KEY } : {},
       cache: 'no-store',
+      signal: AbortSignal.timeout(25_000),
     });
     const body = await upstream.json().catch(() => null);
     return NextResponse.json(body ?? { success: false, error: 'Engine error' }, {
       status: upstream.status,
     });
   } catch (error: any) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
     return NextResponse.json(
-      { success: false, status: 'unavailable', error: 'Engine unreachable' },
-      { status: 502 }
+      {
+        success: false,
+        status: 'unavailable',
+        error: timedOut ? 'Engine timed out after 25s' : 'Engine unreachable',
+      },
+      { status: timedOut ? 504 : 502 }
     );
   }
 }

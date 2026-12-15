@@ -492,7 +492,8 @@ def _titiler_point(cog_url: str, lat: float, lon: float, timeout: float,
     return (float(value) if isinstance(value, (int, float)) else None), attempts
 
 
-def _reflectance(asset: Dict[str, Any], dn: Optional[float]) -> Optional[float]:
+def _reflectance(asset: Dict[str, Any], dn: Optional[float],
+                 boa_offset_applied: bool = False) -> Optional[float]:
     if dn is None:
         return None
     bands = asset.get("raster:bands") or [{}]
@@ -500,7 +501,11 @@ def _reflectance(asset: Dict[str, Any], dn: Optional[float]) -> Optional[float]:
     if nodata is not None and dn == nodata:
         return None
     scale = bands[0].get("scale", 1.0)
-    offset = bands[0].get("offset", 0.0)
+    # Earth Search sentinel-2-l2a COGs already have the BOA offset removed
+    # (earthsearch:boa_offset_applied=true; live vegetation red DN ~250-600).
+    # Applying the nominal -0.1 raster:bands offset again drives red
+    # reflectance negative and NDVI to null on real scenes.
+    offset = 0.0 if boa_offset_applied else bands[0].get("offset", 0.0)
     return dn * scale + offset
 
 
@@ -575,8 +580,10 @@ def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
                 red_dn, a1 = _titiler_point(red_asset["href"], vlat, vlon, timeout, opener)
                 nir_dn, a2 = _titiler_point(nir_asset["href"], vlat, vlon, timeout, opener)
                 attempts += a1 + a2
-                red = _reflectance(red_asset, red_dn)
-                nir = _reflectance(nir_asset, nir_dn)
+                boa_applied = (chosen.get("properties") or {}).get(
+                    "earthsearch:boa_offset_applied") is True
+                red = _reflectance(red_asset, red_dn, boa_applied)
+                nir = _reflectance(nir_asset, nir_dn, boa_applied)
                 ndvi_detail.update({"red_dn": red_dn, "nir_dn": nir_dn,
                                     "red_reflectance": red, "nir_reflectance": nir,
                                     "method": "TiTiler COG point read, asset "

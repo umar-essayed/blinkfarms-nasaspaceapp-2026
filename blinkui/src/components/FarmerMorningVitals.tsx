@@ -15,6 +15,7 @@ import {
   UnifiedFarmVitals,
 } from '@/lib/types';
 import { fmtNum, t } from '@/lib/i18n';
+import { conceptTooltip } from '@/lib/gis';
 import { DiagnosticTargetMetric } from './NasaScienceLabModal';
 import {
   AlertTriangleIcon,
@@ -215,12 +216,14 @@ export default function FarmerMorningVitals({
     value: React.ReactNode,
     label: string,
     metric: DiagnosticTargetMetric,
-    valueClass = 'text-[#243023]'
+    valueClass = 'text-[#243023]',
+    title?: string
   ) => (
     <button
       type="button"
       onClick={() => open(metric)}
       aria-label={label}
+      title={title}
       className="flex min-h-[76px] flex-col items-center justify-center gap-0.5 px-1 py-2 text-center transition active:scale-95"
     >
       <span className="text-[#576855]">{icon}</span>
@@ -229,8 +232,8 @@ export default function FarmerMorningVitals({
     </button>
   );
 
-  const detailRow = (label: string, value: React.ReactNode) => (
-    <div className="flex items-baseline justify-between gap-3 py-1.5">
+  const detailRow = (label: string, value: React.ReactNode, title?: string) => (
+    <div className="flex items-baseline justify-between gap-3 py-1.5" title={title}>
       <span className="text-xs font-bold text-[#576855]">{label}</span>
       <span className="text-sm font-black text-[#243023]">{value}</span>
     </div>
@@ -299,9 +302,10 @@ export default function FarmerMorningVitals({
           ? stat(
               <GaugeIcon className="h-5 w-5" />,
               <N>{esiPct}%</N>,
-              ar ? 'نشاط تبخر النبات' : 'Transpiration',
+              ar ? 'راحة النبات' : 'Crop comfort',
               'drought',
-              esiColor
+              esiColor,
+              conceptTooltip('esi', ar)
             )
           : stat(
               <GaugeIcon className="h-5 w-5" />,
@@ -311,7 +315,9 @@ export default function FarmerMorningVitals({
                 <N>{fmtNum(hydro.rootZoneMoisturePercent, lang, 0)}%</N>
               ),
               ar ? 'ماء متاح' : 'Available water',
-              'irrigation'
+              'irrigation',
+              'text-[#243023]',
+              conceptTooltip('availableWater', ar)
             )}
         {stat(
           <DropletsIcon className="h-5 w-5" />,
@@ -324,7 +330,9 @@ export default function FarmerMorningVitals({
             </>
           ),
           ar ? 'رطوبة الجذور' : 'Root moisture',
-          'irrigation'
+          'irrigation',
+          'text-[#243023]',
+          conceptTooltip('soilMoisture', ar)
         )}
         {stat(
           <ThermometerIcon className="h-5 w-5" />,
@@ -353,8 +361,10 @@ export default function FarmerMorningVitals({
               {ar ? 'لأ' : 'No'}
             </span>
           ),
-          ar ? 'الرش' : 'Spray',
-          'spray'
+          ar ? 'نافذة الرش' : 'Spray window',
+          'spray',
+          'text-[#243023]',
+          conceptTooltip('sprayWindow', ar)
         )}
       </div>
 
@@ -408,14 +418,16 @@ export default function FarmerMorningVitals({
           {vitals.flashDroughtThreat.currentNDVI !== null &&
             vitals.flashDroughtThreat.currentNDVI !== undefined &&
             detailRow(
-              ar ? 'خضرة المحصول' : 'Crop greenness',
-              <N>{fmtNum(vitals.flashDroughtThreat.currentNDVI, lang, 2)}</N>
+              ar ? 'خضرة النبات NDVI' : 'Greenness NDVI',
+              <N>{fmtNum(vitals.flashDroughtThreat.currentNDVI, lang, 2)}</N>,
+              conceptTooltip('ndvi', ar)
             )}
           {hydro.deltaESI7d !== null &&
             hydro.deltaESI7d !== undefined &&
             detailRow(
-              ar ? 'تغير الإجهاد — أسبوع' : 'Stress change — week',
-              <N>{fmtNum(hydro.deltaESI7d, lang, 2)}</N>
+              ar ? 'تغير مؤشر العطش ESI — أسبوع' : 'ESI change — week',
+              <N>{fmtNum(hydro.deltaESI7d, lang, 2)}</N>,
+              conceptTooltip('esi', ar)
             )}
           {hydro.rootZoneMoisturePercent !== null &&
             detailRow(

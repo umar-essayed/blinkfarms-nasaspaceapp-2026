@@ -228,13 +228,13 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   canopyTempAnomalyC: ['فرق حرارة الغطاء (°C)', 'canopy temp anomaly (°C)'],
   isFlashDroughtAlert: ['تنبيه جفاف مفاجئ', 'flash-drought alert'],
   rootZoneMoistureMm: ['رطوبة منطقة الجذور (مم)', 'root-zone moisture (mm)'],
-  prescribedIrrigationMmToday: ['عمق الري المحسوب (مم)', 'computed irrigation depth (mm)'],
+  prescribedIrrigationMmToday: ['جرعة ري اليوم المحسوبة (مم)', 'computed irrigation dose today (mm)'],
   irrigationDepthDegraded: ['عمق الري تقدير متدهور (>100 مم)', 'irrigation depth is a degraded estimate (>100 mm)'],
   salinityLevel: ['مستوى الملوحة المفترض', 'assumed salinity level'],
   assumedEcDsM: ['EC مفترضة (dS/m) — ليست قياسًا', 'assumed EC (dS/m) — not measured'],
   waterAvailabilityPercent: ['الماء المتاح المفترض', 'assumed water availability'],
-  evaporativeStressIndex: ['مؤشر الإجهاد التبخيري ESI', 'evaporative stress index'],
-  currentNDVI: ['NDVI الحالي', 'current NDVI'],
+  evaporativeStressIndex: ['مؤشر إجهاد العطش ESI (أقل = عطشان أكثر)', 'evaporative stress index ESI (lower = thirstier)'],
+  currentNDVI: ['مؤشر خضرة النبات NDVI', 'vegetation greenness index NDVI'],
   plantingWindowAr: ['ميعاد الزراعة', 'planting window'],
   fertilizationScheduleAr: ['التسميد', 'fertilization'],
   pestsAndDiseasesAr: ['الآفات والأمراض', 'pests & diseases'],
@@ -329,10 +329,10 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
   add('رطوبة التربة الحالية (θ)', 'Current soil moisture (θ)',
     num(ctx.thetaCurrent) !== null && ctx.thetaCurrent >= 0 && ctx.thetaCurrent <= 0.8
       ? fmtDisplayNum(ctx.thetaCurrent) : null);
-  add('NDVI الحالي', 'Current NDVI',
+  add('مؤشر خضرة النبات NDVI (أعلى = أخضر أكثر)', 'Greenness index NDVI (higher = greener)',
     num(ctx.currentNDVI) !== null && ctx.currentNDVI >= -1 && ctx.currentNDVI <= 1
       ? fmtDisplayNum(ctx.currentNDVI) : null);
-  add('مؤشر ESI (الأعلى = إجهاد أقل)', 'ESI (higher = less stress)',
+  add('مؤشر إجهاد العطش ESI (أقل = عطشان أكثر)', 'Stress index ESI (lower = thirstier)',
     num(ctx.currentESI) !== null && ctx.currentESI >= 0 && ctx.currentESI <= 1
       ? fmtDisplayNum(ctx.currentESI) : null);
   add('فرق حرارة الغطاء (°C)', 'Canopy temp anomaly (°C)', num(ctx.canopyTempAnomalyC) !== null ? fmtDisplayNum(ctx.canopyTempAnomalyC) : null);

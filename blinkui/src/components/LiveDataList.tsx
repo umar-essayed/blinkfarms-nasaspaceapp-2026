@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import type { Language } from '@/lib/types';
+import { conceptTooltip } from '@/lib/gis';
 import {
   AlertTriangleIcon,
   DropletsIcon,
@@ -142,8 +143,8 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
       const rawNdvi = num(data.ndvi);
       const ndvi = rawNdvi !== null && rawNdvi >= -1 && rawNdvi <= 1 ? rawNdvi : null;
       return ndvi === null ? null : (
-        <span dir="ltr" className="[unicode-bidi:isolate]">
-          <span className="text-[11px] font-bold text-[#7E907C]">NDVI </span>
+        <span dir="ltr" className="[unicode-bidi:isolate]" title={conceptTooltip('ndvi', ar)}>
+          <span className="text-[11px] font-bold text-[#7E907C]">{ar ? 'خضرة NDVI ' : 'NDVI '}</span>
           <N>{fmt(ndvi, 2)}</N>
         </span>
       );
@@ -153,8 +154,8 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
       const rawNdvi = latest ? num(latest.ndvi) : null;
       const ndvi = rawNdvi !== null && rawNdvi >= -1 && rawNdvi <= 1 ? rawNdvi : null;
       return ndvi === null ? null : (
-        <span dir="ltr" className="[unicode-bidi:isolate]">
-          <span className="text-[11px] font-bold text-[#7E907C]">NDVI </span>
+        <span dir="ltr" className="[unicode-bidi:isolate]" title={conceptTooltip('ndvi', ar)}>
+          <span className="text-[11px] font-bold text-[#7E907C]">{ar ? 'خضرة NDVI ' : 'NDVI '}</span>
           <N>{fmt(ndvi, 2)}</N>
         </span>
       );

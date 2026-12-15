@@ -24,6 +24,14 @@ export interface LiveDecision {
   netOnly: boolean;
   /** Assumed root depth (m) behind the depth/moisture numbers, if declared. */
   rootDepthM: number | null;
+  /** When the engine generated this decision (ISO), for the age line. */
+  generatedAtUtc: string | null;
+  /** Declared cache state: hit + age/TTL, so old data never reads as live. */
+  cacheHit: boolean;
+  cacheAgeSec: number;
+  cacheTtlSec: number | null;
+  /** A source copy was served stale past its fresh TTL (engine-declared). */
+  anySourceStale: boolean;
 }
 
 /** Single-irrigation depth above this (mm) is not shown as a primary number. */
@@ -186,5 +194,10 @@ export function mapLiveDecision(
       irr.status !== 'ok' || !volumeConsistent || !totalConsistent,
     netOnly: num(irr.gross_depth_mm) === null && depthMm !== null,
     rootDepthM: zr,
+    generatedAtUtc: res.generated_at_utc ?? null,
+    cacheHit: Boolean(res.cache?.hit),
+    cacheAgeSec: res.cache?.age_sec ?? 0,
+    cacheTtlSec: res.cache?.ttl_sec ?? null,
+    anySourceStale: Object.values(res.source_status ?? {}).some((s) => s.stale),
   };
 }
