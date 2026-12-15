@@ -60,6 +60,30 @@ export interface LiveDecision {
   urgencyEscalatedByEsi: boolean;
   /** At least one honest metric exists to show even without a depth. */
   hasAnyMetric: boolean;
+  /** Declared sensitivity range for the shown depth (mm), not a CI. */
+  depthRangeMm: {
+    low: number;
+    high: number;
+    refillLow: number | null;
+    refillHigh: number | null;
+    cappedByBound: boolean;
+  } | null;
+  /** Volume range per feddan (m3) matching the depth range. */
+  volumeRangePerFeddanM3: { low: number; high: number } | null;
+  /** Remainder above the single-dose bound: split only after re-check. */
+  splitRemainderMm: number | null;
+  saturationWarning: boolean;
+  /**
+   * Calibration state of the decision. 'uncalibrated_model' must be
+   * labelled where the decision shows; a stale measurement was NOT
+   * applied and says so.
+   */
+  calibration:
+    | 'uncalibrated_model'
+    | 'field_measurement_applied'
+    | 'field_measurement_stale';
+  /** Age (days) of the applied/stale measurement's newest part. */
+  measurementAgeDays: number | null;
 }
 
 /** Single-irrigation depth above this (mm) is not shown as a primary number. */
@@ -257,9 +281,55 @@ export function mapLiveDecision(
     sprayValue !== null ||
     ranged(input('rh_pct'), 0, 100) !== null;
 
+  // Sensitivity range: only when it brackets the shown depth sanely.
+  // A malformed/inverted range is dropped (unavailable), never displayed.
+  const rangeLow = ranged(irr.depth_range_mm?.low_mm, 0, 500);
+  const rangeHigh = ranged(irr.depth_range_mm?.high_mm, 0, 500);
+  const depthRangeMm =
+    depthMm !== null &&
+    rangeLow !== null &&
+    rangeHigh !== null &&
+    rangeLow <= rangeHigh &&
+    rangeLow <= depthMm + 0.2 &&
+    depthMm <= rangeHigh + 0.2
+      ? {
+          low: rangeLow,
+          high: rangeHigh,
+          refillLow: ranged(irr.depth_range_mm?.refill_low_mm, 0, 1000),
+          refillHigh: ranged(irr.depth_range_mm?.refill_high_mm, 0, 1000),
+          cappedByBound: Boolean(irr.depth_range_mm?.dose_range_capped_by_bound),
+        }
+      : null;
+  const volLow = ranged(irr.volume_range_per_feddan_m3?.low_m3, 0, Number.MAX_SAFE_INTEGER);
+  const volHigh = ranged(irr.volume_range_per_feddan_m3?.high_m3, 0, Number.MAX_SAFE_INTEGER);
+  const volumeRangePerFeddanM3 =
+    depthRangeMm !== null && volLow !== null && volHigh !== null && volLow <= volHigh
+      ? { low: volLow, high: volHigh }
+      : depthRangeMm !== null
+        ? {
+            low: Math.round(depthRangeMm.low * 4.20083),
+            high: Math.round(depthRangeMm.high * 4.20083),
+          }
+        : null;
+  const calibration =
+    irr.calibration === 'field_measurement_applied' ||
+    irr.calibration === 'field_measurement_stale'
+      ? irr.calibration
+      : 'uncalibrated_model';
+  const measAges = [
+    ranged(irr.field_measurement?.theta_age_days, 0, 3650),
+    ranged(irr.field_measurement?.irrigation_age_days, 0, 3650),
+  ].filter((v): v is number => v !== null);
+
   return {
     telemetry,
     vitals,
+    depthRangeMm,
+    volumeRangePerFeddanM3,
+    splitRemainderMm: ranged(irr.split_application?.remainder_mm, 0, 1000),
+    saturationWarning: Boolean(irr.saturation_warning),
+    calibration,
+    measurementAgeDays: measAges.length ? Math.min(...measAges) : null,
     urgency: irr.urgency ?? null,
     et0MmDay,
     etcMmDay,

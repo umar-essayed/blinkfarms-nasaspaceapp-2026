@@ -3,6 +3,10 @@
 import { getDb, type Row } from './db';
 import { newId, nowIso, rowToUser, type AuthUser } from './auth';
 import { calculatePolygonAreaFeddan, type LatLon } from '../fieldPresets';
+import {
+  MAX_STORED_MEASUREMENTS,
+  validateFieldMeasurement,
+} from '../fieldMeasurement';
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const parseJson = (v: unknown) => {
@@ -77,6 +81,18 @@ export function parseFieldInput(body: Record<string, unknown> | null, partial: b
         return { ok: false, error: `${key}_too_large` };
       }
       out[key] = body[key];
+    }
+  }
+  // Field measurements live in wizard.fieldMeasurements on the owner's
+  // field row. Validate them at the boundary: an impossible/future/
+  // undated reading must not be stored and later applied as fact.
+  const wizard = out.wizard as Record<string, unknown> | null | undefined;
+  if (wizard && typeof wizard === 'object' && !Array.isArray(wizard)
+      && wizard.fieldMeasurements !== undefined) {
+    const list = wizard.fieldMeasurements;
+    if (!Array.isArray(list) || list.length > MAX_STORED_MEASUREMENTS
+        || list.some((item) => !validateFieldMeasurement(item).ok)) {
+      return { ok: false, error: 'invalid_field_measurements' };
     }
   }
   if (Array.isArray(out.polygon)) {

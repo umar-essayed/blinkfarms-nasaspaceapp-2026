@@ -213,11 +213,54 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
             p_table=float(p_table) if p_table is not None else None,
             etc_mm_day=etc_val, efficiency=float(eff) if eff else None,
             theta_profile_depth_m=THETA_PROFILE_DEPTH_M,
-            theta_fc_alt=fc_alt, theta_wp_alt=wp_alt)
+            theta_fc_alt=fc_alt, theta_wp_alt=wp_alt,
+            field_measurement=p.get("field_measurement"), now=now)
         net_mm = assess["recommended_net_mm"]
         gross_mm = assess["recommended_gross_mm"]
         depth = gross_mm if gross_mm is not None else net_mm
         severe = assess["conflict_level"] == "severe"
+        # A field measurement corrects theta, so urgency/REW follow the
+        # effective theta, not the raw modelled one.
+        if assess["calibration"] == "field_measurement_applied":
+            urgency = {"irrigate_soon": "irrigate_soon",
+                       "plan_irrigation": "plan_irrigation",
+                       "on_schedule": "on_schedule"}[assess["urgency"]]
+            rew = assess["rew"]
+            soil_status["value"] = assess["rew"]
+            soil_status["theta_effective_m3m3"] = assess["theta_effective_m3m3"]
+            soil_status["limitations"] = soil_status["limitations"] + [
+                "REW uses the field-measurement-corrected theta; the raw "
+                "modelled theta is in theta_root_m3m3."]
+        depth_range = assess["depth_range_mm"]
+        # Range follows the shown depth: gross range when gross is shown.
+        shown_range = (assess["gross_depth_range_mm"]
+                       if gross_mm is not None and assess["gross_depth_range_mm"]
+                       else depth_range)
+        volume_range_feddan = None
+        volume_range_total = None
+        if shown_range is not None:
+            volume_range_feddan = {
+                "low_m3": round(shown_range["low_mm"] * FEDDAN_M3_PER_MM, 1),
+                "high_m3": round(shown_range["high_mm"] * FEDDAN_M3_PER_MM, 1),
+            }
+            if area:
+                volume_range_total = {
+                    "low_m3": round(volume_range_feddan["low_m3"] * float(area), 1),
+                    "high_m3": round(volume_range_feddan["high_m3"] * float(area), 1),
+                }
+        calibration_note = {
+            "uncalibrated_model": (
+                "Uncalibrated model: no field measurement for this field; "
+                "the depth is a model/map estimate with a declared "
+                "sensitivity range, not a field-verified dose."),
+            "field_measurement_applied": (
+                "Corrected by the user's dated field measurement "
+                "(declared age-decaying weight); probe/entry error is "
+                "unknown and not in the range."),
+            "field_measurement_stale": (
+                "Stored field measurement is stale/unusable and was NOT "
+                "applied; this is the uncalibrated model estimate."),
+        }[assess["calibration"]]
         irr = _rec(round(depth, 1) if depth is not None else None, "mm",
                    "degraded",
                    ["theta_root_0_81_m3m3", "theta_fc_soilgrids_m3m3",
@@ -231,6 +274,7 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                     "without irrigation-water EC.",
                     "No canal quota, pump capacity or scheduling constraint is modelled."]
                    + assess["conflict_reasons"]
+                   + [calibration_note]
                    + (["Net depth only: application efficiency not supplied."] if eff is None else [])
                    + [urgency_note],
                    missing_reason=("severe cross-source soil conflict: urgency only, "
@@ -255,6 +299,17 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                    conflict_level=assess["conflict_level"],
                    decision=assess["decision"],
                    alt_soil_limits=assess["alt_soil_limits"],
+                   depth_range_mm=shown_range,
+                   net_depth_range_mm=depth_range,
+                   volume_range_per_feddan_m3=volume_range_feddan,
+                   volume_range_total_m3=volume_range_total,
+                   split_application=assess["split_application"],
+                   saturation_warning=assess["saturation_warning"],
+                   calibration=assess["calibration"],
+                   field_measurement=assess["field_measurement"],
+                   theta_effective_m3m3=assess["theta_effective_m3m3"],
+                   method_max_mm=assess["method_max_mm"],
+                   method_max_reason=assess["method_max_reason"],
                    volume_per_feddan_m3=round(depth * FEDDAN_M3_PER_MM, 1) if depth is not None else None,
                    volume_total_m3=round(depth * FEDDAN_M3_PER_MM * float(area), 1)
                    if (depth is not None and area) else None,
@@ -274,6 +329,13 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                    taw_mm=None, raw_mm=None, depletion_mm=None, basis_depth_m=None,
                    capped_by_raw=False, conflict_level=None, decision=None,
                    alt_soil_limits=None,
+                   depth_range_mm=None, net_depth_range_mm=None,
+                   volume_range_per_feddan_m3=None, volume_range_total_m3=None,
+                   split_application=None, saturation_warning=False,
+                   calibration="uncalibrated_model",
+                   field_measurement=None, theta_effective_m3m3=None,
+                   method_max_mm=None,
+                   method_max_reason="unavailable: no depth computed",
                    volume_per_feddan_m3=None,
                    volume_total_m3=None, urgency=urgency, urgency_escalated_by_esi=False,
                    urgency_basis_rew=round(rew, 3) if rew is not None else None,
