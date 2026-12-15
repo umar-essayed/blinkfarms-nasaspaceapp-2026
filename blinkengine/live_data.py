@@ -570,6 +570,57 @@ LOW_COVERAGE_PCT = 30.0
 MAX_POLYGON_SPAN_DEG = 0.5
 _PIXEL_M = {"sentinel2": 10.0, "landsat": 30.0}
 
+# In-field greenness zones (r14): absolute NDVI cuts, the same 0.2/0.4
+# boundaries the UI legend and classifyNdvi use — not in-field terciles,
+# which would always paint a third of every field "weak". The engine
+# zones are SAMPLE-based (the same grid samples as the polygon mean, no
+# extra upstream reads) and are labelled as such; the map's zone layer
+# uses full-raster categorical counts, so the two shares can differ and
+# each carries its method. Greenness only — never a cause diagnosis.
+ZONE_LOW_MAX = 0.2
+ZONE_MID_MAX = 0.4
+ZONE_WEAK_SHARE_PCT = 15.0
+ZONE_WHOLE_FIELD_PCT = 50.0
+
+
+def sample_zones(values: List[float]) -> Optional[Dict[str, Any]]:
+    """Low/mid/high shares of sampled NDVI values, or None with no samples.
+
+    Shares are of valid samples only; each sample is 1/len(values) of the
+    estimate, so with <=25 samples the granularity is coarse and declared
+    via samples_valid. Recommendation mirrors the UI rule: a weak share
+    inside a greener field -> inspect_weak; a mostly-low field ->
+    inspect_whole; otherwise none.
+    """
+    if not values:
+        return None
+    counts = {"low": 0, "mid": 0, "high": 0}
+    for value in values:
+        if value < ZONE_LOW_MAX:
+            counts["low"] += 1
+        elif value < ZONE_MID_MAX:
+            counts["mid"] += 1
+        else:
+            counts["high"] += 1
+    total = len(values)
+    shares = {k: round(100.0 * v / total, 1) for k, v in counts.items()}
+    if shares["low"] >= ZONE_WHOLE_FIELD_PCT:
+        recommendation = "inspect_whole"
+    elif shares["low"] >= ZONE_WEAK_SHARE_PCT:
+        recommendation = "inspect_weak"
+    else:
+        recommendation = "none"
+    return {
+        "basis": "sample",
+        "thresholds": {"low_max": ZONE_LOW_MAX, "mid_max": ZONE_MID_MAX},
+        "counts": counts,
+        "share_pct": shares,
+        "samples_valid": total,
+        "recommendation": recommendation,
+        "method": "shares of the valid grid samples inside the polygon "
+                  "(sample estimate, not full-raster pixel counts)",
+    }
+
 
 def validate_polygon(polygon: Any) -> List[Tuple[float, float]]:
     """Normalize [[lat, lon], ...] or raise ValueError. Never repairs silently."""
@@ -695,7 +746,7 @@ def _polygon_ndvi_stats(source: str, pts: List[Tuple[float, float]], assets,
         "samples_requested": len(samples), "samples_valid": 0,
         "samples_masked_scl": 0, "samples_invalid": 0, "samples_read_failed": 0,
         "coverage_pct": None, "mean": None, "median": None, "std": None,
-        "min": None, "max": None,
+        "min": None, "max": None, "sample_zones": None,
         "scl_mask_applied": bool(scl_asset.get("href")),
     }
     if not samples or not red_asset.get("href") or not nir_asset.get("href"):
@@ -743,6 +794,7 @@ def _polygon_ndvi_stats(source: str, pts: List[Tuple[float, float]], assets,
         stats["std"] = round(statistics.pstdev(values), 4) if len(values) > 1 else 0.0
         stats["min"] = round(min(values), 4)
         stats["max"] = round(max(values), 4)
+        stats["sample_zones"] = sample_zones(values)
     return stats, attempts
 
 

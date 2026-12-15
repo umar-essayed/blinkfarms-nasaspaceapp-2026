@@ -1,7 +1,23 @@
 import { NextResponse } from 'next/server';
 import type { MoistureLayerData, NdviLayerData } from '@/lib/gis';
+import type { LatLon } from '@/lib/fieldPresets';
+import {
+  ZONE_LOW_MAX,
+  ZONE_MID_MAX,
+  ZONE_PIXEL_M,
+  ZONING_SOURCE,
+  clipPolygonHalf,
+  countsFromHistogram,
+  dominantCompass,
+  ringMidlines,
+  zoneExpression,
+  zonesFromCounts,
+  type Compass,
+  type ZoningLayerData,
+} from '@/lib/zoning';
 import { apiErrorBody, createRateLimiter } from '@/lib/server/proxyGuards';
 import { requireProxySession } from '@/lib/server/auth';
+import { getField } from '@/lib/server/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +32,12 @@ export const dynamic = 'force-dynamic';
  *   /api/tiles/ndvi with the returned scene id.
  * - moisture: Open-Meteo modelled soil-moisture point value by depth band.
  *   A weather-model grid value, labelled as such — never a field probe.
+ * - zones (layer=zones&fieldId=<id>): in-field greenness zoning. The field
+ *   is loaded server-side by id under the session owner — the client never
+ *   supplies the polygon, so zoning always runs on the saved boundary of
+ *   a field the caller owns. Full-raster categorical counts inside that
+ *   polygon (lib/zoning.ts thresholds + SCL mask) via TiTiler STAC
+ *   statistics; the classified tiles go through /api/tiles/ndvi-zones.
  *
  * Failures return status 'unavailable' with a reason; nothing is estimated
  * from crop type, cloud cover, or neighbouring values. In-memory cache:
@@ -184,6 +206,200 @@ async function ndviLayer(lat: number, lon: number): Promise<NdviLayerData> {
   };
 }
 
+// --- In-field greenness zoning -------------------------------------------------
+// One categorical statistics call over the owned field polygon; when the
+// weak zone earns a recommendation, four more over the bbox halves locate
+// it by weak-pixel counts. Cold cost measured 2026-12-15: ~10 s first
+// statistics call on the public TiTiler, ~1 s warm; results cache 6 h.
+
+function zoningUnavailable(
+  reason: ZoningLayerData['reason'],
+  extra: Partial<ZoningLayerData> = {},
+): ZoningLayerData {
+  return {
+    status: 'unavailable',
+    reason,
+    thresholds: { lowMax: ZONE_LOW_MAX, midMax: ZONE_MID_MAX },
+    pixelM: ZONE_PIXEL_M,
+    source: ZONING_SOURCE,
+    ...extra,
+  };
+}
+
+/** Validate a stored polygon; returns the ring or an unavailable reason. */
+function storedRing(polygon: unknown): { ring: LatLon[] } | { reason: string } {
+  if (!Array.isArray(polygon) || polygon.length < 3 || polygon.length > 500) {
+    return { reason: 'no_boundary' };
+  }
+  const ring: LatLon[] = [];
+  for (const pt of polygon) {
+    if (
+      !Array.isArray(pt) || pt.length !== 2 ||
+      typeof pt[0] !== 'number' || typeof pt[1] !== 'number' ||
+      !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) ||
+      Math.abs(pt[0]) > 90 || Math.abs(pt[1]) > 180
+    ) {
+      return { reason: 'no_boundary' };
+    }
+    ring.push([pt[0], pt[1]]);
+  }
+  const lats = ring.map((p) => p[0]);
+  const lons = ring.map((p) => p[1]);
+  // Same declared bound as the engine: > ~55 km span is a region, not a field.
+  if (Math.max(...lats) - Math.min(...lats) > 0.5 || Math.max(...lons) - Math.min(...lons) > 0.5) {
+    return { reason: 'polygon_too_large' };
+  }
+  return { ring };
+}
+
+async function categoricalCounts(
+  itemId: string,
+  ring: LatLon[],
+): Promise<Map<number, number> | null> {
+  const itemUrl = `https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/${itemId}`;
+  const params = new URLSearchParams({
+    url: itemUrl,
+    expression: zoneExpression(),
+    categorical: 'true',
+  });
+  params.append('assets', 'nir');
+  params.append('assets', 'red');
+  params.append('assets', 'scl');
+  const geojson = {
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [[...ring.map(([la, lo]) => [lo, la]), [ring[0][1], ring[0][0]]]],
+    },
+  };
+  const data = await fetchJson(
+    `https://titiler.xyz/stac/statistics?${params.toString()}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(geojson) },
+    30_000,
+  );
+  return countsFromHistogram(data?.properties?.statistics?.b1?.histogram);
+}
+
+async function zonesLayer(field: { polygon: unknown }): Promise<ZoningLayerData> {
+  const stored = storedRing(field.polygon);
+  if (!('ring' in stored)) return zoningUnavailable(stored.reason);
+  const ring = stored.ring;
+
+  const end = new Date();
+  const start = new Date(end.getTime() - 45 * 24 * 3600 * 1000);
+  const fmt = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  let payload: any;
+  try {
+    payload = await fetchJson(
+      'https://earth-search.aws.element84.com/v1/search',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          collections: ['sentinel-2-l2a'],
+          intersects: {
+            type: 'Polygon',
+            coordinates: [[...ring.map(([la, lo]) => [lo, la]), [ring[0][1], ring[0][0]]]],
+          },
+          datetime: `${fmt(start)}/${fmt(end)}`,
+          // limit 5: the 10-feature body truncated on real networks
+          // (measured in the engine, r13); 5 still spans ~25 days.
+          limit: 5,
+          sortby: [{ field: 'properties.datetime', direction: 'desc' }],
+        }),
+      },
+      15_000,
+    );
+  } catch {
+    return zoningUnavailable('scene_search_failed');
+  }
+  const features: any[] = Array.isArray(payload?.features) ? payload.features : [];
+  if (features.length === 0) return zoningUnavailable('no_scene_45d');
+  const chosen =
+    features.find(
+      (f) =>
+        typeof f?.properties?.['eo:cloud_cover'] === 'number' &&
+        f.properties['eo:cloud_cover'] <= 30,
+    ) ?? features[0];
+  const props = chosen.properties ?? {};
+  const sceneDate: string | undefined = props.datetime;
+  const sceneMeta: Partial<ZoningLayerData> = {
+    item: typeof chosen.id === 'string' ? chosen.id : undefined,
+    sceneDate,
+    ageDays: sceneDate
+      ? Math.max(0, Math.floor((Date.now() - Date.parse(sceneDate)) / 86_400_000))
+      : undefined,
+    cloudCoverPct:
+      typeof props['eo:cloud_cover'] === 'number' ? props['eo:cloud_cover'] : null,
+  };
+  if (!sceneMeta.item) return zoningUnavailable('statistics_failed', sceneMeta);
+
+  let counts: Map<number, number> | null;
+  try {
+    counts = await categoricalCounts(sceneMeta.item, ring);
+  } catch {
+    return zoningUnavailable('statistics_failed', sceneMeta);
+  }
+  if (!counts) return zoningUnavailable('statistics_failed', sceneMeta);
+
+  const outcome = zonesFromCounts(counts);
+  if (!outcome.ok) {
+    return zoningUnavailable(outcome.reason, {
+      ...sceneMeta,
+      validPixels: outcome.validPixels,
+      maskedPixels: outcome.maskedPixels,
+      coveragePct: outcome.coveragePct,
+    });
+  }
+
+  // Weak-zone location from bbox-half weak-pixel counts, only when the
+  // recommendation actually sends the farmer to a zone.
+  let weakLocation: Compass | null = null;
+  if (outcome.recommendation === 'inspect_weak') {
+    const mid = ringMidlines(ring);
+    if (mid) {
+      const halves: [LatLon[], LatLon[], LatLon[], LatLon[]] = [
+        clipPolygonHalf(ring, 'lat', 'above', mid.midLat),
+        clipPolygonHalf(ring, 'lat', 'below', mid.midLat),
+        clipPolygonHalf(ring, 'lon', 'above', mid.midLon),
+        clipPolygonHalf(ring, 'lon', 'below', mid.midLon),
+      ];
+      try {
+        const halfCounts = await Promise.all(
+          halves.map((half) =>
+            half.length >= 3
+              ? categoricalCounts(sceneMeta.item as string, half)
+              : Promise.resolve(null),
+          ),
+        );
+        const low = halfCounts.map((c) => (c ? Math.round(c.get(1) ?? 0) : 0));
+        // A failed half read must not fabricate a direction: require all
+        // four counts before naming a compass point.
+        if (halfCounts.every((c) => c !== null)) {
+          weakLocation = dominantCompass(low[0], low[1], low[2], low[3]);
+        }
+      } catch {
+        weakLocation = null;
+      }
+    }
+  }
+
+  return {
+    status: 'ok',
+    ...sceneMeta,
+    zones: outcome.zones,
+    validPixels: outcome.validPixels,
+    maskedPixels: outcome.maskedPixels,
+    coveragePct: outcome.coveragePct,
+    recommendation: outcome.recommendation,
+    weakLocation,
+    thresholds: { lowMax: ZONE_LOW_MAX, midMax: ZONE_MID_MAX },
+    pixelM: ZONE_PIXEL_M,
+    source: ZONING_SOURCE,
+  };
+}
+
 const MOISTURE_BANDS: [string, string][] = [
   ['soil_moisture_0_to_1cm', '0-1'],
   ['soil_moisture_1_to_3cm', '1-3'],
@@ -261,6 +477,46 @@ export async function GET(request: Request) {
   }
   const { searchParams } = new URL(request.url);
   const layer = searchParams.get('layer');
+  if (layer === 'zones') {
+    // Ownership is the boundary: zoning needs a real session and loads the
+    // field by id under that owner. No polygon is accepted from the client.
+    const fieldId = searchParams.get('fieldId') ?? '';
+    if (!/^[A-Za-z0-9_-]{8,80}$/.test(fieldId)) {
+      return NextResponse.json(
+        {
+          ...apiErrorBody('invalid_params', 'layer=zones requires a valid fieldId.'),
+          status: 'unavailable',
+          errorDetail: { code: 'invalid_params', message: 'layer=zones requires a valid fieldId.', retryable: false },
+        },
+        { status: 400 },
+      );
+    }
+    if (!gate.session) {
+      return NextResponse.json(
+        {
+          ...apiErrorBody('authentication_required', 'Sign in required.'),
+          status: 'unavailable',
+          errorDetail: { code: 'authentication_required', message: 'Sign in required.', retryable: false },
+        },
+        { status: 401 },
+      );
+    }
+    const field = await getField(gate.session.user.id, fieldId);
+    if (!field) return NextResponse.json(zoningUnavailable('field_not_found'));
+    // Cache key carries a polygon fingerprint: a redrawn boundary must
+    // never be served shares computed on the old ring.
+    const fingerprint = JSON.stringify(field.polygon ?? null);
+    let hash = 0;
+    for (let i = 0; i < fingerprint.length; i += 1) {
+      hash = (Math.imul(hash, 31) + fingerprint.charCodeAt(i)) | 0;
+    }
+    const key = `zones:${gate.session.user.id}:${fieldId}:${(hash >>> 0).toString(36)}:${fingerprint.length}`;
+    const hit = cacheGet(key);
+    if (hit) return NextResponse.json(hit);
+    const body = await zonesLayer(field);
+    if (body.status === 'ok') cacheSet(key, body, 6 * 3600);
+    return NextResponse.json(body);
+  }
   const latRaw = searchParams.get('lat');
   const lonRaw = searchParams.get('lon');
   // Missing coordinates are invalid, never 0,0 (Number(null) === 0 would

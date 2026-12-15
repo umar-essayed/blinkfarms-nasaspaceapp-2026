@@ -18,6 +18,7 @@
 
 import { FEDDAN_M2, calculatePolygonAreaSquareMeters, type LatLon } from './fieldPresets';
 import { formatArea as formatAreaUnit, type AreaUnit } from './units';
+import { zoneColormapJson, zoneExpression } from './zoning';
 
 export type TileSourceId =
   | 'imagery'
@@ -26,6 +27,7 @@ export type TileSourceId =
   | 'streets'
   | 'topo'
   | 'ndvi'
+  | 'ndvi-zones'
   | 'soil-clay';
 
 export interface TileSource {
@@ -82,6 +84,15 @@ export const TILE_SOURCES: Record<TileSourceId, TileSource> = {
   },
   ndvi: {
     id: 'ndvi',
+    attribution: 'Sentinel-2 (Copernicus) · Earth Search · TiTiler',
+    maxNativeZoom: 16,
+    minZoom: 0,
+    maxZoom: 19,
+    // A named scene never changes; cache it hard.
+    cacheMaxAgeSec: 604_800,
+  },
+  'ndvi-zones': {
+    id: 'ndvi-zones',
     attribution: 'Sentinel-2 (Copernicus) · Earth Search · TiTiler',
     maxNativeZoom: 16,
     minZoom: 0,
@@ -207,7 +218,7 @@ export function parseTileRequest(
   const limit = 2 ** zi;
   if (xi >= limit || yi >= limit) return { ok: false, error: 'tile_out_of_range' };
 
-  if (src.id === 'ndvi') {
+  if (src.id === 'ndvi' || src.id === 'ndvi-zones') {
     if (typeof item !== 'string' || !SENTINEL_ITEM_RE.test(item)) {
       return { ok: false, error: 'invalid_item' };
     }
@@ -275,6 +286,23 @@ export function tileUpstreamUrl(tile: TileRequest): string {
       });
       params.append('assets', 'nir');
       params.append('assets', 'red');
+      return `https://titiler.xyz/stac/tiles/WebMercatorQuad/${z}/${x}/${y}.png?${params.toString()}`;
+    }
+    case 'ndvi-zones': {
+      // Classified in-field zones (lib/zoning.ts): per-pixel NDVI cut at
+      // the declared absolute thresholds, SCL-masked pixels are class 0
+      // and nodata=0 keeps them transparent instead of painting a zone
+      // over cloud. The map clips these tiles to the field boundary.
+      const itemUrl = `https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/${tile.item}`;
+      const params = new URLSearchParams({
+        url: itemUrl,
+        expression: zoneExpression(),
+        colormap: zoneColormapJson(),
+        nodata: '0',
+      });
+      params.append('assets', 'nir');
+      params.append('assets', 'red');
+      params.append('assets', 'scl');
       return `https://titiler.xyz/stac/tiles/WebMercatorQuad/${z}/${x}/${y}.png?${params.toString()}`;
     }
     case 'soil-clay': {
@@ -426,7 +454,7 @@ export interface MoistureLayerData {
 
 // --- Analytical layer metadata ---------------------------------------------------
 
-export type GisLayerId = 'boundary' | 'ndvi' | 'moisture' | 'soil' | 'labels';
+export type GisLayerId = 'boundary' | 'ndvi' | 'zones' | 'moisture' | 'soil' | 'labels';
 
 export interface GisLayerMeta {
   id: GisLayerId;
@@ -457,6 +485,16 @@ export const GIS_LAYERS: GisLayerMeta[] = [
     labelEn: 'Crop greenness',
     sourceAr: 'قمر بصري عالي الدقة (10م) — أحدث مشهد قليل السحاب',
     sourceEn: 'High-res optical satellite (10 m) — latest low-cloud scene',
+    resolutionAr: '10 م لكل بكسل',
+    resolutionEn: '10 m per pixel',
+    concept: 'ndvi',
+  },
+  {
+    id: 'zones',
+    labelAr: 'تباين الخضرة',
+    labelEn: 'Greenness zones',
+    sourceAr: 'نفس مشهد القمر البصري — تقسيم داخل حدود حقلك المحفوظ',
+    sourceEn: 'Same optical scene — split inside your saved field boundary',
     resolutionAr: '10 م لكل بكسل',
     resolutionEn: '10 m per pixel',
     concept: 'ndvi',

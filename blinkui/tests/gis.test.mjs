@@ -39,6 +39,10 @@ test('tile proxy validation accepts only allowlisted bounded tiles', () => {
   assert.equal(parseTileRequest('imagery', '15', '19210', '13429').ok, true);
   assert.equal(parseTileRequest('streets', '19', '0', '0').ok, true);
   assert.equal(parseTileRequest('ndvi', '14', '9610', '6714', 'S2C_36RUV_20261213_0_L2A').ok, true);
+  assert.equal(parseTileRequest('ndvi-zones', '14', '9610', '6714', 'S2C_36RUV_20261213_0_L2A').ok, true);
+  // Zone tiles without a strict scene id never reach URL construction.
+  assert.equal(parseTileRequest('ndvi-zones', '14', '9610', '6714').ok, false);
+  assert.equal(parseTileRequest('ndvi-zones', '14', '9610', '6714', 'evil').ok, false);
   assert.equal(parseTileRequest('soil-clay', '12', '2401', '1678').ok, true);
 });
 
@@ -96,6 +100,16 @@ test('upstream URLs are built only on fixed allowlisted hosts', () => {
   assert.equal(ndvi.searchParams.get('expression'), '(b1-b2)/(b1+b2)');
   assert.deepEqual(ndvi.searchParams.getAll('assets'), ['nir', 'red']);
   assert.match(ndvi.searchParams.get('url'), /^https:\/\/earth-search\.aws\.element84\.com\/v1\/collections\/sentinel-2-l2a\/items\/S2C_36RUV_20261213_0_L2A$/);
+  // Zone tiles: classified expression + SCL asset + discrete colormap,
+  // masked pixels transparent via nodata=0.
+  const zones = new URL(
+    tileUpstreamUrl({ source: 'ndvi-zones', z: 14, x: 9610, y: 6714, item: 'S2C_36RUV_20261213_0_L2A' }),
+  );
+  assert.equal(zones.host, 'titiler.xyz');
+  assert.deepEqual(zones.searchParams.getAll('assets'), ['nir', 'red', 'scl']);
+  assert.equal(zones.searchParams.get('nodata'), '0');
+  assert.match(zones.searchParams.get('expression'), /b3!=8/);
+  assert.deepEqual(Object.keys(JSON.parse(zones.searchParams.get('colormap'))).sort(), ['1', '2', '3']);
 });
 
 test('browser tile URLs are same-origin proxy paths', () => {
@@ -154,7 +168,7 @@ test('NDVI legend matches the raster rescale and classes are honest', () => {
 });
 
 test('every layer declares source, resolution, and a concept', () => {
-  assert.deepEqual(GIS_LAYERS.map((l) => l.id), ['boundary', 'ndvi', 'moisture', 'soil', 'labels']);
+  assert.deepEqual(GIS_LAYERS.map((l) => l.id), ['boundary', 'ndvi', 'zones', 'moisture', 'soil', 'labels']);
   for (const layer of GIS_LAYERS) {
     assert.ok(layer.sourceAr && layer.sourceEn, layer.id);
     assert.ok(layer.resolutionAr && layer.resolutionEn, layer.id);
