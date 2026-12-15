@@ -866,14 +866,128 @@ a.bf-chip:hover {
 }
 
 /* ---------- Focus: visible everywhere, never removed ---------- */
+/* !important is deliberate (r12-states): page-level `focus:outline-none`
+   utilities (27 sites, some with no ring replacement) out-specify a plain
+   :focus-visible rule and made keyboard focus invisible on inputs.
+   A visible outline is an accessibility floor, not a style choice. */
 a:focus-visible,
 button:focus-visible,
 select:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid var(--earth-green);
+  outline: 3px solid var(--earth-green) !important;
   outline-offset: 2px;
+}
+
+/*
+ * ---------- Accessibility floors over legacy arbitrary values ----------
+ * r12-states audit: the pre-AA muted #7E907C (3.13:1 on cream) is still
+ * hardcoded as text-[#7E907C] in 69 places across page files, and
+ * text-[9px]/text-[10px] appear 48 times. Editing every page file from
+ * this slice would collide with the page slices, so the floor lives
+ * here: equal specificity, later in the sheet than @tailwind utilities.
+ * New code must use the tokens (--text-muted #5F735D, >=11px); when a
+ * page slice rewrites a class to the token this rule simply stops
+ * matching it. Placeholder text gets the same floor.
+ */
+[class*='text-[#7E907C]'] {
+  color: var(--text-muted);
+}
+input[class]::placeholder,
+textarea[class]::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+[class*='text-[9px]'],
+[class*='text-[10px]'] {
+  font-size: 11px;
+}
+
+/* Skip link (AppHeader): hidden until keyboard focus, then a real target. */
+.bf-skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.bf-skip-link:focus-visible {
+  position: fixed;
+  top: 0.5rem;
+  inset-inline-start: 0.5rem;
+  z-index: 6000;
+  width: auto;
+  height: auto;
+  clip: auto;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--bf-radius-sm);
+  background: var(--forest-ruin);
+  color: var(--cream-on-forest);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* Connection banner: only rendered offline / briefly on reconnect. */
+.bf-connection-banner {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  z-index: 7000;
+  padding: 0.5rem 1rem;
+  text-align: center;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.4;
+  background: var(--forest-deep);
+  color: var(--cream-on-forest);
+}
+.bf-connection-banner-back {
+  background: var(--earth-green);
+}
+
+/* Toast: transient confirmation, bottom-center above the mobile nav. */
+.bf-toast {
+  position: fixed;
+  bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  inset-inline: 0;
+  z-index: 7000;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  padding-inline: 1rem;
+}
+@media (min-width: 768px) {
+  .bf-toast {
+    bottom: 1.5rem;
+  }
+}
+.bf-toast-inner {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 28rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--bf-radius);
+  background: var(--forest-deep);
+  color: var(--cream-on-forest);
+  font-size: 0.875rem;
+  font-weight: 600;
+  box-shadow: var(--bf-shadow-lift);
+}
+.bf-toast-inner button {
+  min-height: var(--bf-touch);
+  min-width: var(--bf-touch);
+  color: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 800;
+  text-decoration: underline;
 }
 
 @media (prefers-reduced-motion: reduce) {

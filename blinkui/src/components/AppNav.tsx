@@ -16,6 +16,7 @@ import type { Language } from '@/lib/types';
 import { readAuthProfile, readLang, writeLang, type AuthProfile } from '@/lib/flow';
 import { ownerLangKey, ownerScopeKey } from '@/lib/chatScope';
 import { syncAccountSettings, updateSetting } from '@/lib/settingsClient';
+import { restoreSessionProfile } from '@/lib/sessionRestore';
 import {
   LayersIcon,
   LightningIcon,
@@ -109,6 +110,22 @@ export function AppHeader({
   const ar = lang === 'ar';
   return (
     <header className="bf-header">
+      {/* Keyboard/screen-reader shortcut past the chrome. Pages render a
+          bare <main> (no shared id), so focus the first main directly. */}
+      <a
+        href="#main"
+        className="bf-skip-link"
+        onClick={(e) => {
+          const main = document.querySelector('main');
+          if (main) {
+            e.preventDefault();
+            main.setAttribute('tabindex', '-1');
+            main.focus({ preventScroll: false });
+          }
+        }}
+      >
+        {ar ? 'تخطَّ إلى المحتوى' : 'Skip to content'}
+      </a>
       <div className="bf-header-inner">
         <Link href="/dashboard" className="bf-brand" aria-label="BlinkFarms">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -178,8 +195,27 @@ export function useAppGate(nextPath: string): {
     document.documentElement.lang = l;
     document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
     if (!p) {
-      router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
-      return;
+      // No display profile on this device is NOT proof of sign-out: a
+      // live session cookie (new device, cleared storage, deep link)
+      // restores the profile from the server before we bounce to login.
+      let cancelled = false;
+      void restoreSessionProfile().then((r) => {
+        if (cancelled) return;
+        if (r.kind === 'restored') {
+          setProfile(r.user);
+          setReady(true);
+          void syncAccountSettings().then((resolved) => {
+            if (resolved?.lang && resolved.lang !== l) {
+              setLang(resolved.lang);
+              document.documentElement.lang = resolved.lang;
+              document.documentElement.dir = resolved.lang === 'ar' ? 'rtl' : 'ltr';
+            }
+          });
+        } else {
+          router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
+        }
+      });
+      return () => { cancelled = true; };
     }
     setProfile(p);
     setReady(true);

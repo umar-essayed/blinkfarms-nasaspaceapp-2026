@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Cairo } from 'next/font/google';
 import './globals.css';
+import ConnectionBanner from '@/components/ConnectionBanner';
 
 /* One font for the whole product: Cairo 400..900, Omar's original
    weights from d8cfd16 (Arabic + Latin). */
@@ -48,6 +49,7 @@ export default function RootLayout({
       {/* Map tiles load same-origin through /api/tiles (allowlisted proxy),
           so no third-party tile host needs a preconnect. */}
       <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden font-sans bg-[#F8F5EE] text-[#243023]">
+        <ConnectionBanner />
         {children}
         <script
           dangerouslySetInnerHTML={{

@@ -10,6 +10,7 @@ import { UserProfile } from '@/components/AuthGateway';
 import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
 import { accountApi, type AccountUser } from '@/lib/accountClient';
 import { syncAccountSettings } from '@/lib/settingsClient';
+import { restoreSessionProfile, safeNextPath } from '@/lib/sessionRestore';
 
 declare global {
   interface Window {
@@ -55,6 +56,7 @@ function LoginForm() {
   const [isLoading, setIsLoading] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [authSuccess, setAuthSuccess] = useState<string | null>(null);
   const [googleLoaded, setGoogleLoaded] = useState(false);
   const googleBtnContainerRef = useRef<HTMLDivElement>(null);
@@ -75,12 +77,26 @@ function LoginForm() {
     document.documentElement.dir = effective === 'ar' ? 'rtl' : 'ltr';
 
     // A localStorage profile is display data, not proof of authentication.
-    // Only the server session cookie (/api/auth/me) auto-redirects.
-    accountApi.me().then(({ status, data }) => {
-      if (status === 200 && data.user) {
-        router.replace(data.user.onboardingCompleted ? '/' : '/onboarding');
+    // Only the server session cookie (/api/auth/me) auto-redirects — and
+    // when it does, it restores the display profile and honors the deep
+    // link (?next=) instead of dumping the user on the landing page.
+    const next = safeNextPath(searchParams.get('next'));
+    restoreSessionProfile().then((r) => {
+      if (r.kind === 'restored') {
+        router.replace(
+          r.user.onboardingCompleted ? next ?? '/' : '/onboarding'
+        );
+      } else if (r.kind === 'signed-out' && next) {
+        // Arrived here from an app page with no live session: say so,
+        // and promise the return trip we actually make after sign-in.
+        setSessionNotice(
+          effective === 'ar'
+            ? 'جلستك انتهت أو لسه مسجّلتش على الجهاز ده. سجّل دخولك وهنرجّعك لمكانك.'
+            : 'Your session ended, or you have not signed in on this device yet. Sign in and we will take you back.'
+        );
       }
-    }).catch(() => undefined);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
   // Google Sign-In Callback: the credential is verified server-side
@@ -191,7 +207,8 @@ function LoginForm() {
       syncAccountSettings({ force: true }),
       new Promise((resolve) => setTimeout(resolve, 4000)),
     ]).catch(() => undefined);
-    router.push(user.onboardingCompleted ? '/' : '/onboarding');
+    const next = safeNextPath(searchParams.get('next'));
+    router.push(user.onboardingCompleted ? next ?? '/' : '/onboarding');
   };
 
   const validate = (): boolean => {
@@ -342,6 +359,14 @@ function LoginForm() {
         </div>
 
         {/* Alerts */}
+        {sessionNotice && !authError && (
+          <div
+            role="status"
+            className="py-2.5 px-3 rounded-xl bg-[#384536]/[0.07] border border-[#384536]/20 text-[#384536] text-xs sm:text-sm font-semibold text-center"
+          >
+            {sessionNotice}
+          </div>
+        )}
         {authError && (
           <div
             role="alert"

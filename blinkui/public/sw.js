@@ -2,8 +2,9 @@
 // Precaches only assets that exist in /public. API and data responses are
 // never cached: stale field numbers presented as current are worse than
 // an honest offline error.
-const CACHE_NAME = 'blinkfarms-pwa-v3';
+const CACHE_NAME = 'blinkfarms-pwa-v4';
 const ASSETS_TO_CACHE = [
+  '/offline',
   '/manifest.json',
   '/logo.svg',
   '/logo.png',
@@ -46,6 +47,25 @@ self.addEventListener('fetch', (event) => {
   if (ASSETS_TO_CACHE.includes(url.pathname)) {
     event.respondWith(
       caches.match(event.request).then((hit) => hit || fetch(event.request))
+    );
+    return;
+  }
+  // Navigations: network first; when the network is gone, serve the
+  // precached /offline page instead of the browser's raw error page.
+  // The offline page shows no field data — nothing stale is presented
+  // as current.
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request).catch(() =>
+        caches.match('/offline').then(
+          (hit) =>
+            hit ||
+            new Response('Offline / مفيش نت', {
+              status: 503,
+              headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+            })
+        )
+      )
     );
   }
 });
