@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { TILE_SOURCES, parseTileRequest, tileUpstreamUrl } from '@/lib/gis';
+import { createRateLimiter } from '@/lib/server/proxyGuards';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,14 +17,23 @@ export const dynamic = 'force-dynamic';
  * host, path, or URL — this cannot be used as an open proxy/SSRF.
  *
  * Behaviour: 8 s upstream timeout, image content-type allowlist, 2 MB size
- * cap, in-memory cache (bounded entries) plus declared HTTP cache headers.
- * Upstream failure is a plain 502; the map declares it and falls back to
- * another basemap instead of showing silent grey.
+ * cap, in-memory cache (bounded entries AND bytes) plus declared HTTP
+ * cache headers. Upstream failure is a plain 502; the map declares it and
+ * falls back to another basemap instead of showing silent grey.
+ *
+ * Auth decision (docs/ARCHITECTURE.md): tiles stay PUBLIC, unlike the data
+ * proxies. They serve public basemap/NDVI imagery, are HTTP-cacheable, and
+ * gating them would grey the map mid-session when a cookie expires.
+ * The abuse cost is upstream fetches, so cache MISSES are rate-limited per
+ * IP (300/min — far above a human pan/zoom); cache hits are not counted.
  */
 
 const UPSTREAM_TIMEOUT_MS = 8_000;
 const MAX_TILE_BYTES = 2 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 600;
+// 600 entries × 2 MB cap would be 1.2 GB worst-case; bytes are the real bound.
+const MAX_CACHE_BYTES = 64 * 1024 * 1024;
+const isMissRateLimited = createRateLimiter(300);
 const ALLOWED_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
 interface CachedTile {
@@ -34,12 +44,19 @@ interface CachedTile {
 
 // Process-local cache; entries expire per-source (declared in TILE_SOURCES).
 const cache = new Map<string, CachedTile>();
+let cacheBytes = 0;
+
+function cacheDelete(key: string): void {
+  const hit = cache.get(key);
+  if (hit) cacheBytes -= hit.body.byteLength;
+  cache.delete(key);
+}
 
 function cacheGet(key: string): CachedTile | null {
   const hit = cache.get(key);
   if (!hit) return null;
   if (hit.expiresAt <= Date.now()) {
-    cache.delete(key);
+    cacheDelete(key);
     return null;
   }
   // Refresh recency for the bounded eviction below.
@@ -49,11 +66,17 @@ function cacheGet(key: string): CachedTile | null {
 }
 
 function cacheSet(key: string, tile: CachedTile): void {
-  if (cache.size >= MAX_CACHE_ENTRIES) {
+  cacheDelete(key);
+  while (
+    cache.size >= MAX_CACHE_ENTRIES ||
+    (cache.size > 0 && cacheBytes + tile.body.byteLength > MAX_CACHE_BYTES)
+  ) {
     const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
+    if (oldest === undefined) break;
+    cacheDelete(oldest);
   }
   cache.set(key, tile);
+  cacheBytes += tile.body.byteLength;
 }
 
 function tileResponse(
@@ -100,6 +123,12 @@ export async function GET(
   const cacheKey = `${tile.source}/${tile.z}/${tile.x}/${tile.y}/${tile.item ?? ''}`;
   const hit = cacheGet(cacheKey);
   if (hit) return tileResponse(hit.body, hit.contentType, tile.source, 'hit');
+  if (isMissRateLimited(request)) {
+    return NextResponse.json(
+      { success: false, error: 'rate_limited', source: tile.source },
+      { status: 429, headers: { 'Retry-After': '60' } },
+    );
+  }
 
   let upstream: Response;
   try {

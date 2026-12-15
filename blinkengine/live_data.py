@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from nasa_client import fetch_nasa_power_live, validate_coordinates
+from nasa_client import bounded_cache_set, fetch_nasa_power_live, validate_coordinates
 from satellite_ingestion import get_satellite_ingestion_status
 
 USER_AGENT = "BlinkEngine-LiveData/1.0 (BlinkFarms)"
@@ -148,7 +148,10 @@ SOURCE_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# Per-process cache (restart/second instance = cold; never shared —
+# docs/ARCHITECTURE.md). Bounded by count with oldest-first eviction.
 _CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_CACHE_MAX_ENTRIES = 512
 _CACHE_LOCK = threading.Lock()
 
 
@@ -276,7 +279,8 @@ def _cached(source: str, key: str, producer: Callable[[], Dict[str, Any]]) -> Di
     result = producer()
     if result["status"] in ("ok", "degraded", "no_data"):
         with _CACHE_LOCK:
-            _CACHE[key] = (now, copy.deepcopy(result))
+            bounded_cache_set(_CACHE, key, (now, copy.deepcopy(result)),
+                              _CACHE_MAX_ENTRIES)
     return result
 
 

@@ -206,6 +206,38 @@ const MIGRATIONS: Array<{ version: number; name: string; statements: (kind: DbKi
       'CREATE INDEX IF NOT EXISTS idx_auth_attempts_bucket ON auth_attempts(bucket, created_at)',
     ],
   },
+  {
+    // Idempotency claims for owner-scoped creation (field/conversation/plan
+    // and the chat route's implicit conversation creation). DB-backed on
+    // purpose: unlike the in-process rate limiters/caches, a claim must hold
+    // across instances and restarts, or a retry landing on another process
+    // would duplicate the row. The client key itself is never stored — only
+    // sha256(scope + key) — and claims expire (24 h, see store.ts).
+    version: 2,
+    name: 'idempotency_keys',
+    statements: (kind) => [
+      createTableSql(
+        kind,
+        'idempotency_keys',
+        [
+          { name: 'owner_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'scope', type: 'text', constraints: 'NOT NULL' },
+          { name: 'key_hash', type: 'text', constraints: 'NOT NULL' },
+          // sha256 of the canonical validated payload: same key + different
+          // payload is a conflict (409), never a silent replay of the first.
+          { name: 'request_hash', type: 'text', constraints: 'NOT NULL' },
+          { name: 'resource_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'created_at', type: 'text', constraints: 'NOT NULL' },
+          { name: 'expires_at', type: 'text', constraints: 'NOT NULL' },
+        ],
+        [
+          'PRIMARY KEY (owner_id, scope, key_hash)',
+          'FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE',
+        ]
+      ),
+      'CREATE INDEX IF NOT EXISTS idx_idempotency_expiry ON idempotency_keys(expires_at)',
+    ],
+  },
 ];
 
 async function runMigrations(db: Db): Promise<void> {

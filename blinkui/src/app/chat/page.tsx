@@ -105,7 +105,34 @@ function rememberServerConversation(owner: string | null, localId: string, serve
     const map = JSON.parse(localStorage.getItem(key) || '{}');
     map[localId] = serverId;
     localStorage.setItem(key, JSON.stringify(map));
+    localStorage.removeItem(chatCreateKeyStorageKey(owner, localId));
   } catch {}
+}
+// Idempotency-Key for the implicit server-conversation creation on a local
+// session's first turn: minted once per (session + first message) and
+// reused on retry, so a lost response cannot fork a duplicate conversation.
+// Editing the first message mints a fresh key (different attempt).
+function chatCreateKeyStorageKey(owner: string, localId: string): string {
+  return `blinkfarms_chat_create_key:${owner}:${localId}`;
+}
+function conversationCreateHeaders(
+  owner: string | null, localId: string, firstMessage: string
+): Record<string, string> {
+  if (!owner || serverConversationId(owner, localId)) return {};
+  try {
+    const storageKey = chatCreateKeyStorageKey(owner, localId);
+    const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    if (stored?.fingerprint === firstMessage && typeof stored?.key === 'string') {
+      return { 'Idempotency-Key': stored.key };
+    }
+    const key = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `k-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem(storageKey, JSON.stringify({ fingerprint: firstMessage, key }));
+    return { 'Idempotency-Key': key };
+  } catch {
+    return {};
+  }
 }
 // Mirror a title to the server conversation (owner-checked server-side).
 // Best-effort: the local owner-scoped copy is what the UI shows, so a failed
@@ -843,7 +870,10 @@ export default function DedicatedChatPage() {
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        headers: {
+          'Content-Type': 'application/json', ...authHeaders(),
+          ...conversationCreateHeaders(ownerRef.current, sessionId, q),
+        },
         body: JSON.stringify({
           message: q,
           conversationId: serverConversationId(ownerRef.current, sessionId),

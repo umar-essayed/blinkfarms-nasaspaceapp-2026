@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { fetchNasaPowerDaily, validateCoordinates } from '@/lib/nasaPowerAdapter';
-import { apiErrorBody } from '@/lib/server/proxyGuards';
+import { apiErrorBody, createRateLimiter } from '@/lib/server/proxyGuards';
+import { requireProxySession } from '@/lib/server/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,21 +14,7 @@ export const dynamic = 'force-dynamic';
  * provenance (observation date, age, degradation state); NASA POWER daily
  * data is delayed, and a local-estimate fallback is labelled as such.
  */
-const RATE_LIMIT_PER_MINUTE = 60;
-const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
-function isRateLimited(request: Request): boolean {
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    request.headers.get('x-real-ip') || 'unknown';
-  const now = Date.now();
-  const bucket = rateLimitBuckets.get(ip);
-  if (!bucket || bucket.resetAt <= now) {
-    if (rateLimitBuckets.size > 5000) rateLimitBuckets.clear();
-    rateLimitBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
-    return false;
-  }
-  bucket.count += 1;
-  return bucket.count > RATE_LIMIT_PER_MINUTE;
-}
+const isRateLimited = createRateLimiter(60);
 
 export async function GET(request: Request) {
   if (isRateLimited(request)) {
@@ -35,6 +22,10 @@ export async function GET(request: Request) {
       { success: false, error: 'rate_limited', errorDetail: { code: 'rate_limited', message: 'Too many requests — retry in a minute.', retryable: true } },
       { status: 429 }
     );
+  }
+  const gate = await requireProxySession(request, false);
+  if (!gate.ok) {
+    return NextResponse.json(apiErrorBody(gate.error, gate.message), { status: gate.status });
   }
   const { searchParams } = new URL(request.url);
   const latStr = searchParams.get('lat');

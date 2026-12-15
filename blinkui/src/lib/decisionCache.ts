@@ -55,11 +55,33 @@ export function decisionCacheKey(params: {
   return `decision:${lat}:${lon}:${crop}:${planted}:${area}`;
 }
 
+export const DECISION_CACHE_MAX_ENTRIES = 512;
+
 export class TtlDedupeCache<T> {
   private entries = new Map<string, Entry<T>>();
   private inflight = new Map<string, Promise<T>>();
 
-  constructor(private now: () => number = () => Date.now()) {}
+  constructor(
+    private now: () => number = () => Date.now(),
+    private maxEntries: number = DECISION_CACHE_MAX_ENTRIES,
+  ) {}
+
+  /** Bounded memory: evict expired, then oldest-inserted. Per-process/tab. */
+  private setEntry(key: string, entry: Entry<T>): void {
+    this.entries.delete(key);
+    if (this.entries.size >= this.maxEntries) {
+      const t = this.now();
+      this.entries.forEach((v, k) => {
+        if ((t - v.storedAtMs) / 1000 >= v.ttlSec) this.entries.delete(k);
+      });
+      while (this.entries.size >= this.maxEntries) {
+        const oldest = this.entries.keys().next().value;
+        if (oldest === undefined) break;
+        this.entries.delete(oldest);
+      }
+    }
+    this.entries.set(key, entry);
+  }
 
   clear(): void {
     this.entries.clear();
@@ -119,7 +141,7 @@ export class TtlDedupeCache<T> {
       const value = await producer();
       const ttlSec = ttlFor(value);
       if (ttlSec > 0) {
-        this.entries.set(key, { value, storedAtMs: this.now(), ttlSec });
+        this.setEntry(key, { value, storedAtMs: this.now(), ttlSec });
       }
       return value;
     })();

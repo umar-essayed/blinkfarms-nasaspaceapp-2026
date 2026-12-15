@@ -114,7 +114,11 @@ def verify_api_authorization(x_api_key: Optional[str] = Header(None)):
 
 
 # --- Simple in-memory rate limit ---------------------------------------------
+# Per-process only: N engine instances enforce N x the nominal limit and a
+# restart resets every bucket (docs/ARCHITECTURE.md). Bounded key count:
+# empty/expired buckets are pruned, then oldest-inserted — never clear()-all.
 RATE_LIMIT_PER_MINUTE = int(os.environ.get("RATE_LIMIT_PER_MINUTE", "120"))
+_RATE_BUCKETS_MAX_KEYS = 5000
 _rate_buckets: Dict[str, deque] = defaultdict(deque)
 
 
@@ -124,6 +128,15 @@ async def rate_limit_middleware(request: Request, call_next):
         client = request.client.host if request.client else "unknown"
         key = f"{client}:{request.url.path}"
         now = time.monotonic()
+        if key not in _rate_buckets and len(_rate_buckets) >= _RATE_BUCKETS_MAX_KEYS:
+            for stale in [k for k, b in _rate_buckets.items()
+                          if not b or b[-1] <= now - 60.0]:
+                del _rate_buckets[stale]
+            while len(_rate_buckets) >= _RATE_BUCKETS_MAX_KEYS:
+                oldest = next(iter(_rate_buckets), None)
+                if oldest is None:
+                    break
+                del _rate_buckets[oldest]
         bucket = _rate_buckets[key]
         while bucket and bucket[0] <= now - 60.0:
             bucket.popleft()
@@ -1241,7 +1254,13 @@ class AuditExecuteRequest(StrictModel):
         return value
 
 
+# In-process only: a restart or a second engine instance forgets keys, so a
+# replay landing elsewhere re-runs the audit (declared; the UI-side creation
+# idempotency is DB-backed, this engine cache is not). Bounded: 256 entries,
+# 24 h TTL, oldest-first eviction — never clear()-all.
 _audit_idempotency_cache: Dict[str, Any] = {}
+_AUDIT_IDEMPOTENCY_MAX_ENTRIES = 256
+_AUDIT_IDEMPOTENCY_TTL_SEC = 24 * 3600.0
 
 
 @app.post("/api/v1/audit/execute", dependencies=[Depends(verify_api_authorization)])
@@ -1264,10 +1283,14 @@ def execute_audited_field_analysis_endpoint(
                 status_code=422,
                 detail="Idempotency-Key must match [A-Za-z0-9_-]{8,128}.")
         cache_key = f"{field_id}:{idempotency_key}"
-        if cache_key in _audit_idempotency_cache:
-            replay = dict(_audit_idempotency_cache[cache_key])
-            replay["idempotent_replay"] = True
-            return replay
+        hit = _audit_idempotency_cache.get(cache_key)
+        if hit is not None:
+            stored_at, stored_result = hit
+            if time.monotonic() - stored_at < _AUDIT_IDEMPOTENCY_TTL_SEC:
+                replay = dict(stored_result)
+                replay["idempotent_replay"] = True
+                return replay
+            del _audit_idempotency_cache[cache_key]
     result = run_audited_field_pipeline(
         field_id=field_id, farm_name=req.farm_name,
         center_lat=req.lat, center_lon=req.lon,
@@ -1283,9 +1306,13 @@ def execute_audited_field_analysis_endpoint(
     if isinstance(result, dict):
         result = {**result, "idempotent_replay": False}
         if cache_key is not None:
-            if len(_audit_idempotency_cache) >= 128:
-                _audit_idempotency_cache.clear()
-            _audit_idempotency_cache[cache_key] = result
+            _audit_idempotency_cache.pop(cache_key, None)
+            while len(_audit_idempotency_cache) >= _AUDIT_IDEMPOTENCY_MAX_ENTRIES:
+                oldest = next(iter(_audit_idempotency_cache), None)
+                if oldest is None:
+                    break
+                del _audit_idempotency_cache[oldest]
+            _audit_idempotency_cache[cache_key] = (time.monotonic(), result)
     return result
 
 

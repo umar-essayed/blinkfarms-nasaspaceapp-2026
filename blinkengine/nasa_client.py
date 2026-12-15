@@ -47,8 +47,29 @@ POWER_LIMITATIONS = (
 # date returned by the API (and its computed age) is what gets reported.
 POWER_REQUEST_LAG_DAYS = 4
 
-# In-memory cache for NASA POWER observations (key: "lat_lon_start_end")
+# In-memory cache for NASA POWER observations (key: "lat_lon_start_end").
+# Per-process only: a restart or a second instance starts cold, and entries
+# are never shared (declared in docs/ARCHITECTURE.md). Bounded by count —
+# the key includes the date window, so without a cap every new point/date
+# would grow the dict forever.
 _POWER_CACHE: Dict[str, Dict[str, Any]] = {}
+_POWER_CACHE_MAX_ENTRIES = 512
+
+
+def bounded_cache_set(cache: Dict[str, Any], key: str, value: Any,
+                      max_entries: int) -> None:
+    """Insert into a plain dict cache, evicting oldest-inserted entries.
+
+    Never clear()-all: wiping the whole cache on overflow would cold-start
+    every other key at once. Caller holds any lock the cache needs.
+    """
+    cache.pop(key, None)
+    while len(cache) >= max_entries:
+        oldest = next(iter(cache), None)
+        if oldest is None:
+            break
+        del cache[oldest]
+    cache[key] = value
 
 
 def _env(name: str) -> str:
@@ -392,7 +413,8 @@ def fetch_nasa_power_live(
         ),
     }
 
-    _POWER_CACHE[cache_key] = copy.deepcopy(result)
+    bounded_cache_set(_POWER_CACHE, cache_key, copy.deepcopy(result),
+                      _POWER_CACHE_MAX_ENTRIES)
     return result
 
 

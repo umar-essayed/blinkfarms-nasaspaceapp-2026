@@ -1,8 +1,107 @@
 // Owner-scoped persistence: every read/write filters on owner_id, so a
 // guessed id from another account behaves exactly like a missing row (404).
-import { getDb, type Row } from './db';
+import { createHash } from 'crypto';
+import { getDb, isUniqueViolation, type Db, type Row } from './db';
 import { newId, nowIso, rowToUser, type AuthUser } from './auth';
 import { calculatePolygonAreaFeddan, type LatLon } from '../fieldPresets';
+
+// --- idempotent creation -----------------------------------------------------
+// A client-generated Idempotency-Key makes double-submit / network retry
+// return the row the first attempt created instead of a duplicate. Claims
+// live in the database (migration 2), owner-scoped by PRIMARY KEY
+// (owner_id, scope, key_hash): the same key under another account or another
+// scope is a different claim and can never collide or leak. Claims expire
+// after 24 h — long enough for any retry storm, short enough that a key is
+// not a permanent tombstone; after expiry the same key may create again.
+// Semantics, declared: replay returns the row's CURRENT state (not a stored
+// response copy); same key + different payload is a conflict; same key
+// after the row was deleted is 'gone' (the client mints a fresh key for a
+// genuinely new attempt). Without a key, creation behaves as before.
+export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
+export type IdempotentOutcome<T> =
+  | { outcome: 'created' | 'replayed'; value: T }
+  | { outcome: 'conflict' }
+  | { outcome: 'gone' }
+  | { outcome: 'field_not_found' };
+
+type QueryFn = Pick<Db, 'query'>['query'];
+
+const sha256Hex = (v: string) => createHash('sha256').update(v).digest('hex');
+
+/** Canonical JSON (sorted keys) so payload hashing ignores key order. */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+}
+
+async function idempotentCreate<T>(args: {
+  ownerId: string;
+  scope: string;
+  key: string;
+  payload: unknown;
+  /** Insert inside the claim transaction; null = referenced field not owned. */
+  insert: (query: QueryFn) => Promise<{ id: string; value: T } | null>;
+  load: (resourceId: string) => Promise<T | null>;
+}): Promise<IdempotentOutcome<T>> {
+  const db = await getDb();
+  const keyHash = sha256Hex(`${args.scope}:${args.key}`);
+  const requestHash = sha256Hex(canonicalJson(args.payload));
+
+  const replayFromClaim = async (): Promise<IdempotentOutcome<T> | null> => {
+    const rows = await db.query(
+      `SELECT request_hash, resource_id, expires_at FROM idempotency_keys
+       WHERE owner_id = $1 AND scope = $2 AND key_hash = $3`,
+      [args.ownerId, args.scope, keyHash]);
+    if (!rows[0]) return null;
+    if (new Date(String(rows[0].expires_at)).getTime() <= Date.now()) {
+      await db.query(
+        'DELETE FROM idempotency_keys WHERE owner_id = $1 AND scope = $2 AND key_hash = $3',
+        [args.ownerId, args.scope, keyHash]);
+      return null;
+    }
+    if (String(rows[0].request_hash) !== requestHash) return { outcome: 'conflict' };
+    const value = await args.load(String(rows[0].resource_id));
+    return value ? { outcome: 'replayed', value } : { outcome: 'gone' };
+  };
+
+  const existing = await replayFromClaim();
+  if (existing) return existing;
+
+  try {
+    return await db.transaction(async (tx) => {
+      // Opportunistic cleanup of this owner's expired claims (bounded by
+      // the owner's own claim count; no cron needed).
+      await tx.query(
+        'DELETE FROM idempotency_keys WHERE owner_id = $1 AND expires_at < $2',
+        [args.ownerId, nowIso()]);
+      const inserted = await args.insert(tx.query);
+      if (!inserted) return { outcome: 'field_not_found' } as IdempotentOutcome<T>;
+      const now = new Date();
+      // Claim in the SAME transaction as the row: a concurrent retry either
+      // sees the committed claim or loses the PRIMARY KEY race and its whole
+      // transaction — duplicate row included — rolls back.
+      await tx.query(
+        `INSERT INTO idempotency_keys
+           (owner_id, scope, key_hash, request_hash, resource_id, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [args.ownerId, args.scope, keyHash, requestHash, inserted.id,
+         now.toISOString(), new Date(now.getTime() + IDEMPOTENCY_TTL_MS).toISOString()]);
+      return { outcome: 'created', value: inserted.value } as IdempotentOutcome<T>;
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      // Lost the race against a concurrent identical request: replay it.
+      const replay = await replayFromClaim();
+      if (replay) return replay;
+    }
+    throw err;
+  }
+}
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const parseJson = (v: unknown) => {
@@ -126,17 +225,31 @@ export async function getField(ownerId: string, id: string) {
   return rows[0] ? fieldOut(rows[0]) : null;
 }
 const jsonOrNull = (v: unknown) => (v === undefined || v === null ? null : JSON.stringify(v));
-export async function createField(ownerId: string, input: FieldInput) {
-  const db = await getDb();
+async function insertField(query: QueryFn, ownerId: string, input: FieldInput) {
   const id = newId(); const now = nowIso();
-  await db.query(
+  await query(
     `INSERT INTO fields (id, owner_id, name, latitude, longitude, area_feddan, preset_id,
        polygon_json, wizard_json, priorities_json, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [id, ownerId, input.name, input.latitude, input.longitude, input.areaFeddan ?? null,
      input.presetId ?? null, jsonOrNull(input.polygon), jsonOrNull(input.wizard),
      jsonOrNull(input.priorities), now, now]);
-  return getField(ownerId, id);
+  const rows = await query(
+    'SELECT * FROM fields WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  return { id, value: fieldOut(rows[0]) };
+}
+export async function createField(ownerId: string, input: FieldInput) {
+  const db = await getDb();
+  return (await insertField(db.query, ownerId, input)).value;
+}
+export async function createFieldIdempotent(
+  ownerId: string, input: FieldInput, key: string
+): Promise<IdempotentOutcome<ReturnType<typeof fieldOut>>> {
+  return idempotentCreate({
+    ownerId, scope: 'field.create', key, payload: input,
+    insert: (query) => insertField(query, ownerId, input),
+    load: (id) => getField(ownerId, id),
+  });
 }
 export async function updateField(ownerId: string, id: string, patch: Partial<FieldInput>) {
   const existing = await getField(ownerId, id);
@@ -177,20 +290,43 @@ export async function listPlans(ownerId: string) {
     'SELECT * FROM rotation_plans WHERE owner_id = $1 ORDER BY updated_at DESC LIMIT 100', [ownerId]);
   return rows.map(planOut);
 }
-export async function createPlan(ownerId: string, input: {
+export interface PlanInput {
   fieldId?: string | null; title: string; strategy: string; plan: unknown;
-}) {
-  if (input.fieldId && !(await getField(ownerId, input.fieldId))) return null;
-  const db = await getDb();
+}
+async function insertPlan(query: QueryFn, ownerId: string, input: PlanInput) {
+  if (input.fieldId) {
+    const owned = await query(
+      'SELECT id FROM fields WHERE id = $1 AND owner_id = $2', [input.fieldId, ownerId]);
+    if (!owned.length) return null;
+  }
   const id = newId(); const now = nowIso();
-  await db.query(
+  await query(
     `INSERT INTO rotation_plans (id, owner_id, field_id, title, strategy, plan_json, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [id, ownerId, input.fieldId ?? null, input.title, input.strategy,
      JSON.stringify(input.plan), now, now]);
-  const rows = await db.query(
+  const rows = await query(
     'SELECT * FROM rotation_plans WHERE id = $1 AND owner_id = $2', [id, ownerId]);
-  return rows[0] ? planOut(rows[0]) : null;
+  return { id, value: planOut(rows[0]) };
+}
+export async function createPlan(ownerId: string, input: PlanInput) {
+  const db = await getDb();
+  const inserted = await insertPlan(db.query, ownerId, input);
+  return inserted ? inserted.value : null;
+}
+export async function createPlanIdempotent(
+  ownerId: string, input: PlanInput, key: string
+): Promise<IdempotentOutcome<ReturnType<typeof planOut>>> {
+  return idempotentCreate({
+    ownerId, scope: 'plan.create', key, payload: input,
+    insert: (query) => insertPlan(query, ownerId, input),
+    load: async (id) => {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM rotation_plans WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+      return rows[0] ? planOut(rows[0]) : null;
+    },
+  });
 }
 export async function deletePlan(ownerId: string, id: string): Promise<boolean> {
   const db = await getDb();
@@ -233,17 +369,53 @@ export async function getConversation(ownerId: string, id: string) {
     })),
   };
 }
-export async function createConversation(ownerId: string, input: {
+export interface ConversationInput {
   title?: string; fieldId?: string | null;
-}) {
-  if (input.fieldId && !(await getField(ownerId, input.fieldId))) return null;
-  const db = await getDb();
+}
+async function insertConversation(
+  query: QueryFn, ownerId: string, input: ConversationInput
+) {
+  if (input.fieldId) {
+    const owned = await query(
+      'SELECT id FROM fields WHERE id = $1 AND owner_id = $2', [input.fieldId, ownerId]);
+    if (!owned.length) return null;
+  }
   const id = newId(); const now = nowIso();
-  await db.query(
+  await query(
     `INSERT INTO chat_conversations (id, owner_id, field_id, title, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6)`,
     [id, ownerId, input.fieldId ?? null, (input.title || '').slice(0, 160), now, now]);
-  return getConversation(ownerId, id);
+  const rows = await query(
+    'SELECT * FROM chat_conversations WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+  return { id, value: { ...conversationOut(rows[0]), messages: [] as never[] } };
+}
+export async function createConversation(ownerId: string, input: ConversationInput) {
+  const db = await getDb();
+  const inserted = await insertConversation(db.query, ownerId, input);
+  return inserted ? getConversation(ownerId, inserted.id) : null;
+}
+/**
+ * Idempotent conversation creation. `scope` separates the explicit
+ * POST /api/conversations ('conversation.create') from the chat route's
+ * implicit first-turn creation ('chat.conversation.create'), so a key from
+ * one surface can never replay on the other.
+ */
+export async function createConversationIdempotent(
+  ownerId: string, input: ConversationInput, key: string,
+  scope: 'conversation.create' | 'chat.conversation.create' = 'conversation.create'
+): Promise<IdempotentOutcome<NonNullable<Awaited<ReturnType<typeof getConversation>>>>> {
+  const result = await idempotentCreate({
+    ownerId, scope, key,
+    payload: { title: (input.title || '').slice(0, 160), fieldId: input.fieldId ?? null },
+    insert: (query) => insertConversation(query, ownerId, input),
+    load: (id) => getConversation(ownerId, id),
+  });
+  if (result.outcome === 'created') {
+    // Same shape as createConversation (with messages), read back once.
+    const full = await getConversation(ownerId, result.value.id);
+    return { outcome: 'created', value: full ?? result.value };
+  }
+  return result;
 }
 export async function appendMessage(ownerId: string, conversationId: string,
   role: 'user' | 'assistant', content: string): Promise<boolean> {
