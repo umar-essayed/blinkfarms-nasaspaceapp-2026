@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from master_crop_database import UnknownCropError, get_crop_or_raise, salinity_yield_factor
 
-FEDDAN_TO_HA = 0.42  # unit conversion: 1 feddan = 0.42 ha
+FEDDAN_TO_HA = 0.420083  # 1 feddan = 4200.83 m2 = 0.420083 ha
 
 # Declared editable assumptions (unverified estimates, as_of=null). Callers may
 # override every one of them per calculation; defaults are not market facts.

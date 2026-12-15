@@ -62,6 +62,7 @@ from audit_logger import sanitize_id, resolve_run_dir
 from live_data import SOURCE_REGISTRY, fetch_live_bundle, fetch_source
 from live_inputs import collect_live_inputs
 from live_engine import compute_live_recommendations
+from agronomy import assess_soil_water, effective_root_depth_m
 
 app = FastAPI(
     title="BlinkEngine API",
@@ -139,14 +140,32 @@ def _clean_id(value: Optional[str], kind: str = "field_id") -> Optional[str]:
 # Declared texture-class assumptions (NOT field measurements). Used only for
 # theta_fc/theta_wp/EC/Ksat when the caller does not supply them, and always
 # echoed in provenance.assumptions.
+# Midpoints of FAO-56 Table 19 texture ranges (clay FC 0.32-0.40/WP
+# 0.20-0.24; loam FC 0.20-0.30/WP 0.07-0.17; sand FC 0.07-0.17/WP
+# 0.02-0.07). Declared assumptions, echoed in provenance, not lab values.
 SOIL_TEXTURE_ASSUMPTIONS = {
-    "clay": {"theta_fc": 0.34, "theta_wp": 0.14, "ksat_cm_hr": 1.2, "eta_irr": 0.75, "ec_e_dsm": 1.8},
-    "loam": {"theta_fc": 0.24, "theta_wp": 0.10, "ksat_cm_hr": 2.5, "eta_irr": 0.82, "ec_e_dsm": 2.2},
-    "sand": {"theta_fc": 0.14, "theta_wp": 0.05, "ksat_cm_hr": 5.0, "eta_irr": 0.88, "ec_e_dsm": 3.2},
+    "clay": {"theta_fc": 0.36, "theta_wp": 0.22, "ksat_cm_hr": 1.2, "eta_irr": 0.75, "ec_e_dsm": 1.8},
+    "loam": {"theta_fc": 0.27, "theta_wp": 0.13, "ksat_cm_hr": 2.5, "eta_irr": 0.82, "ec_e_dsm": 2.2},
+    "sand": {"theta_fc": 0.12, "theta_wp": 0.05, "ksat_cm_hr": 5.0, "eta_irr": 0.88, "ec_e_dsm": 3.2},
 }
-# Declared typical root-depth assumptions by crop name (metres).
-ROOT_DEPTH_ASSUMPTIONS_M = {"wheat": 1.2, "maize": 1.3, "corn": 1.3, "clover": 0.9,
-                            "berseem": 0.9, "alfalfa": 0.9, "barley": 1.0, "sorghum": 1.4}
+# Root depth comes from the crop catalog (root_depth_m, unverified
+# estimate) for every catalog crop; this legacy map only covers names
+# with no catalog entry. Effective depth grows with days after planting
+# when a planting date is supplied (agronomy.effective_root_depth_m).
+ROOT_DEPTH_ASSUMPTIONS_M = {"clover": 0.9, "berseem": 0.9}
+
+
+def _catalog_root_depth(crop_id, days_after_planting=None):
+    """(z_r_m, source) from catalog, legacy map, or (None, None)."""
+    crop = get_crop(crop_id) if crop_id else None
+    if crop is not None:
+        info = effective_root_depth_m(crop, days_after_planting)
+        return info["z_r_m"], f"{info['source']}:{crop['id']} (uncalibrated)"
+    name = (crop_id or "").lower()
+    for key, val in ROOT_DEPTH_ASSUMPTIONS_M.items():
+        if key in name:
+            return val, f"typical_root_depth_assumption:{key} (uncalibrated)"
+    return None, None
 # Uncalibrated spray heuristics (declared; no hourly forecast exists here).
 SPRAY_MAX_WIND_MS = 4.2
 SPRAY_MAX_TEMP_C = 34.0
@@ -283,14 +302,11 @@ def compute_telemetry(req: TelemetryRequest):
     if theta_fc is None or theta_wp is None:
         unavailable.append({"item": "theta_fc/theta_wp", "reason": "not supplied and soil_type does not match a declared texture class"})
 
-    crop = (req.crop_id or "").lower()
     z_r = req.z_r
     if z_r is None:
-        for key, val in ROOT_DEPTH_ASSUMPTIONS_M.items():
-            if key in crop:
-                z_r = val
-                assumptions.append({"name": "z_r_m", "value": val, "source": f"typical_root_depth_assumption:{key}", "calibrated": False})
-                break
+        z_r, z_src = _catalog_root_depth(req.crop_id)
+        if z_r is not None:
+            assumptions.append({"name": "z_r_m", "value": z_r, "source": z_src, "calibrated": False})
     if z_r is None:
         unavailable.append({"item": "z_r", "reason": "root depth not supplied and crop has no declared typical value"})
 
@@ -399,19 +415,28 @@ def compute_telemetry(req: TelemetryRequest):
 
     # --- irrigation: net depth from supplied moisture; gross needs efficiency ---
     depth_net_mm = depth_gross_mm = vol_m3_ha = None
-    if theta_root is not None and theta_fc is not None and z_r is not None:
-        depth_net_mm, vol_m3 = calc_prescriptive_irrigation(
-            theta_fc, theta_root, z_r, area_ha if area_ha else 0.420083)
-        if req.irrigation_efficiency is not None:
-            depth_gross_mm = depth_net_mm / req.irrigation_efficiency
-            vol_m3_ha = depth_gross_mm * 10.0
-        else:
-            vol_m3_ha = depth_net_mm * 10.0
+    irr_assess = None
+    if theta_root is not None and theta_fc is not None and theta_wp is not None and z_r is not None:
+        # Bounded by RAW/TAW; severe moisture-vs-limits conflict issues no
+        # depth (urgency/decision only), never an unbounded refill number.
+        _crop = get_crop(req.crop_id) if req.crop_id else None
+        irr_assess = assess_soil_water(
+            theta_root, theta_fc, theta_wp, z_r,
+            p_table=_crop["depletion_p"] if _crop else None,
+            efficiency=req.irrigation_efficiency)
+        depth_net_mm = irr_assess["recommended_net_mm"]
+        depth_gross_mm = irr_assess["recommended_gross_mm"]
+        shown = depth_gross_mm if depth_gross_mm is not None else depth_net_mm
+        vol_m3_ha = shown * 10.0 if shown is not None else None
+        if depth_net_mm is None:
+            unavailable.append({"item": "irrigation_prescription",
+                                "reason": "; ".join(irr_assess["conflict_reasons"])})
+        elif req.irrigation_efficiency is None:
             unavailable.append({"item": "gross_irrigation_depth",
                                 "reason": "application efficiency not supplied; net depth only (excludes leaching/forecast)"})
     else:
         unavailable.append({"item": "irrigation_prescription",
-                            "reason": "requires supplied theta_root, theta_fc and root depth"})
+                            "reason": "requires supplied theta_root, theta_fc, theta_wp and root depth"})
 
     # --- soil diagnostic: only from observed delta-ESI ---
     if req.delta_esi_observed is not None:
@@ -512,7 +537,14 @@ def compute_telemetry(req: TelemetryRequest):
                 if telemetry_obj["prescribedIrrigationMm"] is not None else None,
             "volumeTotalFieldM3": round(telemetry_obj["prescribedIrrigationMm"] * 4.20083 * area_feddan, 0)
                 if (telemetry_obj["prescribedIrrigationMm"] is not None and area_feddan) else None,
-            "urgencyLevel": "emergency" if is_alert else ("unavailable" if depth_net_mm is None else "routine"),
+            "urgencyLevel": "emergency" if is_alert else (
+                irr_assess["urgency"] if irr_assess else "unavailable"),
+            "tawMm": irr_assess["taw_mm"] if irr_assess else None,
+            "rawMm": irr_assess["raw_mm"] if irr_assess else None,
+            "refillToFcMm": irr_assess["refill_to_fc_mm"] if irr_assess else None,
+            "cappedByRaw": irr_assess["capped_by_raw"] if irr_assess else False,
+            "conflictLevel": irr_assess["conflict_level"] if irr_assess else None,
+            "decision": irr_assess["decision"] if irr_assess else None,
             "optimalWindowAr": None,
             "optimalWindowEn": None,
             "windowNote": "unavailable: no hourly forecast input",
@@ -619,6 +651,8 @@ class LiveTelemetryRequest(BaseModel):
     gdd_accum: Optional[float] = Field(None, ge=0)
     gdd_maturity: Optional[float] = Field(None, gt=0)
     t_opt_c: Optional[float] = None
+    planting_date: Optional[str] = None  # ISO date; enables Kc stage + ETc
+    days_after_planting: Optional[float] = Field(None, ge=0)
     include_nasa_power: bool = True
 
 
@@ -630,16 +664,22 @@ def compute_live_telemetry(req: LiveTelemetryRequest):
     degraded state and limitations; missing pieces are null with a reason.
     Contract: docs/LIVE_DATA_CONTRACT.md. Never writes to field memory.
     """
+    dap = req.days_after_planting
+    if dap is None and req.planting_date:
+        try:
+            dap = (datetime.now(timezone.utc).date()
+                   - datetime.fromisoformat(req.planting_date).date()).days
+        except ValueError:
+            raise HTTPException(status_code=422,
+                                detail="planting_date must be an ISO date")
     z_r, z_r_source = req.z_r_m, "caller_supplied"
     if z_r is None and req.crop_id:
-        crop = req.crop_id.lower()
-        for key, val in ROOT_DEPTH_ASSUMPTIONS_M.items():
-            if key in crop:
-                z_r, z_r_source = val, f"typical_root_depth_assumption:{key} (uncalibrated)"
-                break
+        z_r, z_r_source = _catalog_root_depth(req.crop_id, dap)
     bundle = collect_live_inputs(req.lat, req.lon, include_nasa_power=req.include_nasa_power)
     result = compute_live_recommendations(bundle, {
         "ndvi": req.ndvi, "kc": req.kc, "z_r_m": z_r, "z_r_source": z_r_source,
+        "crop_id": req.crop_id, "planting_date": req.planting_date,
+        "days_after_planting": dap,
         "irrigation_efficiency": req.irrigation_efficiency,
         "area_feddan": req.area_feddan, "esi_prior_7d": req.esi_prior_7d,
         "gdd_accum": req.gdd_accum, "gdd_maturity": req.gdd_maturity,
@@ -824,7 +864,7 @@ def simulate_what_if_endpoint(req: WhatIfRequest):
     sim_econ = calc_single_crop_economics(
         crop_id=target_crop, yield_ratio_ya_ym=sim_yield_ratio,
         area_feddan=req.area_feddan,
-        water_saved_m3_per_feddan=(crop_info.get("water_need_mm", 450) * 4.2 * water_cut_frac))
+        water_saved_m3_per_feddan=(crop_info.get("water_need_mm", 450) * 4.20083 * water_cut_frac))
     profit_diff_egp = sim_econ["net_profit_per_feddan_egp"] - base_econ["net_profit_per_feddan_egp"]
     yield_diff_ton = sim_econ["actual_yield_ya_ton_feddan"] - base_econ["actual_yield_ya_ton_feddan"]
     return {
@@ -859,6 +899,10 @@ class IrrigationOptimizeRequest(BaseModel):
     pumping_cost_egp_m3: Optional[float] = Field(None, ge=0)
     baseline_volume_m3_feddan: Optional[float] = Field(None, gt=0)
     application_efficiency: Optional[float] = Field(None, gt=0, le=1.0)
+    p_depletion: Optional[float] = Field(None, gt=0, lt=1.0)
+    etc_mm_day: Optional[float] = Field(None, ge=0)
+    ec_water_ds_m: Optional[float] = Field(None, ge=0)
+    ec_threshold_ds_m: Optional[float] = Field(None, gt=0)
 
 
 @app.post("/api/v1/irrigation/optimize", dependencies=[Depends(verify_api_authorization)])
@@ -871,7 +915,10 @@ def irrigation_optimizer_endpoint(req: IrrigationOptimizeRequest):
             area_feddan=req.area_feddan, irrigation_system=req.irrigation_system,
             pumping_energy_cost_per_m3=req.pumping_cost_egp_m3,
             baseline_volume_m3_feddan=req.baseline_volume_m3_feddan,
-            application_efficiency=req.application_efficiency)
+            application_efficiency=req.application_efficiency,
+            p_depletion=req.p_depletion, etc_mm_day=req.etc_mm_day,
+            ec_water_ds_m=req.ec_water_ds_m,
+            ec_threshold_ds_m=req.ec_threshold_ds_m)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"success": True, "prescription": res}

@@ -202,7 +202,7 @@ def test_6_implementation_edge_cases():
 
     # Edge Case 1: Zero double counting & Urea Bag Conversion
     bags = convert_n_kg_ha_to_urea_bags_feddan(140.0)
-    assert np.isclose(bags, (140.0 * 0.42) / 23.0, atol=1e-2)
+    assert np.isclose(bags, (140.0 * 0.420083) / 23.0, atol=1e-2)  # feddan=4200.83m2
 
     econ = calc_single_crop_economics(
         crop_id="wheat", yield_ratio_ya_ym=0.95, area_feddan=1.0,

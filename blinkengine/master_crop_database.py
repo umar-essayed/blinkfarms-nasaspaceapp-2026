@@ -61,6 +61,22 @@ def validate_catalog_consistency() -> None:
             raise ValueError(f"Crop {crop['id']} is missing estimate provenance")
         if "certified_variety_ar" in crop or "price_usd_ton" in crop:
             raise ValueError(f"Crop {crop['id']} carries a removed unverified field")
+        # Agronomic plausibility gates (FAO-56 Table 12/22 ranges, widened):
+        # a catalog edit outside these is a data error, not a new estimate.
+        ranges = {"kc_ini": (0.1, 1.2), "kc_mid": (0.5, 1.4), "kc_end": (0.2, 1.2),
+                  "water_need_mm": (200.0, 1600.0), "root_depth_m": (0.3, 3.0),
+                  "depletion_p": (0.2, 0.7), "ky": (0.5, 1.5),
+                  "salinity_threshold_dsm": (0.0, 12.0),
+                  "salinity_slope_pct": (0.0, 25.0), "hi_base": (0.2, 0.85),
+                  "wp_star": (10.0, 40.0)}
+        for key, (lo, hi) in ranges.items():
+            v = crop.get(key)
+            if v is None or not (lo <= float(v) <= hi):
+                raise ValueError(f"Crop {crop['id']} {key}={v} outside [{lo}, {hi}]")
+        if len(crop["stage_days"]) != 4 or any(d <= 0 for d in crop["stage_days"]):
+            raise ValueError(f"Crop {crop['id']} stage_days must be 4 positive lengths")
+        if crop["potential_yield_ton_feddan"] <= 0 or crop["price_egp_ton"] <= 0:
+            raise ValueError(f"Crop {crop['id']} yield/price estimates must be > 0")
 
 
 validate_catalog_consistency()
@@ -205,7 +221,7 @@ def estimate_seasonal_etc_mm(
 # Declared editable FX assumption used only to express legacy per-ha USD
 # fields. It is an unverified estimate (as_of=null), not a market rate.
 LEGACY_EGP_PER_USD_ASSUMPTION = 48.0
-FEDDAN_TO_HA = 0.42
+FEDDAN_TO_HA = 0.420083  # 1 feddan = 4200.83 m2
 
 
 def _build_legacy_compatible_crop(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -240,6 +256,11 @@ def _build_legacy_compatible_crop(raw: Dict[str, Any]) -> Dict[str, Any]:
     c["residueBiomassTonHa"] = raw["residue_ton_ha"]
     c["residueUsage"] = "catalog_estimate_only_not_used_by_economics_or_soil_health_in_this_layer"
     c["residueOrganicMatterScore"] = None
+    # AquaCrop WP* (g/m2) and harvest index: previously unmapped, so the
+    # rotation engine read missing keys and reported 0 t/ha yield/biomass
+    # for every crop while economics reported a real yield.
+    c["wpStar"] = raw["wp_star"]
+    c["harvestIndexBase"] = raw["hi_base"]
     c["kcIni"] = raw["kc_ini"]
     c["kcMid"] = raw["kc_mid"]
     c["kcEnd"] = raw["kc_end"]

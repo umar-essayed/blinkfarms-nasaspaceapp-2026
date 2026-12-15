@@ -112,10 +112,15 @@ def test_recommendations_arithmetic_and_null_rules():
     assert recs["etc"]["value"] is None and "kc" in recs["etc"]["missing_reason"]
     # REW = (0.25-0.16)/(0.32-0.16) = 0.5625
     assert abs(recs["soil_water_status_rew"]["value"] - 0.562) < 0.01
-    # net = (0.32-0.25)*1000 = 70mm; gross null without efficiency
-    assert recs["irrigation"]["net_depth_mm"] == 70.0
+    # r8 root fix: theta is known only for 0-81 cm, so the depth basis is
+    # 0.81 m, not the full 1.0 m root zone: net = (0.32-0.25)*810 = 56.7mm
+    # (the old 70mm extrapolated modelled moisture below its profile).
+    # No crop => no p/RAW, TAW bound = 0.16*810 = 129.6mm not binding.
+    assert recs["irrigation"]["net_depth_mm"] == 56.7
+    assert recs["irrigation"]["basis_depth_m"] == 0.81
+    assert recs["irrigation"]["taw_mm"] == 129.6
     assert recs["irrigation"]["gross_depth_mm"] is None
-    assert recs["irrigation"]["volume_per_feddan_m3"] == round(70 * 4.20083, 1)
+    assert recs["irrigation"]["volume_per_feddan_m3"] == round(56.7 * 4.20083, 1)
     assert recs["esi"]["value"] is None and "ndvi" in recs["esi"]["missing_reason"]
     assert recs["spray"]["value"] is True and recs["spray"]["windows_next_48h"]
     for rec in recs.values():
@@ -131,7 +136,8 @@ def test_esi_and_gross_irrigation_with_caller_inputs_and_night_guard():
     r = compute_live_recommendations(
         bundle(), {"z_r_m": 1.0, "ndvi": 0.7, "kc": 1.1, "irrigation_efficiency": 0.8}, now=NOW)
     assert r["recommendations"]["etc"]["value"] == 4.4
-    assert r["recommendations"]["irrigation"]["gross_depth_mm"] == 87.5
+    # gross = 56.7 / 0.8 efficiency (basis-depth fix above)
+    assert r["recommendations"]["irrigation"]["gross_depth_mm"] == 70.9
     esi = r["recommendations"]["esi"]
     assert esi["value"] is not None and 0 <= esi["value"] <= 1 and esi["status"] == "degraded"
     night = compute_live_recommendations(
