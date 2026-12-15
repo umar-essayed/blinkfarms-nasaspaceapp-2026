@@ -55,6 +55,7 @@ import {
 } from '@/lib/gis';
 import { formatArea as formatAreaUnit } from '@/lib/units';
 import { useAreaUnit } from '@/lib/useAreaUnit';
+import type { ScoutingPin } from '@/lib/scoutingPins';
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -65,6 +66,7 @@ import {
   LayersIcon,
   LeafIcon,
   MapIcon,
+  MapPinIcon,
   MaximizeIcon,
   MountainIcon,
   RouteIcon,
@@ -113,6 +115,15 @@ export interface GisMapProps {
   focusPoint?: { lat: number; lon: number; zoom?: number; nonce: number } | null;
   /** First-run drawing: hide the raw coordinates pill (technical noise). */
   hideCoordsReadout?: boolean;
+  /** Scouting pins (r14): small amber dots; the only map furniture they
+   *  add. Absent = no pins, exactly as before. */
+  scoutingPins?: ScoutingPin[];
+  /** Explicit add mode: the next map tap places a pin instead of moving
+   *  the field point. Owned by the parent (its button toggles it). */
+  scoutingAddMode?: boolean;
+  onScoutingTap?: (lat: number, lon: number) => void;
+  onScoutingPinSelect?: (pinId: string) => void;
+  selectedScoutingPinId?: string | null;
 }
 
 type Mode = 'view' | 'draw' | 'measure';
@@ -169,6 +180,11 @@ export default function GisMap({
   draftPoints,
   focusPoint,
   hideCoordsReadout = false,
+  scoutingPins,
+  scoutingAddMode = false,
+  onScoutingTap,
+  onScoutingPinSelect,
+  selectedScoutingPinId = null,
 }: GisMapProps) {
   const ar = lang === 'ar';
   const coordsValid = isValidCoordinate(lat, lon);
@@ -185,6 +201,7 @@ export default function GisMap({
   const draftGroupRef = useRef<any>(null);
   const measureGroupRef = useRef<any>(null);
   const gpsGroupRef = useRef<any>(null);
+  const scoutingGroupRef = useRef<any>(null);
   const ndviLayerRef = useRef<any>(null);
   const soilLayerRef = useRef<any>(null);
   const tileStatsRef = useRef({ loads: 0, errors: 0 });
@@ -243,6 +260,16 @@ export default function GisMap({
   basemapRef.current = basemap;
   const layersOnRef = useRef(layersOn);
   layersOnRef.current = layersOn;
+  const scoutingAddModeRef = useRef(scoutingAddMode);
+  scoutingAddModeRef.current = scoutingAddMode;
+  const onScoutingTapRef = useRef(onScoutingTap);
+  onScoutingTapRef.current = onScoutingTap;
+  const onScoutingPinSelectRef = useRef(onScoutingPinSelect);
+  onScoutingPinSelectRef.current = onScoutingPinSelect;
+  const scoutingPinsRef = useRef(scoutingPins);
+  scoutingPinsRef.current = scoutingPins;
+  const selectedScoutingPinIdRef = useRef(selectedScoutingPinId);
+  selectedScoutingPinIdRef.current = selectedScoutingPinId;
   const opacityRef = useRef(opacity);
   opacityRef.current = opacity;
 
@@ -457,6 +484,44 @@ export default function GisMap({
     });
   }, []);
 
+  // Scouting pins: one small amber dot each (40px hit area, 18px visual;
+  // the selected pin grows a ring). No labels, no popups with user text —
+  // tapping a pin selects it and the list under the map shows the note.
+  const drawScoutingPins = useCallback((L: any) => {
+    if (!scoutingGroupRef.current) return;
+    scoutingGroupRef.current.clearLayers();
+    for (const pin of scoutingPinsRef.current || []) {
+      if (!isValidCoordinate(pin.latitude, pin.longitude)) continue;
+      const selected = pin.id === selectedScoutingPinIdRef.current;
+      const size = selected ? 24 : 18;
+      const icon = L.divIcon({
+        className: 'scouting-pin-marker',
+        html:
+          `<div style="width:40px;height:40px;display:flex;align-items:center;justify-content:center">` +
+          `<div style="width:${size}px;height:${size}px;border-radius:50%;background:#B87314;` +
+          `border:3px solid #FAF7F2;box-shadow:0 2px 8px rgba(0,0,0,.45)` +
+          `${selected ? ',0 0 0 4px rgba(184,115,20,.45)' : ''};` +
+          `display:flex;align-items:center;justify-content:center">` +
+          `<div style="width:5px;height:5px;background:#FAF7F2;border-radius:50%"></div></div></div>`,
+        iconSize: [40, 40],
+        iconAnchor: [20, 20],
+      });
+      const marker = L.marker([pin.latitude, pin.longitude], {
+        icon,
+        keyboard: false,
+        title: langRef.current === 'ar' ? 'نقطة معاينة' : 'Scouting pin',
+      }).addTo(scoutingGroupRef.current);
+      marker.on('click', () => onScoutingPinSelectRef.current?.(pin.id));
+    }
+  }, []);
+
+  // Redraw when pins/selection change after the map exists; the init
+  // effect draws whatever was already loaded when Leaflet arrives.
+  useEffect(() => {
+    const L = leafletRef.current;
+    if (L) drawScoutingPins(L);
+  }, [scoutingPins, selectedScoutingPinId, drawScoutingPins]);
+
   // --- Map init -----------------------------------------------------------------
 
   useEffect(() => {
@@ -487,6 +552,7 @@ export default function GisMap({
       draftGroupRef.current = L.layerGroup().addTo(map);
       measureGroupRef.current = L.layerGroup().addTo(map);
       gpsGroupRef.current = L.layerGroup().addTo(map);
+      scoutingGroupRef.current = L.layerGroup().addTo(map);
       applyBasemap(basemapRef.current);
 
       const icon = L.divIcon({
@@ -514,7 +580,11 @@ export default function GisMap({
         const clickLat = Number(e.latlng.lat.toFixed(6));
         const clickLon = Number(e.latlng.lng.toFixed(6));
         if (!isValidCoordinate(clickLat, clickLon)) return;
-        if (modeRef.current === 'draw') {
+        if (scoutingAddModeRef.current) {
+          // Add-pin mode wins over every other tap meaning: the field
+          // point and any draft stay exactly where they were.
+          onScoutingTapRef.current?.(clickLat, clickLon);
+        } else if (modeRef.current === 'draw') {
           if (draftRef.current.length >= 64) {
             setError(langRef.current === 'ar' ? 'وصلت لحد 64 نقطة' : '64-point limit reached');
             return;
@@ -554,6 +624,7 @@ export default function GisMap({
         map.on('unload', () => ro.disconnect());
       }
       drawBoundary(L, boundary, subParcels, layersOnRef.current.boundary);
+      drawScoutingPins(L);
       if (modeRef.current === 'draw' && draftRef.current.length > 0) {
         drawDraft(L, draftRef.current);
         if (draftRef.current.length >= 2) {
@@ -966,7 +1037,7 @@ export default function GisMap({
     >
       <div
         ref={mapElRef}
-        className="absolute inset-0 z-0"
+        className={`absolute inset-0 z-0 ${scoutingAddMode ? '[&_.leaflet-container]:cursor-crosshair cursor-crosshair' : ''}`}
         role="group"
         aria-label={
           ar
@@ -986,6 +1057,20 @@ export default function GisMap({
         <span aria-hidden="true" className="text-[11px] font-black leading-none">N</span>
         <span aria-hidden="true" className="text-sm font-black leading-none text-[#A8382B]">↑</span>
       </button>
+
+      {/* Add-pin mode: one clear instruction pill, only while active. */}
+      {scoutingAddMode && (
+        <div
+          className="pointer-events-none absolute left-1/2 top-3 z-[1000] flex max-w-[calc(100vw-140px)] -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#B87314] px-3.5 py-2 text-xs font-black text-[#FAF7F2] shadow-lg"
+          role="status"
+          aria-live="polite"
+        >
+          <MapPinIcon className="h-4 w-4 shrink-0" />
+          <span className="truncate">
+            {ar ? 'المس مكان الملاحظة' : 'Tap the spot you noticed'}
+          </span>
+        </div>
+      )}
 
       {/* The one door: layers button + its panel. */}
       <div className="pointer-events-none absolute bottom-3 end-3 top-3 z-[1000] flex flex-col items-end gap-2">
