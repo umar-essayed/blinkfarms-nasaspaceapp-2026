@@ -94,27 +94,27 @@ export default function StartScreenModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[2000] flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-6">
-      <div className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-black/10 bg-white shadow-2xl sm:rounded-3xl">
-        <div className="border-b border-black/5 px-5 pb-4 pt-5 sm:px-8">
+    <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-md animate-fadeIn">
+      <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-[#384536]/15 overflow-hidden flex flex-col max-h-[90dvh] text-[#243023]">
+        <div className="p-6 sm:p-8 bg-[#FAF7F2] border-b border-[#384536]/10">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
-              <span className="h-2 w-2 rounded-full bg-emerald-600" />
+            <span className="inline-flex items-center gap-2 rounded-full bg-[#EDE6D9] px-3 py-1 text-xs font-bold text-[#384536]">
+              <span className="h-2 w-2 rounded-full bg-[#2F6E3E]" />
               {ar ? 'نموذج أولي — تحقق من أي رقم قبل الاعتماد عليه' : 'Prototype — verify every number before relying on it'}
             </span>
             <button
               type="button"
               onClick={onClose}
               aria-label={ar ? 'إغلاق' : 'Close'}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-black/5 text-neutral-600 transition active:scale-95"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[#EDE6D9] text-[#576855] transition active:scale-95"
             >
               ✕
             </button>
           </div>
-          <h2 className="text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl">
+          <h2 className="text-2xl font-bold tracking-tight text-[#243023] sm:text-3xl">
             {ar ? 'مرحبًا بك في BlinkFarms' : 'Welcome to BlinkFarms'}
           </h2>
-          <p className="mt-2 text-sm leading-relaxed text-neutral-600 sm:text-base">
+          <p className="mt-2 text-sm leading-relaxed text-[#576855] sm:text-base">
             {ar
               ? 'حدّد نقطة حقلك ومساحته المعلنة ومحصوله، وبعدها ارسم حدوده بنفسك على الخريطة. الخريطة صور Esri وتاريخها غير معروف، والعينات الجاهزة للتجربة فقط وليست حدودًا رسمية.'
               : 'Set your field point, declared area, and crop, then draw its boundary yourself on the map. The basemap is Esri imagery of unknown date, and ready-made samples are for trying the interface — not official boundaries.'}
@@ -125,14 +125,14 @@ export default function StartScreenModal({
               onLocateMe();
               onClose();
             }}
-            className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-md transition hover:bg-blue-700 active:scale-[0.98]"
+            className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#384536] px-4 py-3 text-sm font-bold text-white shadow-md transition hover:bg-[#253024] active:scale-[0.98]"
           >
             <span aria-hidden></span>
             {ar ? 'استخدم موقعي الحالي (نقطة فقط، من غير حدود)' : 'Use my current location (point only, no boundary)'}
           </button>
         </div>
 
-        <div className="flex border-b border-black/5 bg-neutral-50/60 px-4 pt-1 sm:px-6">
+        <div className="flex border-b border-[#384536]/10 bg-[#FAF7F2] px-4 pt-1 sm:px-6">
           {(
             [
               ['custom', ar ? 'حقلي' : 'My field'],
@@ -145,7 +145,7 @@ export default function StartScreenModal({
               onClick={() => setActiveTab(tab)}
               aria-pressed={activeTab === tab}
               className={`min-h-11 border-b-2 px-4 text-sm font-bold transition ${
-                activeTab === tab ? 'border-blue-600 text-blue-700' : 'border-transparent text-neutral-500'
+                activeTab === tab ? 'border-[#384536] text-[#253024]' : 'border-transparent text-[#7E907C]'
               }`}
             >
               {label}
@@ -174,16 +174,16 @@ export default function StartScreenModal({
                         onClose();
                       }}
                       className={`min-h-11 rounded-2xl border p-4 text-start transition active:scale-[0.98] ${
-                        isSelected ? 'border-blue-600 bg-blue-50/60 shadow-sm' : 'border-black/10 hover:bg-neutral-50'
+                        isSelected ? 'border-[#384536] bg-[#FAF7F2] shadow-sm' : 'border-[#384536]/15 hover:bg-[#FAF7F2]'
                       }`}
                     >
                       <span className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-blue-700">{ar ? preset.locationAr : preset.locationEn}</span>
-                        {isSelected && <span className="h-2 w-2 shrink-0 rounded-full bg-blue-600" />}
+                        <span className="text-xs font-bold text-[#253024]">{ar ? preset.locationAr : preset.locationEn}</span>
+                        {isSelected && <span className="h-2 w-2 shrink-0 rounded-full bg-[#384536]" />}
                       </span>
-                      <span className="mt-1 block text-sm font-bold text-neutral-900">{ar ? preset.nameAr : preset.nameEn}</span>
-                      <span className="mt-1 block text-xs text-neutral-500">{ar ? preset.cropNameAr : preset.cropNameEn}</span>
-                      <span className="mt-2 block text-[11px] font-semibold text-neutral-600">
+                      <span className="mt-1 block text-sm font-bold text-[#243023]">{ar ? preset.nameAr : preset.nameEn}</span>
+                      <span className="mt-1 block text-xs text-[#7E907C]">{ar ? preset.cropNameAr : preset.cropNameEn}</span>
+                      <span className="mt-2 block text-[11px] font-semibold text-[#576855]">
                         {ar
                           ? `مساحة مضلع العينة ${feddan.toFixed(2)} فدان · ${preset.coordinates[0].toFixed(4)}, ${preset.coordinates[1].toFixed(4)}`
                           : `Sample polygon ${feddan.toFixed(2)} feddan · ${preset.coordinates[0].toFixed(4)}, ${preset.coordinates[1].toFixed(4)}`}
@@ -196,7 +196,7 @@ export default function StartScreenModal({
           ) : (
             <form onSubmit={handleCustomSubmit} className="mx-auto max-w-md space-y-4 py-1" noValidate>
               <div>
-                <label htmlFor="start-name" className="mb-1 block text-xs font-bold text-neutral-700">
+                <label htmlFor="start-name" className="mb-1 block text-xs font-bold text-[#384536]">
                   {ar ? 'اسم الحقل' : 'Field name'}
                 </label>
                 <input
@@ -205,12 +205,12 @@ export default function StartScreenModal({
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
                   placeholder={ar ? 'مثال: أرض الترعة الشمالية' : 'e.g. North canal field'}
-                  className="min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-base text-neutral-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="min-h-11 w-full rounded-xl border border-[#EDE6D9] bg-white px-3.5 py-2.5 text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="start-lat" className="mb-1 block text-xs font-bold text-neutral-700">
+                  <label htmlFor="start-lat" className="mb-1 block text-xs font-bold text-[#384536]">
                     {ar ? 'خط العرض *' : 'Latitude *'}
                   </label>
                   <input
@@ -223,11 +223,11 @@ export default function StartScreenModal({
                     value={customLat}
                     onChange={(e) => setCustomLat(e.target.value)}
                     placeholder="30.850000"
-                    className="min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 font-mono text-base text-neutral-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="min-h-11 w-full rounded-xl border border-[#EDE6D9] bg-white px-3.5 py-2.5 font-mono text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                   />
                 </div>
                 <div>
-                  <label htmlFor="start-lon" className="mb-1 block text-xs font-bold text-neutral-700">
+                  <label htmlFor="start-lon" className="mb-1 block text-xs font-bold text-[#384536]">
                     {ar ? 'خط الطول *' : 'Longitude *'}
                   </label>
                   <input
@@ -240,11 +240,11 @@ export default function StartScreenModal({
                     value={customLon}
                     onChange={(e) => setCustomLon(e.target.value)}
                     placeholder="31.050000"
-                    className="min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 font-mono text-base text-neutral-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="min-h-11 w-full rounded-xl border border-[#EDE6D9] bg-white px-3.5 py-2.5 font-mono text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                   />
                 </div>
                 <div>
-                  <label htmlFor="start-area" className="mb-1 block text-xs font-bold text-neutral-700">
+                  <label htmlFor="start-area" className="mb-1 block text-xs font-bold text-[#384536]">
                     {ar ? 'المساحة المعلنة (فدان) *' : 'Declared area (feddan) *'}
                   </label>
                   <input
@@ -256,18 +256,18 @@ export default function StartScreenModal({
                     value={customArea}
                     onChange={(e) => setCustomArea(e.target.value)}
                     placeholder={ar ? 'مثال: 12.5' : 'e.g. 12.5'}
-                    className="min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 font-mono text-base text-neutral-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="min-h-11 w-full rounded-xl border border-[#EDE6D9] bg-white px-3.5 py-2.5 font-mono text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                   />
                 </div>
                 <div>
-                  <label htmlFor="start-crop" className="mb-1 block text-xs font-bold text-neutral-700">
+                  <label htmlFor="start-crop" className="mb-1 block text-xs font-bold text-[#384536]">
                     {ar ? 'المحصول الحالي أو السابق *' : 'Current or previous crop *'}
                   </label>
                   <select
                     id="start-crop"
                     value={currentCropId}
                     onChange={(e) => setCurrentCropId(e.target.value)}
-                    className="min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-base text-neutral-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="min-h-11 w-full rounded-xl border border-[#EDE6D9] bg-white px-3.5 py-2.5 text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                   >
                     {CROP_OPTIONS.map((crop) => (
                       <option key={crop.id || 'empty'} value={crop.id}>
@@ -284,7 +284,7 @@ export default function StartScreenModal({
               )}
               <button
                 type="submit"
-                className="min-h-11 w-full rounded-2xl bg-neutral-900 px-4 py-3 text-sm font-bold text-white shadow-md transition active:scale-[0.98]"
+                className="min-h-11 w-full rounded-2xl bg-[#243023] px-4 py-3 text-sm font-bold text-white shadow-md transition active:scale-[0.98]"
               >
                 {ar ? 'حفظ النقطة والمتابعة لرسم الحدود' : 'Save point and continue to draw the boundary'}
               </button>
@@ -292,8 +292,8 @@ export default function StartScreenModal({
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-black/5 bg-neutral-50 px-5 py-3 sm:px-8">
-          <span className="text-xs leading-relaxed text-neutral-500">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#384536]/10 bg-[#FAF7F2] px-5 py-3 sm:px-8">
+          <span className="text-xs leading-relaxed text-[#7E907C]">
             {ar
               ? 'النقر على الخريطة يحرّك النقطة فقط. الحدود لازم ترسمها بنفسك.'
               : 'Clicking the map moves the point only. You draw the boundary yourself.'}
@@ -301,7 +301,7 @@ export default function StartScreenModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-11 rounded-xl bg-neutral-200 px-5 text-xs font-bold text-neutral-800 transition active:scale-95"
+            className="min-h-11 rounded-xl bg-[#EDE6D9] px-5 text-xs font-bold text-[#243023] transition active:scale-95"
           >
             {ar ? 'إغلاق' : 'Close'}
           </button>

@@ -55,8 +55,8 @@ export default function CropRotationPlanner({
   if (!activeStrategy || allSeasons.length === 0) {
     return (
       <section aria-label="Crop Rotation" className="w-full font-sans pb-12">
-        <div className="rounded-[28px] bg-white/80 border border-[#384536]/10 p-8 text-center space-y-2 shadow-[0_8px_30px_rgba(56,69,54,0.06)] backdrop-blur">
-          <h2 className="text-base font-bold text-[#243023]">
+        <div className="rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 text-center space-y-2 shadow-[0_4px_24px_rgba(56,69,54,0.04)]">
+          <h2 className="text-base font-black text-[#243023]">
             {lang === 'ar' ? 'نتائج الدورة الزراعية غير متاحة حاليًا' : 'Crop rotation results are currently unavailable'}
           </h2>
           <p className="text-xs text-[#576855]">
@@ -169,15 +169,15 @@ export default function CropRotationPlanner({
       {/* =========================================================================
           1. CLEAN TOP STRIP: STRATEGY SWITCHER (AIRY & SIMPLE)
          ========================================================================= */}
-      <div className="rounded-[28px] bg-white/80 border border-[#384536]/10 p-5 sm:p-6 shadow-[0_8px_30px_rgba(56,69,54,0.06)] backdrop-blur space-y-4">
+      <div className="rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 shadow-[0_4px_24px_rgba(56,69,54,0.04)] space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-[#243023] flex items-center gap-1.5">
+              <h2 className="text-base sm:text-lg font-black text-[#243023] flex items-center gap-1.5">
                 <span></span>
                 <span>{lang === 'ar' ? 'الدورة الزراعية الذكية' : 'Crop Succession'}</span>
               </h2>
-              <span className="text-xs font-bold text-[#384536] bg-[#EFDFC8]/70 px-3 py-1 rounded-full">
+              <span className="text-xs font-bold text-[#384536] bg-[#EDE6D9] px-2.5 py-0.5 rounded-full">
                 {fieldName} • <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{areaFeddan}</span> {lang === 'ar' ? 'فدان' : 'fed'}
               </span>
             </div>
@@ -190,20 +190,20 @@ export default function CropRotationPlanner({
 
           <div className="flex max-w-full flex-wrap items-center gap-2 self-start sm:self-auto">
             {/* Strategy Tabs */}
-            <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-[18px] bg-[#EFDFC8]/50">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#EDE6D9] border border-[#384536]/10">
               {[
-                { id: 'balanced', labelAr: 'متوازن ', labelEn: 'Balanced' },
-                { id: 'water_saving', labelAr: 'موفّر ', labelEn: 'Water' },
-                { id: 'current', labelAr: 'معتاد ', labelEn: 'Standard' },
+                { id: 'balanced', labelAr: 'متوازن ⚖️', labelEn: 'Balanced' },
+                { id: 'water_saving', labelAr: 'موفّر 💧', labelEn: 'Water' },
+                { id: 'current', labelAr: 'معتاد 🔄', labelEn: 'Standard' },
               ].map((strat) => {
                 const isSelected = selectedStrategyId === strat.id;
                 return (
                   <button
                     key={strat.id}
                     onClick={() => onSelectStrategy(strat.id as any)}
-                    className={`min-h-11 px-4 py-2.5 rounded-[14px] text-xs font-bold transition-all text-center whitespace-nowrap ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all text-center whitespace-nowrap ${
                       isSelected
-                        ? 'bg-[#384536] text-[#F8F5EE] shadow-sm'
+                        ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold'
                         : 'text-[#576855] hover:text-[#243023]'
                     }`}
                   >
@@ -217,10 +217,10 @@ export default function CropRotationPlanner({
             {onOpenWizard && (
               <button
                 onClick={onOpenWizard}
-                className="min-h-11 min-w-11 p-2.5 rounded-[14px] bg-[#EFDFC8]/60 hover:bg-[#384536] hover:text-[#F8F5EE] text-[#384536] text-xs font-bold transition-all shrink-0 active:scale-95"
+                className="p-2 rounded-2xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] shadow-xs text-xs font-bold transition-all shrink-0 active:scale-95"
                 title={lang === 'ar' ? 'تعديل محددات الأرض ونوع التربة' : 'Reconfigure Soil & Preferences'}
               >
-                
+                ⚙️
               </button>
             )}
           </div>
@@ -230,7 +230,7 @@ export default function CropRotationPlanner({
         {(setWhatIfWaterCutPercent && setWhatIfHeatwaveC) && (
           <div className="pt-3 border-t border-[#384536]/8 flex flex-wrap items-center gap-2 text-xs">
             <span className="text-[#576855] font-bold text-xs shrink-0">
-               {lang === 'ar' ? 'اختبار الصمود المناخي:' : 'Climate Test:'}
+              🧪 {lang === 'ar' ? 'اختبار الصمود المناخي:' : 'Climate Test:'}
             </span>
             <div className="flex flex-wrap gap-1.5">
               <button
@@ -238,35 +238,35 @@ export default function CropRotationPlanner({
                   setWhatIfWaterCutPercent(0);
                   setWhatIfHeatwaveC(0);
                 }}
-                className={`min-h-11 px-4 py-2 rounded-[14px] text-xs font-bold transition-all ${
+                className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
                   whatIfWaterCutPercent === 0 && whatIfHeatwaveC === 0
-                    ? 'bg-[#384536] text-[#F8F5EE]'
-                    : 'bg-white/80 text-[#576855] border border-[#384536]/10 hover:text-[#243023]'
+                    ? 'bg-[#384536] text-[#FAF7F2]'
+                    : 'bg-[#FAF7F2] text-[#576855] border border-[#384536]/10 hover:text-[#243023]'
                 }`}
               >
-                {lang === 'ar' ? 'معتدل ' : 'Baseline'}
+                {lang === 'ar' ? 'معتدل 🌤️' : 'Baseline'}
               </button>
 
               <button
                 onClick={() => setWhatIfWaterCutPercent(whatIfWaterCutPercent > 0 ? 0 : 25)}
-                className={`min-h-11 px-4 py-2 rounded-[14px] text-xs font-bold transition-all ${
+                className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
                   whatIfWaterCutPercent > 0
                     ? 'bg-[#2F6E3E] text-white shadow-sm'
-                    : 'bg-white/80 text-[#576855] border border-[#384536]/10 hover:text-[#243023]'
+                    : 'bg-[#FAF7F2] text-[#576855] border border-[#384536]/10 hover:text-[#243023]'
                 }`}
               >
-                {lang === 'ar' ? 'نقص مياه 25% ' : '-25% Water'}
+                {lang === 'ar' ? 'نقص مياه 25% 💧' : '-25% Water'}
               </button>
 
               <button
                 onClick={() => setWhatIfHeatwaveC(whatIfHeatwaveC > 0 ? 0 : 3.0)}
-                className={`min-h-11 px-4 py-2 rounded-[14px] text-xs font-bold transition-all ${
+                className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
                   whatIfHeatwaveC > 0
                     ? 'bg-[#A8382B] text-white shadow-sm'
-                    : 'bg-white/80 text-[#576855] border border-[#384536]/10 hover:text-[#243023]'
+                    : 'bg-[#FAF7F2] text-[#576855] border border-[#384536]/10 hover:text-[#243023]'
                 }`}
               >
-                {lang === 'ar' ? 'موجة حارة ' : 'Heatwave'}
+                {lang === 'ar' ? 'موجة حارة 🔥' : 'Heatwave'}
               </button>
             </div>
           </div>
@@ -274,8 +274,8 @@ export default function CropRotationPlanner({
       </div>
 
       {(isLocalFallback || (strategyMeta.warnings?.length || 0) > 0 || (strategyMeta.assumptions?.length || 0) > 0) && (
-        <div className="rounded-[22px] bg-[#EFDFC8]/50 p-5 text-xs leading-relaxed text-[#576855] space-y-1 [unicode-bidi:isolate]">
-          <p className="font-bold text-[#243023]">
+        <div className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 p-3.5 text-xs leading-relaxed text-[#576855] space-y-1 [unicode-bidi:isolate]">
+          <p className="font-black text-[#243023]">
             {isLocalFallback
               ? (lang === 'ar' ? 'تنبيه مصدر النتائج: محاكاة محلية تقريبية، ليست مخرجات محرك Python.' : 'Source notice: approximate local simulation, not Python engine output.')
               : (lang === 'ar' ? 'حدود النتيجة وافتراضاتها:' : 'Result limits and assumptions:')}
@@ -295,12 +295,12 @@ export default function CropRotationPlanner({
       {/* =========================================================================
           2. HERO RECOMMENDATION CARD: BEAUTIFUL, CLEAN & AIRY
          ========================================================================= */}
-      <div className="rounded-[28px] bg-white/80 border border-[#384536]/10 p-5 sm:p-7 lg:p-8 shadow-[0_8px_30px_rgba(56,69,54,0.06)] backdrop-blur space-y-6 lg:space-y-8">
+      <div className="rounded-3xl bg-white border border-[#384536]/10 p-5 sm:p-7 lg:p-8 shadow-[0_4px_24px_rgba(56,69,54,0.04)] space-y-6 lg:space-y-8">
         
         {/* Header: Recommended Crop with Icon */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4 lg:gap-5">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 lg:w-24 lg:h-24 rounded-[24px] lg:rounded-[28px] bg-[#EFDFC8]/50 flex items-center justify-center text-4xl sm:text-5xl lg:text-6xl shrink-0">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 lg:w-24 lg:h-24 rounded-2xl lg:rounded-3xl bg-[#FAF7F2] border border-[#384536]/10 shadow-xs flex items-center justify-center text-4xl sm:text-5xl lg:text-6xl shrink-0">
               
             </div>
 
@@ -313,7 +313,7 @@ export default function CropRotationPlanner({
                   {allSeasons[0]?.seasonType === 'winter' ? (lang === 'ar' ? 'عروة شتوية ' : 'Winter') : (lang === 'ar' ? 'عروة صيفية ' : 'Summer')}
                 </span>
               </div>
-              <h3 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-bold text-[#243023] mt-0.5">
+              <h3 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-black text-[#243023] mt-0.5">
                 {recommendedCropName}
               </h3>
               <p className="text-xs lg:text-sm text-[#576855] font-semibold mt-0.5">
@@ -323,8 +323,8 @@ export default function CropRotationPlanner({
           </div>
 
           {/* Quick Rationale Callout */}
-          <div className="max-w-xs lg:max-w-sm text-xs lg:text-sm text-[#576855] bg-[#EFDFC8]/40 p-4 lg:p-5 rounded-[22px] leading-relaxed [unicode-bidi:isolate]">
-            <span className="font-bold text-[#384536] block mb-0.5"> {lang === 'ar' ? 'سبب الترشيح:' : 'Why:'}</span>
+          <div className="max-w-xs lg:max-w-sm text-xs lg:text-sm text-[#576855] bg-[#FAF7F2] p-3.5 lg:p-4 rounded-2xl border border-[#384536]/8 leading-relaxed [unicode-bidi:isolate]">
+            <span className="font-bold text-[#384536] block mb-0.5">💡 {lang === 'ar' ? 'سبب الترشيح:' : 'Why:'}</span>
             {agronomicVerdict}
           </div>
         </div>
@@ -332,8 +332,8 @@ export default function CropRotationPlanner({
         {/* 3 Metric Pillars: Spacious & Uncluttered */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 lg:gap-6 pt-2">
           
-          <div className="rounded-[24px] bg-[#F8F5EE] p-5 lg:p-6 space-y-1 lg:space-y-2">
-            <span className="text-xs lg:text-sm font-bold text-[#576855] block"> {lang === 'ar' ? (isSeasonLoss ? 'صافي خسارة العروة (تقديري)' : 'صافي ربح العروة (تقديري)') : (isSeasonLoss ? 'Next Season Loss (est.)' : 'Next Season Profit (est.)')}</span>
+          <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">
+            <span className="text-xs lg:text-sm font-bold text-[#576855] block">💰 {lang === 'ar' ? (isSeasonLoss ? 'صافي خسارة العروة (تقديري)' : 'صافي ربح العروة (تقديري)') : (isSeasonLoss ? 'Next Season Loss (est.)' : 'Next Season Profit (est.)')}</span>
             <div dir="ltr" className={`text-2xl sm:text-3xl lg:text-4xl font-bold tabular-nums text-start [unicode-bidi:isolate] ${isSeasonLoss ? 'text-[#A8382B]' : 'text-[#2F6E3E]'}`}>
               {seasonProfitK}
               <span className="text-xs lg:text-sm font-sans font-bold text-[#576855] mr-1.5 rtl:mr-1.5 rtl:ml-0">
@@ -345,8 +345,8 @@ export default function CropRotationPlanner({
             </p>
           </div>
 
-          <div className="rounded-[24px] bg-[#F8F5EE] p-5 lg:p-6 space-y-1 lg:space-y-2">
-            <span className="text-xs lg:text-sm font-bold text-[#576855] block"> {lang === 'ar' ? 'ترشيد المياه' : 'Water Saved'}</span>
+          <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">
+            <span className="text-xs lg:text-sm font-bold text-[#576855] block">💧 {lang === 'ar' ? 'ترشيد المياه' : 'Water Saved'}</span>
             <div className={`text-2xl sm:text-3xl lg:text-4xl font-bold tabular-nums [unicode-bidi:isolate] ${waterSavedPct < 0 ? 'text-[#A8382B]' : 'text-[#384536]'}`}>
               {waterSavedPct > 0
                 ? (lang === 'ar' ? `وفر ${waterSavedPct}%` : `Save ${waterSavedPct}%`)
@@ -361,8 +361,8 @@ export default function CropRotationPlanner({
             </p>
           </div>
 
-          <div className="rounded-[24px] bg-[#F8F5EE] p-5 lg:p-6 space-y-1 lg:space-y-2">
-            <span className="text-xs lg:text-sm font-bold text-[#576855] block"> {lang === 'ar' ? 'مؤشر خصوبة التربة' : 'Soil Health'}</span>
+          <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">
+            <span className="text-xs lg:text-sm font-bold text-[#576855] block">🌱 {lang === 'ar' ? 'مؤشر خصوبة التربة' : 'Soil Health'}</span>
             <div dir="ltr" className="text-2xl sm:text-3xl lg:text-4xl font-bold tabular-nums text-start text-[#384536] [unicode-bidi:isolate]">
               {soilHealthScore === null ? (lang === 'ar' ? 'غير متاح' : 'N/A') : `${soilHealthScore}%`}
             </div>
@@ -377,7 +377,7 @@ export default function CropRotationPlanner({
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
           <button
             onClick={() => handleAskAgronomist()}
-            className="sm:col-span-3 min-h-[56px] py-4 px-6 rounded-[18px] bg-[#384536] hover:bg-[#253024] active:scale-[0.99] text-[#F8F5EE] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(56,69,54,0.22)] transition-all"
+            className="sm:col-span-3 py-3 px-6 rounded-2xl bg-[#384536] hover:bg-[#253024] active:scale-95 text-[#FAF7F2] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all"
           >
             <span></span>
             <span>{lang === 'ar' ? `استشر المرشد الذكي في زراعة ${recommendedCropName}` : `Consult AI on Planting ${recommendedCropName}`}</span>
@@ -387,7 +387,7 @@ export default function CropRotationPlanner({
           {onOpenScienceModal && (
             <button
               onClick={() => onOpenScienceModal('topsis')}
-              className="min-h-[56px] py-4 px-4 rounded-[18px] bg-[#EFDFC8]/70 hover:bg-[#EFDFC8] text-[#384536] text-xs font-bold transition-all flex items-center justify-center gap-1.5 active:scale-95"
+              className="py-3 px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] border border-[#384536]/10 shadow-sm text-xs font-bold transition-all flex items-center justify-center gap-1.5 active:scale-95"
               title={lang === 'ar' ? 'ترتيب TOPSIS للبدائل المقيمة' : 'TOPSIS ranking of evaluated alternatives'}
             >
               <span></span>
@@ -401,10 +401,10 @@ export default function CropRotationPlanner({
       {/* =========================================================================
           3. INTERACTIVE 3-YEAR / 6-SEASON ROADMAP & CROP BLUEPRINT
          ========================================================================= */}
-      <div className="rounded-[28px] bg-white/80 border border-[#384536]/10 p-5 sm:p-6 lg:p-8 shadow-[0_8px_30px_rgba(56,69,54,0.06)] backdrop-blur space-y-5 lg:space-y-6">
+      <div className="rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 lg:p-6 shadow-[0_4px_24px_rgba(56,69,54,0.04)] space-y-5 lg:space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm sm:text-base lg:text-lg font-bold text-[#243023] flex items-center gap-2">
+            <h3 className="text-sm sm:text-base lg:text-lg font-black text-[#243023] flex items-center gap-2">
               <span></span>
               <span>{lang === 'ar' ? 'خطة تعاقب المحاصيل لـ ٣ سنوات (٦ مواسم)' : '3-Year Succession Roadmap (6 Seasons)'}</span>
             </h3>
@@ -412,7 +412,7 @@ export default function CropRotationPlanner({
               {lang === 'ar' ? 'اضغط على أي عروة للاطلاع على دليل التسميد، التقاوي، ومواعيد الزراعة' : 'Click any season to view sowing dates, cultivars & fertilizer plan'}
             </p>
           </div>
-          <span className="text-[11px] lg:text-xs font-bold text-[#384536] bg-[#EFDFC8]/70 px-3.5 py-1.5 rounded-full self-start sm:self-auto [unicode-bidi:isolate]">
+          <span className="text-[11px] lg:text-xs font-bold text-[#384536] bg-[#EDE6D9] px-2.5 py-0.5 rounded-full self-start sm:self-auto [unicode-bidi:isolate]">
             {strategyMeta.topsisRank && strategyMeta.alternativesEvaluated
               ? (lang === 'ar'
                 ? `ترتيب TOPSIS: ${strategyMeta.topsisRank} من ${strategyMeta.alternativesEvaluated} بديلًا مقيّمًا`
@@ -438,7 +438,7 @@ export default function CropRotationPlanner({
             return (
               <div
                 key={yr.year}
-                className="p-4 lg:p-5 rounded-[24px] bg-[#F8F5EE] space-y-3 lg:space-y-3.5"
+                className="p-4 lg:p-5 rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 space-y-3 lg:space-y-3.5"
               >
                 <div className="flex items-center justify-between text-xs lg:text-sm font-bold">
                   <span className="px-3 py-1 rounded-full text-[10px] lg:text-xs bg-[#384536] text-[#F8F5EE] [unicode-bidi:isolate]">
@@ -454,17 +454,17 @@ export default function CropRotationPlanner({
                   {winterSeason && (
                     <button
                       onClick={() => setSelectedSeasonIdx(winterIdx)}
-                      className={`w-full min-h-[52px] flex items-center justify-between px-4 py-3 rounded-[18px] text-start transition-all ${
+                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-start transition-all ${
                         isWinterSelected
                           ? 'bg-[#384536] text-[#F8F5EE] shadow-[0_8px_22px_rgba(56,69,54,0.20)] font-bold'
-                          : 'bg-white/85 hover:bg-[#EFDFC8]/40 text-[#243023] shadow-[0_3px_12px_rgba(56,69,54,0.04)]'
+                          : 'bg-white hover:bg-[#EDE6D9]/50 text-[#243023] border border-[#384536]/10 shadow-xs'
                       }`}
                     >
                       <span className="flex items-center gap-2">
                         <span></span>
                         <span>{winterName}</span>
                       </span>
-                      <span className={`text-[10px] ${isWinterSelected ? 'text-[#EFDFC8]' : 'text-[#576855]'}`}>
+                      <span className={`text-[10px] ${isWinterSelected ? 'text-[#EDE6D9]' : 'text-[#576855]'}`}>
                         {lang === 'ar' ? 'شتوي' : 'Winter'}
                       </span>
                     </button>
@@ -473,17 +473,17 @@ export default function CropRotationPlanner({
                   {summerSeason && (
                     <button
                       onClick={() => setSelectedSeasonIdx(summerIdx)}
-                      className={`w-full min-h-[52px] flex items-center justify-between px-4 py-3 rounded-[18px] text-start transition-all ${
+                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-start transition-all ${
                         isSummerSelected
                           ? 'bg-[#384536] text-[#F8F5EE] shadow-[0_8px_22px_rgba(56,69,54,0.20)] font-bold'
-                          : 'bg-white/85 hover:bg-[#EFDFC8]/40 text-[#243023] shadow-[0_3px_12px_rgba(56,69,54,0.04)]'
+                          : 'bg-white hover:bg-[#EDE6D9]/50 text-[#243023] border border-[#384536]/10 shadow-xs'
                       }`}
                     >
                       <span className="flex items-center gap-2">
                         <span></span>
                         <span>{summerName}</span>
                       </span>
-                      <span className={`text-[10px] ${isSummerSelected ? 'text-[#EFDFC8]' : 'text-[#576855]'}`}>
+                      <span className={`text-[10px] ${isSummerSelected ? 'text-[#EDE6D9]' : 'text-[#576855]'}`}>
                         {lang === 'ar' ? 'صيفي' : 'Summer'}
                       </span>
                     </button>
@@ -496,16 +496,16 @@ export default function CropRotationPlanner({
 
         {/* Selected Season Detail Blueprint Card */}
         {currentInspectSeason && (
-          <div className="p-5 sm:p-6 lg:p-7 rounded-[24px] bg-[#EFDFC8]/35 space-y-4 mt-2 animate-fadeIn">
+          <div className="p-4 sm:p-5 rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 space-y-4 mt-2 animate-fadeIn">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#384536]/10 pb-3">
               <div>
                 <span className="text-[10px] lg:text-xs font-bold text-[#576855] block uppercase tracking-wider">
                   {lang === 'ar' ? 'الدليل الإرشادي للعروة المختارة' : 'Agronomic Blueprint'}
                 </span>
-                <h4 className="text-base sm:text-lg lg:text-xl font-bold text-[#243023] flex items-center gap-2">
+                <h4 className="text-base sm:text-lg lg:text-xl font-black text-[#243023] flex items-center gap-2">
                   <span>{currentInspectSeason.seasonType === 'winter' ? '' : ''}</span>
                   <span>{inspectCropName}</span>
-                  <span className="text-xs lg:text-sm font-bold text-[#384536] bg-white/85 px-3.5 py-1 rounded-full">
+                  <span className="text-xs lg:text-sm font-bold text-[#384536] bg-[#EDE6D9] px-2.5 py-0.5 rounded-full">
                     {inspectCultivar}
                   </span>
                 </h4>
@@ -513,7 +513,7 @@ export default function CropRotationPlanner({
 
               <button
                 onClick={() => handleAskAgronomist(inspectCropName, inspectCultivar)}
-                className="self-start sm:self-auto min-h-[52px] px-6 py-3 rounded-[16px] bg-[#384536] hover:bg-[#253024] text-[#F8F5EE] text-xs lg:text-sm font-bold active:scale-95 transition-all shadow-[0_8px_22px_rgba(56,69,54,0.20)]"
+                className="self-start sm:self-auto px-5 py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs lg:text-sm font-bold active:scale-95 transition-all shadow-sm"
               >
                 {lang === 'ar' ? `استشر المرشد في ${inspectCropName} ` : `Ask Advisor `}
               </button>
@@ -521,28 +521,28 @@ export default function CropRotationPlanner({
 
             {/* 4 Pillars of Agronomic Blueprint */}
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 lg:gap-4 text-xs lg:text-sm">
-              <div className="p-4 lg:p-5 rounded-[20px] bg-white/85 space-y-1 lg:space-y-1.5">
+              <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
                 <span className="text-[10px] lg:text-xs font-bold text-[#576855] block"> {lang === 'ar' ? 'ميعاد الزراعة' : 'Sowing Window'}</span>
-                <span className="font-bold text-[#243023] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
+                <span className="font-black text-[#243023] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
                   {lang === 'ar' ? (inspectProfile?.sowingWindows?.deltaAr || 'غير متوفر في البيانات') : (inspectProfile?.sowingWindows?.optimalRangeEn || 'Not in data')}
                 </span>
               </div>
 
-              <div className="p-4 lg:p-5 rounded-[20px] bg-white/85 space-y-1 lg:space-y-1.5">
+              <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
                 <span className="text-[10px] lg:text-xs font-bold text-[#576855] block"> {lang === 'ar' ? 'الصنف في الكتالوج' : 'Catalog Cultivar'}</span>
                 <span className="font-bold text-[#384536] block leading-tight text-xs lg:text-sm">
                   {inspectCultivar}
                 </span>
               </div>
 
-              <div className="p-4 lg:p-5 rounded-[20px] bg-white/85 space-y-1 lg:space-y-1.5">
+              <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
                 <span className="text-[10px] lg:text-xs font-bold text-[#576855] block"> {lang === 'ar' ? 'المقنن المائي' : 'Water Need'}</span>
-                <span className="font-bold text-[#243023] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
+                <span className="font-black text-[#243023] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
                   {currentInspectSeason.season ? `~${Math.round(currentInspectSeason.season.seasonalWaterNeedM3Ha / 2.38).toLocaleString()} ${lang === 'ar' ? 'م³/فدان (كتالوج)' : 'm³/fed (catalog)'}` : (lang === 'ar' ? 'غير متاح' : 'Unavailable')}
                 </span>
               </div>
 
-              <div className="p-4 lg:p-5 rounded-[20px] bg-white/85 space-y-1 lg:space-y-1.5">
+              <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
                 <span className="text-[10px] lg:text-xs font-bold text-[#576855] block"> {lang === 'ar' ? 'التسميد والتربة' : 'Soil Impact'}</span>
                 <span className="font-bold text-[#2F6E3E] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
                   {currentInspectSeason.season?.soilNitrogenDeltaKgHa && currentInspectSeason.season.soilNitrogenDeltaKgHa > 0
@@ -560,8 +560,8 @@ export default function CropRotationPlanner({
               })?.fertilizerGuidance;
               if (!guidance) return null;
               return (
-                <p className="text-xs text-[#576855] bg-[#EFDFC8]/60 p-4 rounded-[18px] leading-relaxed [unicode-bidi:isolate]">
-                  <span className="font-bold text-[#243023]"> {lang === 'ar' ? 'الأسمدة (إرشادي):' : 'Fertilizer (advisory):'}</span>{' '}
+                <p className="text-xs text-[#576855] bg-[#FAF7F2] border border-[#384536]/8 p-3.5 rounded-2xl leading-relaxed [unicode-bidi:isolate]">
+                  <span className="font-black text-[#243023]"> {lang === 'ar' ? 'الأسمدة (إرشادي):' : 'Fertilizer (advisory):'}</span>{' '}
                   {lang === 'ar' ? guidance.noteAr : guidance.noteEn}
                 </p>
               );
@@ -569,7 +569,7 @@ export default function CropRotationPlanner({
 
             {/* Transition Reason callout */}
             {currentInspectSeason.season?.transitionReasonAr && (
-              <p className="text-xs text-[#576855] bg-white/85 p-4 rounded-[18px] leading-relaxed [unicode-bidi:isolate]">
+              <p className="text-xs text-[#576855] bg-white border border-[#384536]/8 p-3.5 rounded-2xl leading-relaxed [unicode-bidi:isolate]">
                 <span className="font-bold text-[#384536]"> {lang === 'ar' ? 'الأثر الزراعي:' : 'Agronomic Impact:'}</span>{' '}
                 {lang === 'ar' ? currentInspectSeason.season.transitionReasonAr : currentInspectSeason.season.transitionReasonEn}
               </p>

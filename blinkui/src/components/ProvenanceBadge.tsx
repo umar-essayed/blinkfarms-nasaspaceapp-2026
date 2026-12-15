@@ -26,17 +26,17 @@ interface ProvenanceBadgeProps {
 }
 
 const STYLES: Record<BadgeState, string> = {
-  LIVE: 'bg-leaf-soft text-leaf border-leaf/40',
-  DELAYED: 'bg-canal-soft text-canal border-canal/40',
-  FORECAST: 'bg-canal-soft text-canal border-canal/40',
-  HISTORICAL: 'bg-canal-soft text-canal border-canal/40',
-  ESTIMATED: 'bg-wheat-soft text-wheat border-wheat-fill/60',
-  SIMULATED: 'bg-wheat-soft text-wheat border-wheat-fill/60',
-  USER_INPUT: 'bg-paper-2 text-ink-2 border-ink/25',
-  DEGRADED: 'bg-clay-soft text-clay border-clay/40',
-  NOT_CONFIGURED: 'bg-paper-2 text-muted border-ink/25',
-  UNAVAILABLE: 'bg-paper-2 text-muted border-ink/25',
-  LOADING: 'bg-paper-2 text-muted border-ink/25',
+  LIVE: 'bg-[#2F6E3E]/10 text-[#2F6E3E] border-[#2F6E3E]/40',
+  DELAYED: 'bg-[#EDE6D9] text-[#384536] border-[#384536]/40',
+  FORECAST: 'bg-[#EDE6D9] text-[#384536] border-[#384536]/40',
+  HISTORICAL: 'bg-[#EDE6D9] text-[#384536] border-[#384536]/40',
+  ESTIMATED: 'bg-[#B87314]/10 text-[#B87314] border-[#B87314]/60',
+  SIMULATED: 'bg-[#B87314]/10 text-[#B87314] border-[#B87314]/60',
+  USER_INPUT: 'bg-[#F6F2EA] text-[#243023] border-[#384536]/25',
+  DEGRADED: 'bg-[#A8382B]/10 text-[#A8382B] border-[#A8382B]/40',
+  NOT_CONFIGURED: 'bg-[#F6F2EA] text-[#576855] border-[#384536]/25',
+  UNAVAILABLE: 'bg-[#F6F2EA] text-[#576855] border-[#384536]/25',
+  LOADING: 'bg-[#F6F2EA] text-[#576855] border-[#384536]/25',
 };
 
 export default function ProvenanceBadge({
@@ -62,8 +62,14 @@ export default function ProvenanceBadge({
     LOADING: d.statusLoading,
   };
 
+  // Numeric date only, inside a dir=ltr span — a locale month name inside
+  // RTL text is what scrambled dates in earlier rounds.
   const dateLabel = timestamp
-    ? new Date(timestamp).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')
+    ? new Date(timestamp).toLocaleDateString('en-GB', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
     : null;
 
   return (
@@ -77,14 +83,15 @@ export default function ProvenanceBadge({
         )}
       </span>
       {source && (
-        <span className="text-[11px] text-muted font-medium">
+        <span className="text-[11px] text-[#576855] font-medium">
           {d.source}: {source}
           {resolution ? ` (${resolution})` : ''}
         </span>
       )}
       {dateLabel && (
-        <span className="text-[11px] text-muted bf-num">
-          {d.observationDate}: {dateLabel}
+        <span className="text-[11px] text-[#576855] font-medium">
+          {d.observationDate}:{' '}
+          <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{dateLabel}</span>
         </span>
       )}
     </span>

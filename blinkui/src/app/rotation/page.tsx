@@ -19,13 +19,19 @@ export default function RotationRedirectPage() {
   }, [router]);
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#F8F5EE] p-4 text-[#243023]">
-      <div className="w-full max-w-sm rounded-[28px] border border-[#384536]/10 bg-white/80 p-7 text-center shadow-[0_8px_30px_rgba(56,69,54,0.06)] backdrop-blur">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.png" alt="" className="w-12 h-12 rounded-[12px] mx-auto" />
-        <h1 className="mt-4 text-lg font-bold text-[#253024]">جاري فتح خطة الدورة الزراعية…</h1>
-        <p className="mt-1.5 text-xs font-semibold text-[#576855]">Opening the crop rotation planner…</p>
-        <Link href="/dashboard?tab=rotation" className="mt-6 flex min-h-[52px] w-full items-center justify-center rounded-[14px] bg-[#384536] px-5 text-sm font-bold text-[#F8F5EE] shadow-[0_10px_28px_rgba(56,69,54,0.22)] transition hover:bg-[#253024] active:scale-[0.98]">
+    <main className="min-h-screen bg-[#F8F5EE] flex items-center justify-center font-sans text-[#243023] p-4">
+      <div className="flex flex-col items-center gap-3 p-4 rounded-2xl bg-white border border-[#384536]/10 shadow-sm">
+        <div className="flex items-center gap-3 animate-pulse">
+          <span className="text-xl" aria-hidden="true">🔄</span>
+          <span className="text-sm font-bold">جاري فتح خطة الدورة الزراعية...</span>
+        </div>
+        <span className="text-[11px] font-semibold text-[#7E907C]">
+          Opening the crop rotation planner…
+        </span>
+        <Link
+          href="/dashboard?tab=rotation"
+          className="px-4 py-2 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"
+        >
           فتح الدورة / Open rotation
         </Link>
       </div>
