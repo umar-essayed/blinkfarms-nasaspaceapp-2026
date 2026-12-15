@@ -175,6 +175,22 @@ def test_sentinel2_ndvi_applies_scale_offset():
     assert result["provenance"]["observation_time"] == "2026-12-13T08:41:41Z"
 
 
+def test_sentinel2_boa_offset_applied_scene_uses_dn_ratio():
+    # Real Earth Search COGs: earthsearch:boa_offset_applied=true and
+    # vegetation red DN is a few hundred. Applying the nominal -0.1 offset
+    # again made red reflectance negative and NDVI null on live scenes.
+    payload = _stac_payload()
+    payload["features"][0]["properties"]["earthsearch:boa_offset_applied"] = True
+    opener = opener_for([
+        ("earth-search", payload),
+        ("B04.tif", {"values": [512.0]}),
+        ("B08.tif", {"values": [1899.0]}),
+        ("SCL.tif", {"values": [5.0]}),
+    ])
+    result = live_data.fetch_stac_scene("sentinel2", LAT, LON, opener=opener)
+    assert result["data"]["ndvi"] == pytest.approx((1899 - 512) / (1899 + 512), abs=0.001)
+
+
 def test_sentinel2_titiler_failure_keeps_scene_ndvi_null():
     opener = opener_for([
         ("earth-search", _stac_payload()),

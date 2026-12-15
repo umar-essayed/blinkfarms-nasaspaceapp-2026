@@ -8,6 +8,7 @@ import {
   UnifiedFarmVitals,
 } from '@/lib/types';
 import { fmtNum, t } from '@/lib/i18n';
+import { conceptTooltip } from '@/lib/gis';
 import { ageLabel, descriptiveSource } from './FarmerMorningVitals';
 import {
   AlertTriangleIcon,
@@ -101,8 +102,8 @@ export default function DroughtThreatGauge({
   const barColor =
     level === 3 ? 'bg-[#A8382B]' : level === 2 ? 'bg-[#B87314]' : 'bg-[#2F6E3E]';
 
-  const num = (icon: React.ReactNode, value: string, label: string) => (
-    <div className="flex flex-col items-center gap-0.5 py-2 text-center">
+  const num = (icon: React.ReactNode, value: string, label: string, title?: string) => (
+    <div className="flex flex-col items-center gap-0.5 py-2 text-center" title={title}>
       <span className="text-[#576855]">{icon}</span>
       <span
         dir="ltr"
@@ -144,13 +145,14 @@ export default function DroughtThreatGauge({
       </div>
 
       <div className="mt-1 grid grid-cols-3 divide-x divide-[#384536]/10 rtl:divide-x-reverse">
-        {num(<GaugeIcon className="h-5 w-5" />, fmtNum(telemetry.currentESI, lang, 2), ar ? 'إجهاد' : 'Stress')}
+        {num(<GaugeIcon className="h-5 w-5" />, fmtNum(telemetry.currentESI, lang, 2), ar ? 'مؤشر العطش ESI' : 'ESI', conceptTooltip('esi', ar))}
         {num(
           <RefreshIcon className="h-5 w-5" />,
           fmtNum(telemetry.deltaESI7d, lang, 2),
-          ar ? 'تغير أسبوع' : 'Week change'
+          ar ? 'تغير ESI أسبوع' : 'ESI week change',
+          conceptTooltip('esi', ar)
         )}
-        {num(<LeafIcon className="h-5 w-5" />, fmtNum(telemetry.currentNDVI, lang, 2), ar ? 'خضرة' : 'Greenness')}
+        {num(<LeafIcon className="h-5 w-5" />, fmtNum(telemetry.currentNDVI, lang, 2), ar ? 'خضرة NDVI' : 'NDVI', conceptTooltip('ndvi', ar))}
       </div>
 
       <details>

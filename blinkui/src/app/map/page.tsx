@@ -93,9 +93,9 @@ export default function MapPage() {
             )}
             {(isCustom || sample) && <span className="text-[#7E907C]">{' · '}</span>}
             <span className="text-[#576855]">
-              {ar ? 'صور ' : ''}
-              <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">Esri</span>
-              {ar ? ' — تاريخها غير معروف' : ' imagery — date unknown'}
+              {ar
+                ? 'قمر صناعي افتراضيًا — بدّل الأساس والطبقات من زرار الطبقات'
+                : 'Satellite by default — switch basemap and layers from the layers button'}
             </span>
           </p>
         </div>
@@ -211,12 +211,13 @@ export default function MapPage() {
                 ),
               ],
               [
-                ar ? 'الصورة' : 'Imagery',
-                <span key="esri" dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
-                  Esri World Imagery
-                </span>,
+                ar ? 'الأساس' : 'Basemap',
+                ar ? 'قمر / هجين / شوارع / تضاريس' : 'Satellite / hybrid / streets / topo',
               ],
-              [ar ? 'تاريخ الصورة' : 'Imagery date', ar ? 'غير معروف' : 'Unknown'],
+              [
+                ar ? 'الطبقات' : 'Layers',
+                ar ? 'خضرة · رطوبة · طين · طرق' : 'Greenness · moisture · clay · roads',
+              ],
             ] as [string, React.ReactNode][]
           ).map(([k, v]) => (
             <div key={k} className="py-3 pe-4 min-w-0">

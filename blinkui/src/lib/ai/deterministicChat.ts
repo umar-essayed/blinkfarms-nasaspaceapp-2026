@@ -229,8 +229,8 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   isFlashDroughtAlert: ['تنبيه جفاف مفاجئ', 'flash-drought alert'],
   rootZoneMoistureMm: ['رطوبة منطقة الجذور (ملم)', 'root-zone moisture (mm)'],
   prescribedIrrigationMmToday: ['جرعة ري اليوم المحسوبة (ملم)', 'computed irrigation dose today (mm)'],
-  evaporativeStressIndex: ['مؤشر الإجهاد التبخيري ESI', 'evaporative stress index'],
-  currentNDVI: ['NDVI الحالي', 'current NDVI'],
+  evaporativeStressIndex: ['مؤشر إجهاد العطش ESI (أقل = عطشان أكثر)', 'evaporative stress index ESI (lower = thirstier)'],
+  currentNDVI: ['مؤشر خضرة النبات NDVI', 'vegetation greenness index NDVI'],
   plantingWindowAr: ['ميعاد الزراعة', 'planting window'],
   fertilizationScheduleAr: ['التسميد', 'fertilization'],
   pestsAndDiseasesAr: ['الآفات والأمراض', 'pests & diseases'],
@@ -311,8 +311,8 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
       : null);
   add('ملخص الطقس', 'Weather summary', str(ctx.weatherSummary) ? cleanVisible(str(ctx.weatherSummary)!, lang) : null);
   add('رطوبة التربة الحالية (θ)', 'Current soil moisture (θ)', num(ctx.thetaCurrent) !== null ? fmtDisplayNum(ctx.thetaCurrent) : null);
-  add('NDVI الحالي', 'Current NDVI', num(ctx.currentNDVI) !== null ? fmtDisplayNum(ctx.currentNDVI) : null);
-  add('مؤشر الإجهاد ESI', 'Stress index ESI', num(ctx.currentESI) !== null ? fmtDisplayNum(ctx.currentESI) : null);
+  add('مؤشر خضرة النبات NDVI (أعلى = أخضر أكثر)', 'Greenness index NDVI (higher = greener)', num(ctx.currentNDVI) !== null ? fmtDisplayNum(ctx.currentNDVI) : null);
+  add('مؤشر إجهاد العطش ESI (أقل = عطشان أكثر)', 'Stress index ESI (lower = thirstier)', num(ctx.currentESI) !== null ? fmtDisplayNum(ctx.currentESI) : null);
   add('فرق حرارة الغطاء (°C)', 'Canopy temp anomaly (°C)', num(ctx.canopyTempAnomalyC) !== null ? fmtDisplayNum(ctx.canopyTempAnomalyC) : null);
   return { available, unavailable };
 }
