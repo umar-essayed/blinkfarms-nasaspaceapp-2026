@@ -115,62 +115,16 @@ export default function CropRotationPlanner({
     : (nextSeason?.crop.nameEn || 'Unavailable');
   const cultivarName = cultivarLabel(nextSeason);
 
-  // EGP figures either come from the engine's economics block or from a
-  // fixed, undated 49 EGP/USD assumption applied to USD/ha. The second
-  // path is labelled as such everywhere it is shown.
-  const FX_EGP_PER_USD_ASSUMED = 49;
-  const usdHaToEgpFeddan = (usdHa: number) =>
-    Math.round(usdHa * (FX_EGP_PER_USD_ASSUMED / 2.38095));
-  const fxNote = lang === 'ar'
-    ? 'بسعر صرف افتراضي 49 ج/دولار غير مؤرخ'
-    : 'at an assumed, undated 49 EGP/USD';
+  // Profit is unavailable: catalog prices/costs are unverified estimates
+  // (source unknown, no date), so no profit figure is shown anywhere and
+  // none entered the ranking. The declared assumptions ride along in the
+  // strategy's economics block / assumptions list.
   const finiteOrNull = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? v : null;
-
-  // Accurate Agronomic Economics: Next Season & 3-Year Cumulative
-  const nextSeasonEcon = activeStrategy?.economics?.seasonal_economics?.[0];
-  // No invented defaults: missing economics render as unavailable, and a
-  // loss keeps its negative sign everywhere.
-  const nextSeasonProfitFeddan =
-    finiteOrNull(nextSeasonEcon?.net_profit_per_feddan_egp) ??
-    (finiteOrNull(activeStrategy?.seasons?.[0]?.netIncomeUsdHa) !== null
-      ? usdHaToEgpFeddan(activeStrategy.seasons[0].netIncomeUsdHa)
-      : null);
-  const cumulativeProfitFeddan =
-    finiteOrNull(activeStrategy?.economics?.cumulative_net_profit_egp_feddan) ??
-    (finiteOrNull(activeStrategy?.totalNetProfitUsdHa) !== null
-      ? usdHaToEgpFeddan(activeStrategy.totalNetProfitUsdHa)
-      : null);
-  const profitUsesFxAssumption =
-    finiteOrNull(nextSeasonEcon?.net_profit_per_feddan_egp) === null ||
-    finiteOrNull(activeStrategy?.economics?.cumulative_net_profit_egp_feddan) === null;
-  // Year rows use the same economics source as the cumulative total when
-  // it exists, so the years sum to the headline instead of contradicting it.
-  const seasonalEcon = activeStrategy?.economics?.seasonal_economics;
-  const yearProfitEgpFeddan = (yearIdx: number, usdHa: number): number | null => {
-    const a = finiteOrNull(seasonalEcon?.[yearIdx * 2]?.net_profit_per_feddan_egp);
-    const b = finiteOrNull(seasonalEcon?.[yearIdx * 2 + 1]?.net_profit_per_feddan_egp);
-    if (a !== null && b !== null) return a + b;
-    return finiteOrNull(usdHa) !== null ? usdHaToEgpFeddan(usdHa) : null;
-  };
-  const formatSignedK = (value: number | null): string => {
-    if (value === null || !Number.isFinite(value)) return lang === 'ar' ? 'غير متاح' : 'N/A';
-    if (value === 0) return '0';
-    // Below 10k the exact figure is shown: rounding 450 EGP (or a -450
-    // loss) to "0k" hides both the amount and the sign.
-    if (Math.abs(value) < 10000) {
-      const rounded = Math.round(value);
-      return `${rounded > 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`;
-    }
-    const k = Math.round(value / 1000);
-    return `${k > 0 ? '+' : ''}${k.toLocaleString('en-US')}k`;
-  };
-  const seasonProfitK = formatSignedK(nextSeasonProfitFeddan);
-  const totalProfitK = formatSignedK(cumulativeProfitFeddan);
-  const totalFarmK = cumulativeProfitFeddan === null
-    ? (lang === 'ar' ? 'غير متاح' : 'N/A')
-    : formatSignedK(cumulativeProfitFeddan * areaFeddan);
-  const isSeasonLoss = (nextSeasonProfitFeddan ?? 0) < 0;
+  const economicsMeta = activeStrategy?.economics;
+  const profitAssumptionNote = lang === 'ar'
+    ? 'أسعار كتالوج غير موثقة — مصدر غير معروف، بلا تاريخ'
+    : 'Unverified catalog prices — unknown source, no date';
   const waterSavedPct = finiteOrNull(activeStrategy?.totalWaterSavedPercent);
   const soilHealthRaw = finiteOrNull(activeStrategy?.soilHealthIndexScore);
   const soilHealthScore =
@@ -178,24 +132,19 @@ export default function CropRotationPlanner({
       ? Math.round(soilHealthRaw)
       : null;
 
-  // Verdict from the actual evaluated result, never fixed per tab.
+  // Verdict from the actual evaluated result, never fixed per tab. It
+  // carries no profit figure: profit is unavailable and unranked.
   const computedVerdict = (() => {
-    const profit = finiteOrNull(activeStrategy.totalNetProfitUsdHa);
     const risk = finiteOrNull(activeStrategy.avgFailureRiskPercent);
-    if (profit === null) {
-      return lang === 'ar'
-        ? 'النتيجة الاقتصادية غير متاحة في بيانات المحرك.'
-        : 'Economic result unavailable in engine data.';
-    }
     const hasLegume = activeStrategy.seasons?.some((s) => s.crop.family === 'fabaceae');
     const deepRoot = activeStrategy.seasons?.some((s) => (s.crop.rootDepthMaxM || 0) >= 1.4);
     if (lang === 'ar') {
-      return `${profit < 0 ? `خسارة تقديرية ${Math.abs(Math.round(profit)).toLocaleString('en-US')} دولار/هكتار` : `ربح تقديري ${Math.round(profit).toLocaleString('en-US')} دولار/هكتار`} عبر 3 سنوات بأسعار كتالوج غير موثقة؛ `
+      return 'الربح غير متاح (أسعار كتالوج غير موثقة بلا مصدر أو تاريخ) وغير داخل في الترتيب؛ '
         + `${waterSavedPct === null ? 'توفير المياه غير متاح' : waterSavedPct > 0 ? `توفير مياه ${waterSavedPct}%` : waterSavedPct < 0 ? `مياه أعلى من خط الأساس ${Math.abs(waterSavedPct)}%` : 'مياه مساوية لخط الأساس'}؛ `
         + (risk === null ? 'مخاطر الفشل غير متاحة' : `مخاطر فشل نموذجية ${risk}%`)
         + `${hasLegume ? '؛ تتضمن بقوليات' : ''}${deepRoot ? '؛ تتضمن جذورًا عميقة في الكتالوج' : ''}.`;
     }
-    return `${profit < 0 ? `Estimated loss ${Math.abs(Math.round(profit)).toLocaleString('en-US')} USD/ha` : `Estimated profit ${Math.round(profit).toLocaleString('en-US')} USD/ha`} over 3 years at unverified catalog prices; `
+    return 'Profit unavailable (unverified catalog prices, no source or date) and excluded from ranking; '
       + `${waterSavedPct === null ? 'water saving unavailable' : waterSavedPct > 0 ? `${waterSavedPct}% water saving` : waterSavedPct < 0 ? `${Math.abs(waterSavedPct)}% more water than baseline` : 'water equal to baseline'}; `
       + (risk === null ? 'failure risk unavailable' : `model failure risk ${risk}%`)
       + `${hasLegume ? '; includes legumes' : ''}${deepRoot ? '; includes deep-rooted catalog crops' : ''}.`;
@@ -413,23 +362,17 @@ export default function CropRotationPlanner({
           <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">
             <span className="text-xs lg:text-sm font-bold text-[#576855] flex items-center gap-1.5">
               <GaugeIcon className="w-4 h-4 shrink-0" size={16} />
-              {lang === 'ar' ? (isSeasonLoss ? 'صافي خسارة العروة (تقديري)' : 'صافي ربح العروة (تقديري)') : (isSeasonLoss ? 'Next season loss (est.)' : 'Next season profit (est.)')}
+              {lang === 'ar' ? 'الربح' : 'Profit'}
             </span>
-            <div className={`flex items-baseline gap-1.5 text-2xl sm:text-3xl lg:text-4xl font-bold tabular-nums ${isSeasonLoss ? 'text-[#A8382B]' : 'text-[#2F6E3E]'}`}>
-              <span dir="ltr" className="[unicode-bidi:isolate]">{seasonProfitK}</span>
-              {nextSeasonProfitFeddan !== null && (
-                <span className="text-xs lg:text-sm font-bold text-[#576855]">
-                  {lang === 'ar' ? 'ج/فدان' : 'EGP/fed'}
-                </span>
-              )}
+            <div className="text-2xl sm:text-3xl lg:text-4xl font-bold text-[#384536]">
+              {lang === 'ar' ? 'غير متاح' : 'Unavailable'}
             </div>
             <p className="text-[11px] lg:text-xs text-[#576855] font-medium [unicode-bidi:isolate]">
-              {lang === 'ar' ? 'إجمالي 3 سنوات: ' : '3-year total: '}
-              <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{totalProfitK}</span>
-              {lang === 'ar' ? ' ج/ف (' : '/fed ('}
-              <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{totalFarmK}</span>
-              {lang === 'ar' ? ' للمزرعة) بأسعار كتالوج غير موثقة' : ' farm) at unverified catalog prices'}
-              {profitUsesFxAssumption ? ` · ${fxNote}` : ''}
+              {profitAssumptionNote}
+              {economicsMeta?.excludedCosts?.length
+                ? (lang === 'ar' ? ' · تكاليف مستبعدة غير محسوبة أصلًا' : ' · excluded costs not counted at all')
+                : ''}
+              {lang === 'ar' ? ' · الترتيب بمياه/تربة/مخاطر فقط' : ' · ranked on water/soil/risk only'}
             </p>
           </div>
 
@@ -567,9 +510,13 @@ export default function CropRotationPlanner({
                   <span className="px-3 py-1 rounded-full text-[10px] lg:text-xs bg-[#384536] text-[#F8F5EE] [unicode-bidi:isolate]">
                     {lang === 'ar' ? `السنة ${yr.year}` : `Year ${yr.year}`}
                   </span>
-                  <span className={`inline-flex items-baseline gap-1 text-xs lg:text-sm font-bold tabular-nums ${(yearProfitEgpFeddan(yearIdx, yr.netIncomeUsdHa) ?? 0) < 0 ? 'text-[#A8382B]' : 'text-[#2F6E3E]'}`}>
-                    <span dir="ltr" className="[unicode-bidi:isolate]">{formatSignedK(yearProfitEgpFeddan(yearIdx, yr.netIncomeUsdHa))}</span>
-                    <span>{lang === 'ar' ? 'ج/ف/سنة تقديري' : 'EGP/fed/yr est.'}</span>
+                  <span className="inline-flex items-baseline gap-1 text-xs lg:text-sm font-bold tabular-nums text-[#2F6E3E]">
+                    <span dir="ltr" className="[unicode-bidi:isolate]">
+                      {finiteOrNull(yr.soilNitrogenDeltaKgHa) === null
+                        ? '—'
+                        : `${yr.soilNitrogenDeltaKgHa > 0 ? '+' : ''}${yr.soilNitrogenDeltaKgHa}`}
+                    </span>
+                    <span>{lang === 'ar' ? 'كجم N/هكتار' : 'kg N/ha'}</span>
                   </span>
                 </div>
 

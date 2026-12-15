@@ -3,9 +3,11 @@
 #
 # What this module actually does:
 #   * Generates candidate 6-season (3-year) crop sequences with a deterministic
-#     beam search over the local crop catalog, scored by the USER's priorities.
-#   * Evaluates every generated candidate with simple, declared proxy formulas
-#     (catalog water need, stress factors, catalog economics).
+#     beam search over the local crop catalog, scored by the user's
+#     NON-FINANCIAL priorities only (water / soil / risk).
+#   * Catalog profit is an unverified estimate (source=unknown, as_of=null):
+#     it never enters beam scoring or TOPSIS ranking and is reported as
+#     unavailable, with its declared assumptions, never as a number.
 #   * Ranks the evaluated candidates with TOPSIS. TOPSIS here only ranks the
 #     alternatives that were generated and evaluated; it does NOT prove a
 #     Pareto front or a global optimum, and no such claim is made.
@@ -33,6 +35,8 @@ from models import (
     solve_dynamic_topsis,
 )
 from economic_engine import (
+    DEFAULT_ECONOMIC_ASSUMPTIONS,
+    EXCLUDED_COSTS,
     calc_single_crop_economics,
     convert_n_kg_ha_to_urea_bags_feddan,
 )
@@ -58,17 +62,63 @@ SALINITY_GATE_MARGIN_DSM = 0.3  # generation rejects crops whose catalog
                                 # tolerance is more than this below soil EC
 ASSUMED_MEAN_TEMP_C = {"winter": 18.0, "summer": 33.0}  # only when the caller
                                 # provides no seasonal mean temperature
-PROFIT_REFERENCE_EGP_FEDDAN = 40000.0  # normalisation scale for beam scoring
 WATER_REFERENCE_MM = 1300.0            # normalisation scale for beam scoring
-UREA_BAG_PRICE_EGP_ASSUMED = 950.0     # matches economic_engine; estimate only
 FEDDAN_TO_HA = 0.420083  # 1 feddan = 4200.83 m2
 
+# Requested-priority defaults. The profit share is recorded as requested but
+# is ALWAYS excluded from ranking (unverified catalog prices); the remaining
+# weights are renormalised. See normalize_priorities.
 DEFAULT_PRIORITIES = {
     "profit": 0.25,
     "water": 0.35,
     "soil": 0.25,
     "risk": 0.15,
 }
+
+PROFIT_EXCLUSION_REASON = (
+    "catalog_profit_unverified_estimate_source_unknown_as_of_null_"
+    "excluded_from_generation_and_ranking"
+)
+
+
+def economics_unavailable() -> Dict[str, Any]:
+    """Profit is unavailable, not estimated: no sourced, dated prices exist.
+
+    The declared (unverified) assumptions are surfaced so the user can see
+    exactly what would have to be verified before any profit figure could
+    be shown or ranked on. No numeric profit/revenue/cost is included.
+    """
+    return {
+        "status": "unavailable_unverified",
+        "quality": "unverified_estimate",
+        "source": "unknown",
+        "as_of": None,
+        "official": False,
+        "profitIncludedInRanking": False,
+        "assumptions": {
+            name: dict(spec) for name, spec in DEFAULT_ECONOMIC_ASSUMPTIONS.items()
+        },
+        "excludedCosts": list(EXCLUDED_COSTS),
+        "messageAr": "الربح غير متاح: أسعار وتكاليف الكتالوج تقديرات غير موثقة بلا مصدر أو تاريخ، فلا تُعرض كرقم ولا تدخل ترتيب الدورة.",
+        "messageEn": "Profit unavailable: catalog prices/costs are unverified estimates with no source or date, so no profit figure is shown and none enters the rotation ranking.",
+    }
+
+
+def _effective_ranking_weights(requested: Dict[str, float]) -> Dict[str, float]:
+    """Ranking weights with profit forced to 0 and the rest renormalised.
+
+    A profit-only request cannot rank on unverified money, so it falls back
+    to the declared non-financial defaults (renormalised) — disclosed via
+    normalize_priorities' source/reason, never silently honoured.
+    """
+    non_profit = {k: max(0.0, float(requested.get(k, 0.0)))
+                  for k in ("water", "soil", "risk")}
+    total = sum(non_profit.values())
+    if total <= 0:
+        non_profit = {k: DEFAULT_PRIORITIES[k] for k in non_profit}
+        total = sum(non_profit.values())
+    return {"profit": 0.0,
+            **{k: v / total for k, v in non_profit.items()}}
 
 # Every common key spelling callers use for the four priorities. Previously
 # only profitWeight/waterWeight/soilHealthWeight/climateRiskWeight were read,
@@ -101,8 +151,13 @@ _PRIORITY_ALIASES: Dict[str, Tuple[str, ...]] = {
 def normalize_priorities(priorities: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Normalise user priorities from any common key spelling.
 
-    Returns {"weights": {profit, water, soil, risk} summing to 1,
+    Returns {"weights": effective ranking weights (profit always 0, the
+             non-financial weights renormalised to sum to 1),
+             "requested_weights": what the user/defaults asked for,
+             "profit_excluded": True, "profit_exclusion_reason": str,
              "keys_used": {criterion: original key}, "source": str}.
+    Catalog profit is unverified (source=unknown, as_of=null), so a profit
+    priority is recorded but never honoured in generation or ranking.
     Values may be fractions (0.35) or percents (35); negatives, NaN and
     non-numeric values are ignored. If nothing usable is supplied the
     declared defaults are used and source says so.
@@ -128,18 +183,33 @@ def normalize_priorities(priorities: Optional[Dict[str, Any]]) -> Dict[str, Any]
                 break
 
     if not raw or sum(raw.values()) <= 0:
+        requested = dict(DEFAULT_PRIORITIES)
         return {
-            "weights": dict(DEFAULT_PRIORITIES),
+            "weights": _effective_ranking_weights(requested),
+            "requested_weights": requested,
+            "profit_excluded": True,
+            "profit_exclusion_reason": PROFIT_EXCLUSION_REASON,
             "keys_used": {},
             "source": "defaults_no_usable_priorities_provided",
         }
 
-    # Criteria the user did not mention get 0, not a silent default: if the
-    # user said profit=1, selection must actually become profit-driven.
+    # Criteria the user did not mention get 0, not a silent default. Profit
+    # is the one exception to honouring the request: it is unverified, so
+    # even profit=1 ranks on the declared non-financial defaults instead.
     total = sum(raw.values())
-    weights = {criterion: raw.get(criterion, 0.0) / total
-               for criterion in DEFAULT_PRIORITIES}
-    return {"weights": weights, "keys_used": keys_used, "source": "user"}
+    requested = {criterion: raw.get(criterion, 0.0) / total
+                 for criterion in DEFAULT_PRIORITIES}
+    source = "user"
+    if requested["water"] + requested["soil"] + requested["risk"] <= 0:
+        source = "user_profit_only_unverified_fell_back_to_non_financial_defaults"
+    return {
+        "weights": _effective_ranking_weights(requested),
+        "requested_weights": requested,
+        "profit_excluded": True,
+        "profit_exclusion_reason": PROFIT_EXCLUSION_REASON,
+        "keys_used": keys_used,
+        "source": source,
+    }
 
 
 # ------------------------------------------------------------------------------
@@ -478,18 +548,10 @@ def _beam_step_components(
     f_salinity = salinity_yield_factor(crop, soil_ec_ds_m)
     yield_ratio = min(1.0, f_water * f_temp * f_salinity * prorate)
 
-    urea_saved = (convert_n_kg_ha_to_urea_bags_feddan(
-        N_CREDIT_FRACTION * prev_n_fixation_kg_ha) if prev_was_legume else 0.0)
-    econ = calc_single_crop_economics(
-        crop_id=crop["id"], yield_ratio_ya_ym=yield_ratio,
-        area_feddan=1.0, urea_bags_saved_per_feddan=urea_saved,
-        # Perennial occupying part of a slot: cost prorates with revenue
-        # (previously full-season cost against prorated revenue).
-        baseline_cost_egp_feddan=float(crop["avgCostEgpPerFeddan"]) * prorate,
-    )
-    profit_component = float(np.clip(
-        econ["profit_adjusted_per_feddan_egp"] / PROFIT_REFERENCE_EGP_FEDDAN,
-        -1.0, 1.5))
+    # No profit component: catalog prices/costs are unverified estimates
+    # (source=unknown, as_of=null) and must not steer generation. The
+    # legume N credit still counts agronomically via future_n_score_points.
+    _ = (prev_was_legume, prev_n_fixation_kg_ha, yield_ratio)
 
     water_mm = float(crop.get("waterRequirementMm", crop.get("water_need_mm", 500.0))) * prorate
     water_component = 1.0 - min(water_mm, WATER_REFERENCE_MM) / WATER_REFERENCE_MM
@@ -523,7 +585,6 @@ def _beam_step_components(
         if crop.get("family") == "fabaceae" else 0.0
 
     return {
-        "profit": profit_component,
         "water": water_component,
         "soil": soil_component,
         "risk": risk_component,
@@ -606,8 +667,7 @@ def run_agronomic_beam_search(
                     what_if_water_cut_pct, what_if_heatwave_c, mean_temps,
                 )
                 step_score = (
-                    weights["profit"] * comp["profit"]
-                    + weights["water"] * comp["water"]
+                    weights["water"] * comp["water"]
                     + weights["soil"] * comp["soil"]
                     - weights["risk"] * comp["risk"]
                     + weights["soil"] * comp["future_n_score_points"]
@@ -686,7 +746,8 @@ def run_agronomic_beam_search(
         "soil_ec": ec_info,
         "warnings": warnings,
         "optimization_method": (
-            "Deterministic agronomic pruning + priority-weighted beam search; "
+            "Deterministic agronomic pruning + non-financial priority-weighted "
+            "beam search (water/soil/risk; unverified catalog profit excluded); "
             "candidates are then fully evaluated and TOPSIS-ranked. "
             "Not a Pareto front and not a proven global optimum."
         ),
@@ -764,6 +825,13 @@ def _sanitized_crop(crop: Dict[str, Any]) -> Dict[str, Any]:
     certifications, so fabricated registration codes are stripped and the
     entry is labelled unverified. Absence of a cultivar stays absence."""
     out = dict(crop)
+    # Catalog money fields are unverified estimates; they never leave the
+    # engine as numbers a UI could present as revenue/cost/profit.
+    for money_key in ("avgCostPerHa", "avgRevenuePerHa", "avgCostEgpPerFeddan",
+                      "avgRevenueEgpPerFeddanAtPotentialYield",
+                      "price_egp_ton", "baseline_cost_egp_feddan"):
+        out.pop(money_key, None)
+    out["economicsQuality"] = "unverified_estimate_unavailable"
     profile = crop.get("egyptianProfile")
     if isinstance(profile, dict):
         clean = dict(profile)
@@ -872,8 +940,16 @@ def simulate_single_season(
     yield_actual_ton_ha = econ_season["actual_yield_ya_ton_ha"]
     biomass_ton_ha = (float(round(yield_actual_ton_ha / hi_adj, 2))
                       if hi_adj > 0 else None)
-    # No invented income floor: a losing season reports a loss.
-    net_income = int(round(econ_season["net_profit_per_ha_usd"]))
+    # Profit is unavailable (unverified catalog prices): null, never a
+    # number. Only the agronomic yield fields survive from the econ calc.
+    net_income = None
+    season_economics = {
+        **economics_unavailable(),
+        "actual_yield_ya_ton_ha": econ_season["actual_yield_ya_ton_ha"],
+        "actual_yield_ya_ton_feddan": econ_season["actual_yield_ya_ton_feddan"],
+        "yield_efficiency_ratio": econ_season["yield_efficiency_ratio"],
+        "potential_yield_quality": econ_season["potential_yield_quality"],
+    }
 
     # Hardpan proxy: slow, declared, uncalibrated severity drift. Root depth
     # alone does not prove remediation; no depth/density/penetration data.
@@ -947,7 +1023,7 @@ def simulate_single_season(
         "modelledYieldLossPercent": failure_risk_pct,
         "failureRiskBasis": "stewart_fao33_modelled_yield_loss_not_failure_probability",
         "netIncomeUsdHa": net_income,
-        "isLoss": net_income < 0,
+        "isLoss": None,
         "transitionReasonAr": reason_ar,
         "transitionReasonEn": reason_en,
         "selectedCultivar": selected_cultivar,
@@ -955,7 +1031,7 @@ def simulate_single_season(
             "unverified_catalog_entry" if selected_cultivar else "no_cultivar_in_catalog"),
         "egyptianProfile": profile,
         "fertilizerGuidance": build_fertilizer_guidance(crop, nitrogen_credit, mem),
-        "economics": econ_season,
+        "economics": season_economics,
     }
     return season, next_state
 
@@ -1019,7 +1095,7 @@ def evaluate_6season_sequence(
                 sum(s["yieldEfficiencyRatio"] for s in pair) / 2.0, 3)),
             "failureRiskPercent": int(round(
                 sum(s["failureRiskPercent"] for s in pair) / 2.0)),
-            "netIncomeUsdHa": sum(s["netIncomeUsdHa"] for s in pair),
+            "netIncomeUsdHa": None,  # profit unavailable (unverified prices)
             "ureaBagsSavedPerFeddan": float(round(
                 sum(s["ureaBagsSavedPerFeddan"] for s in pair), 2)),
         })
@@ -1032,7 +1108,6 @@ def evaluate_6season_sequence(
     tot_water_saved_m3_fed = int(round((baseline_water_m3_ha - tot_water_use) * FEDDAN_TO_HA))
     tot_n_added = sum(s["soilNitrogenDeltaKgHa"] for s in seasons)
     tot_urea_saved = float(round(sum(s["ureaBagsSavedPerFeddan"] for s in seasons), 2))
-    tot_fert_savings_egp = int(round(tot_urea_saved * UREA_BAG_PRICE_EGP_ASSUMED))
     avg_failure_risk = int(round(sum(s["failureRiskPercent"] for s in seasons) / 6.0))
 
     # Soil-health proxy from actual sequence properties (uncalibrated index).
@@ -1052,36 +1127,18 @@ def evaluate_6season_sequence(
     shi_score = int(round(float(np.clip(
         100.0 / (1.0 + math.exp(-3.0 * (score_raw - 0.50))), 0.0, 100.0))))
 
-    # Economics aggregated from the SAME per-season calculations shown to the
-    # user: urea/water savings are credited in the season they occur (not
-    # spread evenly, not double-counted) and the user's area is used.
-    seasonal_econ = [s["economics"] for s in seasons]
+    # Economics: unavailable. Catalog prices/costs are unverified estimates
+    # (source=unknown, as_of=null); no cumulative profit, revenue, cost or
+    # fertilizer-saving money figure is produced or ranked on.
     econ_eval = {
+        **economics_unavailable(),
         "seasons_evaluated": 6,
-        "seasonal_economics": seasonal_econ,
-        "cumulative_gross_revenue_egp_feddan": float(round(
-            sum(e["gross_revenue_per_feddan_egp"] for e in seasonal_econ))),
-        "cumulative_baseline_cost_egp_feddan": float(round(
-            sum(e["baseline_input_cost_per_feddan_egp"] for e in seasonal_econ))),
-        "cumulative_net_profit_egp_feddan": float(round(
-            sum(e["net_profit_per_feddan_egp"] for e in seasonal_econ))),
-        "cumulative_profit_adjusted_egp_feddan": float(round(
-            sum(e["profit_adjusted_per_feddan_egp"] for e in seasonal_econ))),
-        "cumulative_net_profit_usd_ha": float(round(
-            sum(e["net_profit_per_ha_usd"] for e in seasonal_econ))),
-        "cumulative_profit_adjusted_usd_ha": float(round(
-            sum(e["profit_adjusted_per_ha_usd"] for e in seasonal_econ))),
+        "seasonal_economics": [s_["economics"] for s_ in seasons],
+        "cumulative_net_profit_egp_feddan": None,
+        "cumulative_net_profit_usd_ha": None,
+        "total_farm_net_profit_egp": None,
         "area_feddan_used": area,
         "area_source": area_info["source"],
-        "total_farm_net_profit_egp": float(round(
-            sum(e["net_profit_per_feddan_egp"] for e in seasonal_econ) * area)),
-        "total_farm_profit_adjusted_egp": float(round(
-            sum(e["profit_adjusted_per_feddan_egp"] for e in seasonal_econ) * area)),
-        "total_urea_fertilizer_savings_egp": float(round(
-            sum(e["fertilizer_savings_egp"] for e in seasonal_econ))),
-        "total_water_pumping_savings_egp": float(round(
-            sum(e["water_pumping_savings_egp"] for e in seasonal_econ))),
-        "price_basis": "catalog/economic-engine estimates; not verified market prices",
     }
 
     # Erosion proxy with declared inputs; measured inputs win when provided.
@@ -1124,11 +1181,11 @@ def evaluate_6season_sequence(
         "totalWaterSavedM3Feddan": tot_water_saved_m3_fed,
         "totalNitrogenAddedKgHa": tot_n_added,
         "totalUreaBagsSavedPerFeddan": tot_urea_saved,
-        "totalFertilizerSavingsEgp": tot_fert_savings_egp,
-        "fertilizerSavingsPriceAssumptionEgpPerBag": UREA_BAG_PRICE_EGP_ASSUMED,
+        "totalFertilizerSavingsEgp": None,  # urea price unverified; bags only
+        "fertilizerSavingsPriceAssumptionEgpPerBag": None,
         "avgFailureRiskPercent": avg_failure_risk,
-        "totalNetProfitUsdHa": econ_eval["cumulative_net_profit_usd_ha"],
-        "isLoss": econ_eval["cumulative_net_profit_usd_ha"] < 0,
+        "totalNetProfitUsdHa": None,
+        "isLoss": None,
         "soilHealthIndexScore": shi_score,
         "soilHealthIndexBasis": "uncalibrated proxy from N fixation, residue, root depth, family diversity",
         "biodrillingRemediated": current_state["biodrillingRemediated"],
@@ -1145,6 +1202,9 @@ def _simulation_assumptions(ec_info: Dict[str, Any], sandy_info: Dict[str, Any],
                             area_info: Dict[str, Any],
                             temp_info: Dict[str, Any]) -> List[Dict[str, str]]:
     assumptions = [
+        {"code": "economics_unavailable_unverified",
+         "messageAr": "الربح غير متاح وغير داخل في الترتيب: أسعار/تكاليف الكتالوج تقديرات غير موثقة بلا مصدر أو تاريخ؛ الترتيب بمياه/تربة/مخاطر فقط.",
+         "messageEn": "Profit is unavailable and excluded from ranking: catalog prices/costs are unverified estimates with no source or date; ranking uses water/soil/risk only."},
         {"code": "catalog_uncalibrated",
          "messageAr": "قيم الكتالوج (مياه/تحمل ملوحة/مدة/سعر/تكلفة) تقديرات غير معايرة ميدانيًا وليست أسعارًا أو اعتمادات رسمية.",
          "messageEn": "Catalog values (water, salinity tolerance, duration, price, cost) are uncalibrated estimates, not official prices or certifications."},
@@ -1158,8 +1218,8 @@ def _simulation_assumptions(ec_info: Dict[str, Any], sandy_info: Dict[str, Any],
          "messageAr": "الطبقة الصماء والنيماتودا مؤشرات نموذجية: لا عمق/كثافة/مقاومة اختراق ولا نوع أو تعداد نيماتودا.",
          "messageEn": "Hardpan/nematode are model proxies: no depth, density, penetration resistance, species or population counts."},
         {"code": "topsis_scope",
-         "messageAr": "TOPSIS يرتب البدائل المولدة والمقيمة فعليًا فقط؛ ليس Pareto-optimal ولا optimum عالميًا مثبتًا.",
-         "messageEn": "TOPSIS ranks only the generated, evaluated alternatives; it is not Pareto-optimal or a proven global optimum."},
+         "messageAr": "TOPSIS يرتب البدائل المولدة والمقيمة فعليًا بمعايير غير مالية فقط (مياه/تربة/مخاطر)؛ ليس Pareto-optimal ولا optimum عالميًا مثبتًا.",
+         "messageEn": "TOPSIS ranks only the generated, evaluated alternatives on non-financial criteria (water/soil/risk); it is not Pareto-optimal or a proven global optimum."},
     ]
     if ec_info["is_assumption"]:
         assumptions.append({
@@ -1190,19 +1250,14 @@ def _simulation_assumptions(ec_info: Dict[str, Any], sandy_info: Dict[str, Any],
 
 def _verdict_from_evaluation(ev: Dict[str, Any], crop_list: List[Dict[str, Any]]) -> Dict[str, str]:
     """Verdict computed from the actual result, never fixed per tab."""
-    profit = ev["totalNetProfitUsdHa"]
     saved = ev["totalWaterSavedPercent"]
     risk = ev["avgFailureRiskPercent"]
     has_legume = any(c.get("family") == "fabaceae" for c in crop_list)
     deep_root = any(float(c.get("rootDepthMaxM", 0.0)) >= 1.4 for c in crop_list)
     parts_ar: List[str] = []
     parts_en: List[str] = []
-    if profit < 0:
-        parts_ar.append(f"خسارة تقديرية {abs(profit):,.0f} دولار/هكتار عبر 3 سنوات بأسعار الكتالوج")
-        parts_en.append(f"estimated loss of {abs(profit):,.0f} USD/ha over 3 years at catalog prices")
-    else:
-        parts_ar.append(f"ربح تقديري {profit:,.0f} دولار/هكتار عبر 3 سنوات بأسعار الكتالوج غير الموثقة")
-        parts_en.append(f"estimated profit {profit:,.0f} USD/ha over 3 years at unverified catalog prices")
+    parts_ar.append("الربح غير متاح (أسعار كتالوج غير موثقة بلا مصدر أو تاريخ) وغير داخل في الترتيب")
+    parts_en.append("profit unavailable (unverified catalog prices, no source or date) and excluded from ranking")
     if saved > 0:
         parts_ar.append(f"توفير مياه {saved}% مقابل خط الأساس المعلن")
         parts_en.append(f"{saved}% water saving vs the declared baseline")
@@ -1296,7 +1351,7 @@ def _build_strategy(
         "water_saved_percent": float(ev["totalWaterSavedPercent"]),
         "nitrogen_added_kg_ha": float(ev["totalNitrogenAddedKgHa"]),
         "failure_risk_percent": float(ev["avgFailureRiskPercent"]),
-        "net_profit_usd_ha": float(ev["totalNetProfitUsdHa"]),
+        "net_profit_usd_ha": None,
         "soil_health_index": float(ev["soilHealthIndexScore"]),
         "evidenceSummaryAr": ("محاكاة نموذجية بمدخلات كتالوج غير معايرة ميدانيًا؛ "
                               "ليست نتائج تجارب محطات ولا تحققًا ميدانيًا."),
@@ -1420,18 +1475,20 @@ def run_rotation_simulation(
         baseline_label_ar=baseline_label_ar, baseline_label_en=baseline_label_en)
     evaluated.append({"crops": baseline_seq, "eval": baseline_eval, "is_baseline": True})
 
+    # Non-financial criteria only: unverified catalog profit is excluded
+    # from ranking, so changing catalog prices cannot change the order.
     matrix = np.array([
-        [e["eval"]["totalNetProfitUsdHa"], e["eval"]["totalWaterSavedPercent"],
+        [e["eval"]["totalWaterSavedPercent"],
          e["eval"]["soilHealthIndexScore"], e["eval"]["avgFailureRiskPercent"]]
         for e in evaluated
     ], dtype=float)
-    weight_vec = np.array([weights["profit"], weights["water"],
-                           weights["soil"], weights["risk"]], dtype=float)
+    weight_vec = np.array([weights["water"], weights["soil"],
+                           weights["risk"]], dtype=float)
     if len(evaluated) == 1:
         topsis_scores = np.array([1.0])
     else:
         topsis_scores = solve_dynamic_topsis(
-            matrix, weight_vec, [True, True, True, False])
+            matrix, weight_vec, [True, True, False])
     order = sorted(range(len(evaluated)),
                    key=lambda i: (-float(topsis_scores[i]),
                                   tuple(c["id"] for c in evaluated[i]["crops"])))
@@ -1463,10 +1520,10 @@ def run_rotation_simulation(
     if is_orchard:
         titles = {
             "balanced": (
-                f"تحميل بيني مرشح حسب أولوياتك ({prev_crop['nameAr']} + {chain(balanced_idx, 'ar', 3)})",
-                f"Priority-ranked intercropping ({prev_crop['nameEn']} + {chain(balanced_idx, 'en', 3)})",
-                "الأشجار ثابتة؛ الترتيب بين بدائل تحميل مولدة ومقيمة فعليًا",
-                "Trees stay; ranked among generated, evaluated intercrop alternatives"),
+                f"تحميل بيني الأعلى ترتيبًا بمعايير غير مالية ({prev_crop['nameAr']} + {chain(balanced_idx, 'ar', 3)})",
+                f"Top intercropping by non-financial criteria ({prev_crop['nameEn']} + {chain(balanced_idx, 'en', 3)})",
+                "الأشجار ثابتة؛ الترتيب بمياه/تربة/مخاطر فقط — الربح غير متاح وغير داخل فيه",
+                "Trees stay; ranked on water/soil/risk only — profit unavailable and excluded"),
             "water_saving": (
                 f"تحميل بيني أقل مياه ({prev_crop['nameAr']} + {chain(water_idx, 'ar', 3)})",
                 f"Lowest-water intercropping ({prev_crop['nameEn']} + {chain(water_idx, 'en', 3)})",
@@ -1481,10 +1538,10 @@ def run_rotation_simulation(
     else:
         titles = {
             "balanced": (
-                f"الدورة الأعلى ترتيبًا حسب أولوياتك ({chain(balanced_idx, 'ar')})",
-                f"Top-ranked rotation for your priorities ({chain(balanced_idx, 'en')})",
-                "أعلى TOPSIS بين البدائل المولدة والمقيمة فعليًا",
-                "Highest TOPSIS among generated, evaluated alternatives"),
+                f"الدورة الأعلى ترتيبًا بمعايير غير مالية ({chain(balanced_idx, 'ar')})",
+                f"Top rotation by non-financial criteria ({chain(balanced_idx, 'en')})",
+                "أعلى TOPSIS بمياه/تربة/مخاطر بين البدائل المولدة والمقيمة — الربح غير متاح وغير داخل في الترتيب",
+                "Highest water/soil/risk TOPSIS among generated, evaluated alternatives — profit unavailable and excluded from ranking"),
             "water_saving": (
                 f"دورة أقل مياه بين البدائل ({chain(water_idx, 'ar', 3)})",
                 f"Lowest-water rotation among alternatives ({chain(water_idx, 'en', 3)})",
@@ -1522,7 +1579,7 @@ def run_rotation_simulation(
         "crops": [c["id"] for c in evaluated[i]["crops"]],
         "isBaseline": evaluated[i]["is_baseline"],
         "topsisCloseness": float(round(float(topsis_scores[i]), 3)),
-        "totalNetProfitUsdHa": evaluated[i]["eval"]["totalNetProfitUsdHa"],
+        "totalNetProfitUsdHa": None,
         "totalWaterUseM3Ha": evaluated[i]["eval"]["totalWaterUseM3Ha"],
         "totalWaterSavedPercent": evaluated[i]["eval"]["totalWaterSavedPercent"],
         "soilHealthIndexScore": evaluated[i]["eval"]["soilHealthIndexScore"],
@@ -1551,9 +1608,13 @@ def run_rotation_simulation(
         "strategies": strategies,
         "prioritiesUsed": {
             "weights": weights,
+            "requestedWeights": prio["requested_weights"],
+            "profitExcluded": True,
+            "profitExclusionReason": prio["profit_exclusion_reason"],
             "keysUsed": prio["keys_used"],
             "source": prio["source"],
         },
+        "economics": economics_unavailable(),
         "soilEc": ec_info,
         "sandySoil": sandy_info,
         "areaFeddanUsed": area_info,
@@ -1567,9 +1628,13 @@ def run_rotation_simulation(
         "simulationSource": "python_engine",
         "isSimulation": True,
         "topsis": {
-            "method": "TOPSIS over generated and fully evaluated alternatives only; not Pareto-optimal, not a proven global optimum",
-            "criteria": ["netProfitUsdHa (+)", "waterSavedPercent (+)",
+            "method": "TOPSIS over generated and fully evaluated alternatives on non-financial criteria only (unverified catalog profit excluded); not Pareto-optimal, not a proven global optimum",
+            "criteria": ["waterSavedPercent (+)",
                          "soilHealthProxy (+)", "failureRiskPercent (-)"],
+            "excludedCriteria": [{
+                "criterion": "netProfitUsdHa",
+                "reason": PROFIT_EXCLUSION_REASON,
+            }],
             "weights": weights,
             "alternativesEvaluated": len(evaluated),
             "ranking": ranking,

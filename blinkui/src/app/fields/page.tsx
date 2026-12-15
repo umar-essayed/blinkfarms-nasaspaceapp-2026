@@ -12,10 +12,13 @@ import { DEMO_FIELDS, calculatePolygonAreaFeddan, type LatLon } from '@/lib/fiel
 import {
   FIELD_CROPS,
   clearCustomField,
+  parseAccountRotationWizard,
   parseFieldCrop,
   parsePlantingDate,
   readCustomField,
   readSelectedPresetId,
+  rotationWizardFieldKey,
+  rotationWizardStorageKey,
   saveCustomField,
   saveCustomFieldCrop,
   selectSampleField,
@@ -94,6 +97,21 @@ export default function FieldsPage() {
   // copy) and open it. Switching fields never deletes the others.
   const openAccountField = (field: AccountField) => {
     const polygon = Array.isArray(field.polygon) ? (field.polygon as LatLon[]) : null;
+    // Rotation wizard answers saved on the account record come back with
+    // the field, keyed to this field's identity on the device.
+    const rotationWizard = parseAccountRotationWizard(field.wizard);
+    if (rotationWizard) {
+      const fieldKey = rotationWizardFieldKey({
+        // Opening loads it as the drawn (custom) field on this device.
+        presetId: polygon ? null : field.presetId,
+        name: field.name, polygon: field.polygon,
+      });
+      localStorage.setItem(rotationWizardStorageKey(fieldKey), JSON.stringify({
+        answers: rotationWizard,
+        priorities: field.priorities ?? null,
+        overrides: null,
+      }));
+    }
     if (polygon && polygon.length >= 3) {
       const { cropId, plantingDate } = parseFieldCrop(field.wizard);
       saveCustomField({

@@ -32,10 +32,14 @@ import { mapLiveDecision } from '@/lib/liveDecision';
 import { dirFor, t } from '@/lib/i18n';
 import {
   fieldCropLabel,
+  parseStoredRotationWizard,
   readCustomField,
   readOnboarding,
+  rotationWizardFieldKey,
+  rotationWizardStorageKey,
   setupChecklist,
 } from '@/lib/flow';
+import { accountApi } from '@/lib/accountClient';
 import { PageLoading } from '@/components/AppNav';
 import { supabase } from '@/lib/supabaseClient';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
@@ -211,34 +215,64 @@ export default function BlinkFarmsApp() {
       return;
     }
 
-    const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
-    const savedCompleted = localStorage.getItem('blinkfarms_wizard_completed');
-    const savedOverrides = localStorage.getItem('blinkfarms_field_memory_overrides');
-    const savedPriorities = localStorage.getItem('blinkfarms_priorities');
+    // Wizard answers belong to one field identity, never global: a field
+    // switch must not apply another field's answers/priorities. Legacy
+    // global answers (pre-scoping) are migrated to the current field once.
+    const bootPresetId = localStorage.getItem('blinkfarms_selected_preset');
+    const bootCustom = readCustomField();
+    const bootFieldKey = rotationWizardFieldKey({
+      presetId: bootPresetId,
+      name: bootCustom.kind === 'ok' ? bootCustom.field.name : null,
+      polygon: bootCustom.kind === 'ok' ? bootCustom.field.polygon : null,
+    });
+    const scopedWizard = parseStoredRotationWizard(
+      localStorage.getItem(rotationWizardStorageKey(bootFieldKey)));
     const savedArea = localStorage.getItem('blinkfarms_area_feddan');
 
-    if (savedCompleted === 'true' && savedWizard) {
-      try {
-        const parsed = JSON.parse(savedWizard);
-        setWizardAnswers(parsed);
-        setIsWizardCompleted(true);
-        if (parsed.areaFeddan > 0) setCurrentAreaFeddan(parsed.areaFeddan);
-      } catch {
-        /* corrupted local state: wizard will re-run */
+    if (scopedWizard) {
+      const parsed = scopedWizard.answers as unknown as WizardAnswers;
+      setWizardAnswers(parsed);
+      setIsWizardCompleted(true);
+      if (parsed.areaFeddan > 0) setCurrentAreaFeddan(parsed.areaFeddan);
+      if (scopedWizard.overrides) {
+        setCustomMemoryOverrides(scopedWizard.overrides as Partial<FieldMemoryState>);
       }
-    }
-    if (savedOverrides) {
-      try {
-        setCustomMemoryOverrides(JSON.parse(savedOverrides));
-      } catch {
-        /* ignore */
+      if (scopedWizard.priorities) {
+        setPriorities(scopedWizard.priorities as unknown as UserPriorities);
       }
-    }
-    if (savedPriorities) {
-      try {
-        setPriorities(JSON.parse(savedPriorities));
-      } catch {
-        /* ignore */
+    } else {
+      const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
+      const savedCompleted = localStorage.getItem('blinkfarms_wizard_completed');
+      const savedOverrides = localStorage.getItem('blinkfarms_field_memory_overrides');
+      const savedPriorities = localStorage.getItem('blinkfarms_priorities');
+      if (savedCompleted === 'true' && savedWizard) {
+        try {
+          const parsed = JSON.parse(savedWizard);
+          setWizardAnswers(parsed);
+          setIsWizardCompleted(true);
+          if (parsed.areaFeddan > 0) setCurrentAreaFeddan(parsed.areaFeddan);
+          localStorage.setItem(rotationWizardStorageKey(bootFieldKey), JSON.stringify({
+            answers: parsed,
+            priorities: savedPriorities ? JSON.parse(savedPriorities) : null,
+            overrides: savedOverrides ? JSON.parse(savedOverrides) : null,
+          }));
+        } catch {
+          /* corrupted local state: wizard will re-run */
+        }
+      }
+      if (savedOverrides) {
+        try {
+          setCustomMemoryOverrides(JSON.parse(savedOverrides));
+        } catch {
+          /* ignore */
+        }
+      }
+      if (savedPriorities) {
+        try {
+          setPriorities(JSON.parse(savedPriorities));
+        } catch {
+          /* ignore */
+        }
       }
     }
     if (savedArea) {
@@ -497,8 +531,30 @@ export default function BlinkFarmsApp() {
     lon >= -180 &&
     lon <= 180;
 
+  // Wizard answers are per-field: switching fields loads that field's
+  // scoped answers or clears them — never carries the previous field's.
+  const loadWizardForField = (fieldKey: string) => {
+    const scoped = parseStoredRotationWizard(
+      localStorage.getItem(rotationWizardStorageKey(fieldKey)));
+    if (scoped) {
+      setWizardAnswers(scoped.answers as unknown as WizardAnswers);
+      setIsWizardCompleted(true);
+      setCustomMemoryOverrides(
+        (scoped.overrides as Partial<FieldMemoryState> | null) ?? null);
+      if (scoped.priorities) {
+        setPriorities(scoped.priorities as unknown as UserPriorities);
+      }
+    } else {
+      setWizardAnswers(null);
+      setIsWizardCompleted(false);
+      setCustomMemoryOverrides(null);
+      setPriorities(DEFAULT_PRIORITIES);
+    }
+  };
+
   const handleSelectPreset = (preset: FieldPreset) => {
     clearFieldData();
+    loadWizardForField(rotationWizardFieldKey({ presetId: preset.id }));
     setCustomCrop({ cropId: null, plantingDate: null });
     setSelectedPresetId(preset.id);
     setCustomPolygon(null);
@@ -520,6 +576,7 @@ export default function BlinkFarmsApp() {
   ) => {
     if (!validCoords(lat, lon)) return;
     clearFieldData();
+    loadWizardForField(rotationWizardFieldKey({ name, polygon: null }));
     setCustomCrop({ cropId: null, plantingDate: null });
     setSelectedPresetId('custom');
     localStorage.setItem('blinkfarms_selected_preset', 'custom');
@@ -537,6 +594,7 @@ export default function BlinkFarmsApp() {
   const handleLocationChange = (newLat: number, newLon: number, customName?: string) => {
     if (!validCoords(newLat, newLon)) return;
     clearFieldData();
+    loadWizardForField(rotationWizardFieldKey({ name: customName ?? null, polygon: null }));
     setCustomCrop({ cropId: null, plantingDate: null });
     localStorage.removeItem('blinkfarms_custom_crop');
     localStorage.removeItem('blinkfarms_custom_planting_date');
@@ -560,6 +618,9 @@ export default function BlinkFarmsApp() {
   ) => {
     if (!coords.length || !coords.every(([la, lo]) => validCoords(la, lo))) return;
     clearFieldData();
+    loadWizardForField(rotationWizardFieldKey({
+      name: localStorage.getItem('blinkfarms_custom_name'), polygon: coords,
+    }));
     // A newly drawn parcel is a new field identity: the previous field's
     // crop/planting date must not silently drive its ETc.
     setCustomCrop({ cropId: null, plantingDate: null });
@@ -589,7 +650,7 @@ export default function BlinkFarmsApp() {
   // Locate-me lives on the map itself (FieldMap pin button); the header
   // copy was a duplicate eating the field name's room on mobile.
 
-  const handleWizardComplete = (
+  const handleWizardComplete = async (
     answers: WizardAnswers,
     updatedPriorities: UserPriorities,
     updatedMemory: Partial<FieldMemoryState>
@@ -599,6 +660,17 @@ export default function BlinkFarmsApp() {
     setCustomMemoryOverrides(updatedMemory);
     if (answers.areaFeddan > 0) setCurrentAreaFeddan(answers.areaFeddan);
     setIsWizardCompleted(true);
+    // Device copy keyed by this field's identity (legacy keys kept for
+    // older screens, but boot restore reads the scoped copy first).
+    const custom = readCustomField();
+    const fieldKey = rotationWizardFieldKey({
+      presetId: selectedPresetId,
+      name: custom.kind === 'ok' ? custom.field.name : currentFieldName,
+      polygon: custom.kind === 'ok' ? custom.field.polygon : activePolygonBoundary ?? null,
+    });
+    localStorage.setItem(rotationWizardStorageKey(fieldKey), JSON.stringify({
+      answers, priorities: updatedPriorities, overrides: updatedMemory,
+    }));
     localStorage.setItem('blinkfarms_wizard_answers', JSON.stringify(answers));
     localStorage.setItem('blinkfarms_wizard_completed', 'true');
     localStorage.setItem(
@@ -607,6 +679,43 @@ export default function BlinkFarmsApp() {
     );
     localStorage.setItem('blinkfarms_priorities', JSON.stringify(updatedPriorities));
     localStorage.setItem('blinkfarms_area_feddan', String(answers.areaFeddan));
+
+    // Account copy: if this field exists as a server record, store the
+    // answers on it (wizard.rotationWizard + priorities), merging with
+    // what is already there (e.g. current crop / planting date). No
+    // matching record (sample field, device-only field, offline) stays
+    // honestly local-only; a matched record whose save fails is an error,
+    // never a faked success.
+    let fields: Awaited<ReturnType<typeof accountApi.listFields>>['data']['fields'];
+    try {
+      const { status, data } = await accountApi.listFields();
+      if (status !== 200) return;
+      fields = data.fields;
+    } catch {
+      return; // offline: local copy above is the record, labelled as such
+    }
+    const match = (fields || []).find((f) =>
+      selectedPresetId !== 'custom'
+        ? f.presetId === selectedPresetId
+        : custom.kind === 'ok' &&
+          f.name === custom.field.name &&
+          Array.isArray(f.polygon) &&
+          JSON.stringify(f.polygon) === JSON.stringify(custom.field.polygon));
+    if (!match) return;
+    const wizard = {
+      ...(match.wizard && typeof match.wizard === 'object' ? match.wizard : {}),
+      rotationWizard: answers,
+    };
+    const { status } = await accountApi.updateField(match.id, {
+      wizard,
+      priorities: updatedPriorities,
+    });
+    if (status !== 200) {
+      throw new Error(
+        lang === 'ar'
+          ? 'اتحفظ على الجهاز بس، وفشل الحفظ في سجل الحقل بالحساب'
+          : 'Saved on this device only; saving to the account field record failed');
+    }
   };
 
   const openScience = (

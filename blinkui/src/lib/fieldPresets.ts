@@ -192,12 +192,15 @@ export function validatePolygonBoundary(
 }
 
 // Default decision weights. These are user-preference defaults for ranking,
-// not measured agronomic constants.
+// not measured agronomic constants. Profit weight is 0: catalog prices are
+// unverified estimates (no source, no date), so profit is unavailable and
+// never enters rotation generation or ranking. The non-financial weights
+// are the previous defaults renormalised without the profit share.
 export const DEFAULT_PRIORITIES: UserPriorities = {
-  profitWeight: 0.25,
-  waterWeight: 0.35,
-  soilHealthWeight: 0.25,
-  climateRiskWeight: 0.15,
+  profitWeight: 0,
+  waterWeight: 0.35 / 0.75,
+  soilHealthWeight: 0.25 / 0.75,
+  climateRiskWeight: 0.15 / 0.75,
 };
 
 export const DEMO_FIELD_PROVENANCE = {
