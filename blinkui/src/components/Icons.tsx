@@ -280,3 +280,19 @@ export const MountainIcon: React.FC<IconProps> = ({ className = 'w-5 h-5', size 
     <path d="m8 3 4 8 5-5 5 15H2L8 3z" />
   </svg>
 );
+
+export const UploadIcon: React.FC<IconProps> = ({ className = 'w-5 h-5', size = 20, ...props }) => (
+  <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <path d="m17 8-5-5-5 5" />
+    <path d="M12 3v12" />
+  </svg>
+);
+
+export const PrinterIcon: React.FC<IconProps> = ({ className = 'w-5 h-5', size = 20, ...props }) => (
+  <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+    <path d="M6 9V3h12v6" />
+    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+    <rect x="6" y="14" width="12" height="8" rx="1" />
+  </svg>
+);

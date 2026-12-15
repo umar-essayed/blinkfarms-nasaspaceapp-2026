@@ -89,6 +89,11 @@ export interface LiveDecision {
     | 'field_measurement_stale';
   /** Age (days) of the applied/stale measurement's newest part. */
   measurementAgeDays: number | null;
+  /** Named sources behind this decision + status (print report, r14).
+      Ids are internal; UI renders descriptive names via sourceNames. */
+  sources: { id: string; status: string; stale: boolean; fromCache: boolean }[];
+  /** Weather observation time behind the decision (ISO), if declared. */
+  weatherObservedAt: string | null;
 }
 
 /** Single-irrigation depth above this (mm) is not shown as a primary number. */
@@ -362,5 +367,12 @@ export function mapLiveDecision(
     cacheRefreshing: Boolean(res.cache?.refreshing),
     partial: Boolean(res.partial),
     anySourceStale: Object.values(res.source_status ?? {}).some((s) => s.stale),
+    sources: Object.entries(res.source_status ?? {}).map(([id, s]) => ({
+      id,
+      status: typeof s?.status === 'string' ? s.status : 'unavailable',
+      stale: Boolean(s?.stale),
+      fromCache: Boolean(s?.from_cache),
+    })),
+    weatherObservedAt: obsTime,
   };
 }

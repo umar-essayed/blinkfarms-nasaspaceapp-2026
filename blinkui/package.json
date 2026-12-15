@@ -31,7 +31,8 @@
     "test:e2e-password-reset": "node scripts/e2e-password-reset.mjs",
     "test:perf-r13": "tsc src/lib/decisionCache.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/decision-perf-r13.test.mjs",
     "test:rotation": "node --test tests/rotation-defaults.test.mjs",
-    "test:polish": "tsc src/lib/i18n.ts src/lib/gis.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/polish-r13.test.mjs"
+    "test:polish": "tsc src/lib/i18n.ts src/lib/gis.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/polish-r13.test.mjs",
+    "test:io": "tsc src/lib/fieldIO.ts src/lib/decisionReport.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck --strict && node --test tests/field-io.test.mjs tests/decision-report.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
