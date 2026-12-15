@@ -31,6 +31,9 @@ import {
   type UserGoal,
 } from '@/lib/flow';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
+import { ErrorState, Toast } from '@/components/ui';
+import { fmtDisplayDate } from '@/lib/i18n';
+import type { Language } from '@/lib/types';
 import {
   accountApi,
   type ProfileField,
@@ -117,13 +120,9 @@ function Chevron({ open }: { open: boolean }) {
 }
 
 const fmtInt = (n: number) => n.toLocaleString('en-US');
-const fmtDate = (iso: string | null | undefined) => {
-  if (!iso) return null;
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? null
-    : d.toLocaleDateString('en-GB', { year: 'numeric', month: '2-digit', day: '2-digit' });
-};
+// Arabic month name in the Arabic UI (r13), <bdi> at call sites.
+const fmtDate = (iso: string | null | undefined, lang: Language) =>
+  fmtDisplayDate(iso, lang);
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -647,6 +646,7 @@ export default function ProfilePage() {
       </select>
       <input
         type="date"
+        lang={ar ? 'ar-EG' : 'en-GB'}
         aria-label={ar ? 'تاريخ الزراعة' : 'Planting date'}
         title={ar ? 'تاريخ الزراعة' : 'Planting date'}
         className="min-h-[44px] w-[150px] rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E]"
@@ -712,9 +712,9 @@ export default function ProfilePage() {
           </div>
 
           {notice && (
-            <p className="mt-4 rounded-2xl bg-[#EDE6D9]/60 border border-[#384536]/10 px-4 py-3 text-xs font-bold text-[#2F6E3E]" role="status">
-              {notice}
-            </p>
+            <Toast onDismiss={() => setNotice(null)} dismissLabel={ar ? 'اقفل الإشعار' : 'Dismiss notice'}>
+              <bdi>{notice}</bdi>
+            </Toast>
           )}
 
           {load.kind === 'loading' && (
@@ -723,24 +723,28 @@ export default function ProfilePage() {
             </p>
           )}
           {load.kind === 'unauthorized' && (
-            <div className="mt-6 border-t border-[#384536]/10 pt-5" role="alert">
-              <p className="font-black">{ar ? 'جلستك خلصت' : 'Your session ended'}</p>
-              <p className="mt-1 text-xs font-bold text-[#576855]">
-                {ar ? 'سجّل دخول تاني عشان تشوف حسابك واستهلاكك.' : 'Sign in again to see your account and usage.'}
-              </p>
-              <Link href="/login?next=/profile" className={`${pillForest} mt-4`}>
-                {ar ? 'تسجيل الدخول' : 'Sign in'}
-              </Link>
-            </div>
+            <ErrorState
+              className="mt-6"
+              title={ar ? 'جلستك خلصت' : 'Your session ended'}
+              detail={ar ? 'سجّل دخول تاني عشان تشوف حسابك واستهلاكك.' : 'Sign in again to see your account and usage.'}
+              action={
+                <Link href="/login?next=/profile" className={pillForest}>
+                  {ar ? 'تسجيل الدخول' : 'Sign in'}
+                </Link>
+              }
+            />
           )}
           {load.kind === 'error' && (
-            <div className="mt-6 border-t border-[#384536]/10 pt-5" role="alert">
-              <p className="font-black text-[#A8382B]">{ar ? 'بيانات الحساب غير متاحة' : 'Account data unavailable'}</p>
-              <button type="button" className={`${pillGhost} mt-4`} onClick={() => void loadProfile()}>
-                <RefreshIcon className="w-4 h-4" size={16} />
-                {ar ? 'حاول تاني' : 'Try again'}
-              </button>
-            </div>
+            <ErrorState
+              className="mt-6"
+              title={ar ? 'بيانات الحساب غير متاحة' : 'Account data unavailable'}
+              action={
+                <button type="button" className={pillGhost} onClick={() => void loadProfile()}>
+                  <RefreshIcon className="w-4 h-4" size={16} />
+                  {ar ? 'حاول تاني' : 'Try again'}
+                </button>
+              }
+            />
           )}
 
           {/* 1) Account */}
@@ -763,8 +767,8 @@ export default function ProfilePage() {
                       <div className="py-3 flex items-baseline justify-between gap-3 min-w-0">
                         <dt className="text-[#576855] shrink-0">{ar ? 'من' : 'Member since'}</dt>
                         <dd className="font-bold text-end">
-                          {fmtDate(user.createdAt) ? (
-                            <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{fmtDate(user.createdAt)}</span>
+                          {fmtDate(user.createdAt, lang) ? (
+                            <bdi className="tabular-nums">{fmtDate(user.createdAt, lang)}</bdi>
                           ) : (
                             ar ? 'غير مسجل' : 'Not recorded'
                           )}
@@ -999,8 +1003,8 @@ export default function ProfilePage() {
                       <li className="py-3 flex items-center justify-between gap-3">
                         <span className="font-bold">{ar ? 'آخر محادثة' : 'Last conversation'}</span>
                         <span className="text-xs font-bold text-[#576855]">
-                          {fmtDate(usage.lastConversationAt) ? (
-                            <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{fmtDate(usage.lastConversationAt)}</span>
+                          {fmtDate(usage.lastConversationAt, lang) ? (
+                            <bdi className="tabular-nums">{fmtDate(usage.lastConversationAt, lang)}</bdi>
                           ) : (
                             ar ? 'مفيش' : 'None'
                           )}
@@ -1086,7 +1090,7 @@ export default function ProfilePage() {
                         </span>
                         <span>
                           {plantingDate ? (
-                            <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{fmtDate(plantingDate)}</span>
+                            <bdi className="tabular-nums">{fmtDate(plantingDate, lang)}</bdi>
                           ) : (
                             ar ? 'تاريخ الزراعة مش مُدخل' : 'Planting date not entered'
                           )}
@@ -1152,7 +1156,7 @@ export default function ProfilePage() {
                       </span>
                       <span>
                         {deviceField.field.plantingDate ? (
-                          <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{fmtDate(deviceField.field.plantingDate)}</span>
+                          <bdi className="tabular-nums">{fmtDate(deviceField.field.plantingDate, lang)}</bdi>
                         ) : (
                           ar ? 'تاريخ الزراعة مش مُدخل' : 'Planting date not entered'
                         )}

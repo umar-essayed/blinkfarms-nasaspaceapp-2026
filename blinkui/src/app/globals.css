@@ -641,7 +641,8 @@ a.bf-chip:hover {
   min-height: var(--bf-touch);
   text-decoration: none;
   color: var(--text-primary);
-  min-width: 0;
+  /* 44px wide too: on mobile the name hides and only the logo shows */
+  min-width: var(--bf-touch);
   flex-shrink: 0;
 }
 .bf-brand img {

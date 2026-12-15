@@ -318,7 +318,7 @@ export default function MapPage() {
             ] as [string, React.ReactNode][]
           ).map(([k, v]) => (
             <div key={k} className="py-3 pe-4 min-w-0">
-              <dt className="text-[10px] font-bold text-[#7E907C]">{k}</dt>
+              <dt className="text-[11px] font-bold text-[#7E907C]">{k}</dt>
               <dd className="font-black text-[#243023] mt-1">{v}</dd>
             </div>
           ))}

@@ -196,3 +196,38 @@ export function fmtNum(
     maximumFractionDigits: digits,
   });
 }
+
+/**
+ * Display date in the UI language (r13): Arabic month name in the Arabic
+ * UI («3 نوفمبر 2026», Western digits like every other number), short
+ * English month otherwise («3 Nov 2026»). A bare YYYY-MM-DD is a calendar
+ * date (planting date), parsed as UTC so no timezone shifts the day;
+ * full timestamps keep their instant. Invalid input returns null —
+ * callers show their honest missing-date copy, never a guessed date.
+ */
+export function fmtDisplayDate(
+  iso: string | null | undefined,
+  lang: Language
+): string | null {
+  if (!iso) return null;
+  const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  const d = bare
+    ? new Date(Date.UTC(Number(bare[1]), Number(bare[2]) - 1, Number(bare[3])))
+    : new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  // Reject overflowed bare dates (2026-02-31 rolling into March).
+  if (
+    bare &&
+    (d.getUTCFullYear() !== Number(bare[1]) ||
+      d.getUTCMonth() !== Number(bare[2]) - 1 ||
+      d.getUTCDate() !== Number(bare[3]))
+  ) {
+    return null;
+  }
+  return d.toLocaleDateString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {
+    day: 'numeric',
+    month: lang === 'ar' ? 'long' : 'short',
+    year: 'numeric',
+    ...(bare ? { timeZone: 'UTC' as const } : {}),
+  });
+}

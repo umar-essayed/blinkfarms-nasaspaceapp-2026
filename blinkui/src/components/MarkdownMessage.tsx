@@ -92,11 +92,11 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-[#7E907C] font-bold flex items-center gap-1">
+              <span className="text-[11px] text-[#7E907C] font-bold flex items-center gap-1">
                 <GaugeIcon className="h-3.5 w-3.5" /> مؤشر صحة (من الرد)
               </span>
               <span className="text-xs font-bold text-[#384536]">{verdict}</span>
-              <span className="text-[9px] text-[#A8382B] flex items-center gap-1">
+              <span className="text-[11px] text-[#A8382B] flex items-center gap-1">
                 <AlertTriangleIcon className="h-3 w-3 shrink-0" /> {UNVERIFIED_LABEL}
               </span>
             </div>
@@ -117,7 +117,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
           <div className="relative w-full h-2 rounded-full bg-[#EDE6D9] overflow-hidden flex">
             <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.value}%` }} />
           </div>
-          <span className="text-[9px] text-[#A8382B] flex items-center gap-1">
+          <span className="text-[11px] text-[#A8382B] flex items-center gap-1">
             <AlertTriangleIcon className="h-3 w-3 shrink-0" /> {UNVERIFIED_LABEL}
           </span>
         </div>
@@ -131,7 +131,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
             <span className="font-bold text-[#243023] flex items-center gap-1">
               <WindIcon className="h-4 w-4 text-[#576855]" /> رش (من الرد)
             </span>
-            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+            <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold border ${
               w.safe ? 'bg-[#EDE6D9] text-[#2F6E3E] border-[#2F6E3E]/30' : 'bg-[#A8382B]/10 text-[#A8382B] border-[#A8382B]/30'
             }`}>
               <span className="inline-flex items-center gap-1">
@@ -140,7 +140,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
               </span>
             </span>
           </div>
-          <span className="text-[9px] text-[#A8382B] flex items-center gap-1">
+          <span className="text-[11px] text-[#A8382B] flex items-center gap-1">
             <AlertTriangleIcon className="h-3 w-3 shrink-0" /> {UNVERIFIED_LABEL} — تحقق قبل الرش
           </span>
         </div>

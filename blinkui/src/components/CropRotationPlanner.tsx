@@ -375,7 +375,7 @@ export default function CropRotationPlanner({
                 <span className="text-xs lg:text-sm font-bold text-[#384536]">
                   {lang === 'ar' ? 'المحصول المرشح للعروة القادمة' : 'Next Recommended Crop'}
                 </span>
-                <span className="text-[10px] lg:text-xs font-bold px-3 py-1 rounded-full bg-[#EFDFC8]/70 text-[#384536]">
+                <span className="text-[11px] lg:text-xs font-bold px-3 py-1 rounded-full bg-[#EFDFC8]/70 text-[#384536]">
                   {allSeasons[0]?.seasonType === 'winter' ? (lang === 'ar' ? 'عروة شتوية' : 'Winter') : (lang === 'ar' ? 'عروة صيفية' : 'Summer')}
                 </span>
               </div>
@@ -420,46 +420,58 @@ export default function CropRotationPlanner({
                 lang === 'ar' ? 'غير متاح' : 'Unavailable'
               )}
             </div>
-            <p className="text-[11px] lg:text-xs text-[#576855] font-medium [unicode-bidi:isolate]">
-              {userEcon ? (
-                <>
+            {userEcon ? (
+              /* Readable rows instead of one dense formula line (r13):
+                 same honest numbers, inputs echoed per row. */
+              <div className="text-[11px] lg:text-xs text-[#576855] font-medium">
+                <p>
                   {perAreaLabel('جنيه', 'EGP', areaUnit, ar)}
                   {' · '}
-                  {ar ? 'من مدخلاتك فقط' : 'from your inputs only'}
-                  {': '}
-                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                    {formatQuantity(userEcon.inputs.expectedYieldTonPerFeddan)}
-                  </span>{' '}
-                  {ar ? 'طن/فدان ×' : 't/feddan ×'}{' '}
-                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                    {formatQuantity(userEcon.inputs.priceEgpPerTon)}
-                  </span>{' '}
-                  {ar ? 'جنيه/طن − تكلفة' : 'EGP/t − cost'}{' '}
-                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                    {formatQuantity(userEcon.inputs.costEgpPerFeddan)}
-                  </span>{' '}
-                  {ar ? 'جنيه/فدان' : 'EGP/feddan'}
-                  {userEcon.profitTotalEgp !== null ? (
-                    <>
-                      {' · '}
-                      {ar ? 'إجمالي الحقل' : 'field total'}{' '}
-                      <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                  {ar ? 'من أرقامك فقط' : 'from your numbers only'}
+                </p>
+                <dl className="mt-1.5 space-y-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <dt>
+                      {ar ? 'الإيراد' : 'Revenue'}{' '}
+                      <span className="font-normal">
+                        (<span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{formatQuantity(userEcon.inputs.expectedYieldTonPerFeddan)}</span>{' '}
+                        {ar ? 'طن/فدان ×' : 't/feddan ×'}{' '}
+                        <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{formatQuantity(userEcon.inputs.priceEgpPerTon)}</span>{' '}
+                        {ar ? 'جنيه/طن' : 'EGP/t'})
+                      </span>
+                    </dt>
+                    <dd dir="ltr" className="shrink-0 font-black tabular-nums [unicode-bidi:isolate]">
+                      {formatQuantity(userEcon.revenueEgpPerFeddan)}
+                    </dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <dt>{ar ? 'ناقص التكلفة (جنيه/فدان)' : 'Minus cost (EGP/feddan)'}</dt>
+                    <dd dir="ltr" className="shrink-0 font-black tabular-nums [unicode-bidi:isolate]">
+                      −{formatQuantity(userEcon.inputs.costEgpPerFeddan)}
+                    </dd>
+                  </div>
+                  {userEcon.profitTotalEgp !== null && (
+                    <div className="flex items-baseline justify-between gap-2 border-t border-[#384536]/10 pt-1">
+                      <dt className="font-black text-[#384536]">{ar ? 'إجمالي الحقل (جنيه)' : 'Field total (EGP)'}</dt>
+                      <dd dir="ltr" className="shrink-0 font-black text-[#384536] tabular-nums [unicode-bidi:isolate]">
                         {formatQuantity(userEcon.profitTotalEgp)}
-                      </span>{' '}
-                      {ar ? 'جنيه' : 'EGP'}
-                    </>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  {profitAssumptionNote}
-                  {economicsMeta?.excludedCosts?.length
-                    ? (lang === 'ar' ? ' · تكاليف مستبعدة غير محسوبة أصلًا' : ' · excluded costs not counted at all')
-                    : ''}
-                </>
-              )}
-              {lang === 'ar' ? ' · الترتيب بمياه/تربة/مخاطر فقط' : ' · ranked on water/soil/risk only'}
-            </p>
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+                <p className="mt-1.5">
+                  {ar ? 'الترتيب بمياه/تربة/مخاطر فقط — الربح مش داخل فيه' : 'Ranked on water/soil/risk only — profit excluded'}
+                </p>
+              </div>
+            ) : (
+              <p className="text-[11px] lg:text-xs text-[#576855] font-medium [unicode-bidi:isolate]">
+                {profitAssumptionNote}
+                {economicsMeta?.excludedCosts?.length
+                  ? (lang === 'ar' ? ' · تكاليف مستبعدة غير محسوبة أصلًا' : ' · excluded costs not counted at all')
+                  : ''}
+                {lang === 'ar' ? ' · الترتيب بمياه/تربة/مخاطر فقط' : ' · ranked on water/soil/risk only'}
+              </p>
+            )}
             <button
               type="button"
               aria-expanded={econOpen}
@@ -508,7 +520,7 @@ export default function CropRotationPlanner({
                     {ar ? ' — الربح يظهر لما التلاتة يكملوا.' : ' — profit appears when all three are in.'}
                   </p>
                 )}
-                <p className="text-[10px] leading-relaxed text-[#576855]">
+                <p className="text-[11px] leading-relaxed text-[#576855]">
                   {ar
                     ? 'أرقامك بس، محفوظة على الجهاز ده للحقل ده، ولا تدخل ترتيب البدائل.'
                     : 'Your numbers only, saved on this device for this field, never in the ranking.'}
@@ -660,7 +672,7 @@ export default function CropRotationPlanner({
                 className="p-4 lg:p-5 rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 space-y-3 lg:space-y-3.5"
               >
                 <div className="flex items-center justify-between text-xs lg:text-sm font-bold">
-                  <span className="px-3 py-1 rounded-full text-[10px] lg:text-xs bg-[#384536] text-[#F8F5EE] [unicode-bidi:isolate]">
+                  <span className="px-3 py-1 rounded-full text-[11px] lg:text-xs bg-[#384536] text-[#F8F5EE] [unicode-bidi:isolate]">
                     {lang === 'ar' ? `السنة ${yr.year}` : `Year ${yr.year}`}
                   </span>
                   <span className="inline-flex items-baseline gap-1 text-xs lg:text-sm font-bold tabular-nums text-[#2F6E3E]">
@@ -688,7 +700,7 @@ export default function CropRotationPlanner({
                         <WindIcon className="w-4 h-4 shrink-0" size={16} />
                         <bdi className="truncate">{winterName}</bdi>
                       </span>
-                      <span className={`text-[10px] ${isWinterSelected ? 'text-[#EDE6D9]' : 'text-[#576855]'}`}>
+                      <span className={`text-[11px] ${isWinterSelected ? 'text-[#EDE6D9]' : 'text-[#576855]'}`}>
                         {lang === 'ar' ? 'شتوي' : 'Winter'}
                       </span>
                     </button>
@@ -707,7 +719,7 @@ export default function CropRotationPlanner({
                         <SunIcon className="w-4 h-4 shrink-0" size={16} />
                         <bdi className="truncate">{summerName}</bdi>
                       </span>
-                      <span className={`text-[10px] ${isSummerSelected ? 'text-[#EDE6D9]' : 'text-[#576855]'}`}>
+                      <span className={`text-[11px] ${isSummerSelected ? 'text-[#EDE6D9]' : 'text-[#576855]'}`}>
                         {lang === 'ar' ? 'صيفي' : 'Summer'}
                       </span>
                     </button>
@@ -723,7 +735,7 @@ export default function CropRotationPlanner({
           <div className="p-4 sm:p-5 rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 space-y-4 mt-2 animate-fadeIn">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#384536]/10 pb-3">
               <div>
-                <span className="text-[10px] lg:text-xs font-bold text-[#576855] block uppercase tracking-wider">
+                <span className="text-[11px] lg:text-xs font-bold text-[#576855] block uppercase tracking-wider">
                   {lang === 'ar' ? 'الدليل الإرشادي للعروة المختارة' : 'Agronomic Blueprint'}
                 </span>
                 <h4 className="text-base sm:text-lg lg:text-xl font-black text-[#243023] flex flex-wrap items-center gap-2">
@@ -750,21 +762,21 @@ export default function CropRotationPlanner({
             {/* 4 Pillars of Agronomic Blueprint */}
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 lg:gap-4 text-xs lg:text-sm">
               <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
-                <span className="text-[10px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><SunIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'ميعاد الزراعة' : 'Sowing window'}</span>
+                <span className="text-[11px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><SunIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'ميعاد الزراعة' : 'Sowing window'}</span>
                 <span className="font-black text-[#243023] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
                   {lang === 'ar' ? (inspectProfile?.sowingWindows?.deltaAr || 'غير متوفر في البيانات') : (inspectProfile?.sowingWindows?.optimalRangeEn || 'Not in data')}
                 </span>
               </div>
 
               <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
-                <span className="text-[10px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><LeafIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'الصنف في الكتالوج' : 'Catalog cultivar'}</span>
+                <span className="text-[11px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><LeafIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'الصنف في الكتالوج' : 'Catalog cultivar'}</span>
                 <span className="font-bold text-[#384536] block leading-tight text-xs lg:text-sm">
                   {inspectCultivar}
                 </span>
               </div>
 
               <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
-                <span className="text-[10px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><DropletsIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'المقنن المائي' : 'Water need'}</span>
+                <span className="text-[11px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><DropletsIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'المقنن المائي' : 'Water need'}</span>
                 <span className="font-black text-[#243023] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
                   {currentInspectSeason.season &&
                   finiteOrNull(currentInspectSeason.season.seasonalWaterNeedM3Ha) !== null ? (
@@ -783,7 +795,7 @@ export default function CropRotationPlanner({
               </div>
 
               <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
-                <span className="text-[10px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><LayersIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'التسميد والتربة' : 'Soil impact'}</span>
+                <span className="text-[11px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><LayersIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'التسميد والتربة' : 'Soil impact'}</span>
                 <span className="font-bold text-[#2F6E3E] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
                   {finiteOrNull(currentInspectSeason.season?.soilNitrogenDeltaKgHa) !== null &&
                   currentInspectSeason.season.soilNitrogenDeltaKgHa !== 0 ? (

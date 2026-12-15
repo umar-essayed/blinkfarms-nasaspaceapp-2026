@@ -15,7 +15,7 @@ import {
   UnifiedFarmVitals,
 } from '@/lib/types';
 import { fmtNum, t } from '@/lib/i18n';
-import { conceptTooltip } from '@/lib/gis';
+import { conceptShort, conceptTooltip } from '@/lib/gis';
 import { formatPerAreaValue, perAreaLabel } from '@/lib/units';
 import { useAreaUnit } from '@/lib/useAreaUnit';
 import { DiagnosticTargetMetric } from './NasaScienceLabModal';
@@ -298,10 +298,22 @@ export default function FarmerMorningVitals({
     </button>
   );
 
-  const detailRow = (label: string, value: React.ReactNode, title?: string) => (
+  const detailRow = (
+    label: string,
+    value: React.ReactNode,
+    title?: string,
+    hint?: string
+  ) => (
     <div className="flex items-baseline justify-between gap-3 py-1.5" title={title}>
-      <span className="text-xs font-bold text-[#576855]">{label}</span>
-      <span className="text-sm font-black text-[#243023]">{value}</span>
+      <span className="min-w-0">
+        <span className="block text-xs font-bold text-[#576855]">{label}</span>
+        {hint && (
+          <span className="block text-[11px] font-semibold leading-snug text-[#576855]">
+            {hint}
+          </span>
+        )}
+      </span>
+      <span className="shrink-0 text-sm font-black text-[#243023]">{value}</span>
     </div>
   );
 
@@ -432,7 +444,7 @@ export default function FarmerMorningVitals({
           {calibration !== 'field_measurement_applied' && (
             <button
               type="button"
-              className="font-black text-[#2F6E3E] underline underline-offset-4"
+              className="inline-flex min-h-11 items-center px-1 font-black text-[#2F6E3E] underline underline-offset-4"
               onClick={() => {
                 const el = document.getElementById('field-measurement');
                 if (el instanceof HTMLDetailsElement) el.open = true;
@@ -600,7 +612,9 @@ export default function FarmerMorningVitals({
               ar ? 'بخر مرجعي ET0' : 'Reference ET0',
               <>
                 <N>{fmtNum(et0MmDay, lang, 1)}</N> {ar ? 'مم/يوم' : 'mm/day'}
-              </>
+              </>,
+              conceptTooltip('et0', ar),
+              conceptShort('et0', ar)
             )}
           {etcMmDay !== null && etcMmDay !== undefined ? (
             detailRow(
@@ -613,12 +627,16 @@ export default function FarmerMorningVitals({
                     <N>{fmtNum(kc, lang, 2)}</N>
                   </>
                 )}
-              </>
+              </>,
+              conceptTooltip('etc', ar),
+              conceptShort(kc !== null && kc !== undefined ? 'kc' : 'etc', ar)
             )
           ) : (
             detailRow(
               ar ? 'احتياج المحصول ETc' : 'Crop demand ETc',
-              ar ? 'غير متاح — محتاج المحصول وتاريخ الزراعة' : 'Unavailable — needs crop + planting date'
+              ar ? 'غير متاح — محتاج المحصول وتاريخ الزراعة' : 'Unavailable — needs crop + planting date',
+              conceptTooltip('etc', ar),
+              conceptShort('etc', ar)
             )
           )}
           {netOnly &&
@@ -676,7 +694,15 @@ export default function FarmerMorningVitals({
                   </span>
                 )}
               </span>,
-              conceptTooltip('ndvi', ar)
+              conceptTooltip('ndvi', ar),
+              conceptShort('ndvi', ar)
+            )}
+          {esiPct !== null &&
+            detailRow(
+              ar ? 'راحة النبات ESI' : 'Crop comfort ESI',
+              <N>{esiPct}%</N>,
+              conceptTooltip('esi', ar),
+              conceptShort('esi', ar)
             )}
           {esiPct === null &&
             esiUnavailable &&
@@ -702,7 +728,8 @@ export default function FarmerMorningVitals({
                           : 'inputs missing'}
                 </span>
               </span>,
-              conceptTooltip('esi', ar)
+              conceptTooltip('esi', ar),
+              conceptShort('esi', ar)
             )}
           {urgencyEscalatedByEsi &&
             detailRow(
@@ -719,7 +746,8 @@ export default function FarmerMorningVitals({
             detailRow(
               ar ? 'تغير مؤشر العطش ESI — أسبوع' : 'ESI change — week',
               <N>{fmtNum(hydro.deltaESI7d, lang, 2)}</N>,
-              conceptTooltip('esi', ar)
+              conceptTooltip('esi', ar),
+              esiPct === null && !esiUnavailable ? conceptShort('esi', ar) : undefined
             )}
           {hydro.rootZoneMoisturePercent !== null &&
             detailRow(

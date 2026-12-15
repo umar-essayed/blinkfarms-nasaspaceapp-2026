@@ -102,6 +102,13 @@ export interface GisMapProps {
    *  page can persist a resumable draft. Points only — no boundary is
    *  claimed until the user confirms. */
   onDraftChange?: (points: LatLon[]) => void;
+  /**
+   * Externally edited draft corners (keyboard coordinate entry on the
+   * draw page). When this changes to something other than the map's
+   * own draft, the map adopts it and redraws; changes that merely echo
+   * onDraftChange back are ignored, so tapping never loops.
+   */
+  draftPoints?: LatLon[];
   /** Move the view to a searched/GPS point (nonce retriggers). */
   focusPoint?: { lat: number; lon: number; zoom?: number; nonce: number } | null;
   /** First-run drawing: hide the raw coordinates pill (technical noise). */
@@ -159,6 +166,7 @@ export default function GisMap({
   initialMode = 'view',
   initialDraft,
   onDraftChange,
+  draftPoints,
   focusPoint,
   hideCoordsReadout = false,
 }: GisMapProps) {
@@ -397,11 +405,11 @@ export default function GisMap({
         const icon = L.divIcon({
           className: 'midpoint-handle',
           html:
-            `<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center">` +
+            `<div style="width:44px;height:44px;display:flex;align-items:center;justify-content:center">` +
             `<div style="width:14px;height:14px;border-radius:50%;background:rgba(250,247,242,.85);` +
             `border:2px solid #2F6E3E;box-shadow:0 1px 4px rgba(0,0,0,.4)"></div></div>`,
-          iconSize: [36, 36],
-          iconAnchor: [18, 18],
+          iconSize: [44, 44],
+          iconAnchor: [22, 22],
         });
         const handle = L.marker(mid, { icon, draggable: true }).addTo(draftGroupRef.current);
         let insertedAt = -1;
@@ -483,12 +491,14 @@ export default function GisMap({
 
       const icon = L.divIcon({
         className: 'field-point-marker',
+        // 44px hit area around the same 22px visual dot (r13 touch floor).
         html:
+          `<div style="width:44px;height:44px;display:flex;align-items:center;justify-content:center">` +
           `<div style="width:22px;height:22px;background:#384536;border:3px solid #FAF7F2;border-radius:50%;` +
           `box-shadow:0 2px 8px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center">` +
-          `<div style="width:6px;height:6px;background:#FBF0D3;border-radius:50%"></div></div>`,
-        iconSize: [22, 22],
-        iconAnchor: [11, 11],
+          `<div style="width:6px;height:6px;background:#FBF0D3;border-radius:50%"></div></div></div>`,
+        iconSize: [44, 44],
+        iconAnchor: [22, 22],
       });
       const marker = L.marker([lat, lon], { icon, draggable: true }).addTo(map);
       markerRef.current = marker;
@@ -603,6 +613,39 @@ export default function GisMap({
     );
     markerRef.current?.setLatLng([focusPoint.lat, focusPoint.lon]);
   }, [focusPoint]);
+
+  // Adopt externally edited corners (keyboard entry). The ref tracks
+  // the last prop value seen, so the initial/restored draft is never
+  // wiped by the page's first render, and echoes of our own
+  // onDraftChange (same points) are no-ops.
+  const lastDraftPropRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (draftPoints === undefined) return;
+    const key = JSON.stringify(draftPoints);
+    if (lastDraftPropRef.current === null) {
+      lastDraftPropRef.current = key;
+      return;
+    }
+    if (key === lastDraftPropRef.current) return;
+    lastDraftPropRef.current = key;
+    if (key === JSON.stringify(draftRef.current)) return;
+    const L = leafletRef.current;
+    draftRef.current = draftPoints;
+    setDraft(draftPoints);
+    if (draftPoints.length > 0) {
+      setMode('draw');
+      boundaryGroupRef.current?.clearLayers();
+      if (L) drawDraft(L, draftPoints);
+    } else {
+      draftGroupRef.current?.clearLayers();
+      // Keyboard confirm cleared the draft into a boundary: leave draw
+      // mode so the confirmed boundary actually renders.
+      if (boundary.length >= 3) {
+        setMode('view');
+        if (L) drawBoundary(L, boundary, subParcels, layersOnRef.current.boundary);
+      }
+    }
+  }, [draftPoints, boundary, subParcels, drawDraft, drawBoundary]);
 
   // --- Analytical layers ---------------------------------------------------------
 
@@ -919,9 +962,18 @@ export default function GisMap({
         variant === 'dashboard'
           ? 'h-[44dvh] min-h-[300px] sm:h-[58dvh] sm:max-h-[640px]'
           : 'h-[52dvh] min-h-[340px] sm:h-[440px] lg:h-[480px]'
-      } [&_.leaflet-control-attribution]:!max-w-[70vw] [&_.leaflet-control-attribution]:!overflow-hidden [&_.leaflet-control-attribution]:!text-ellipsis [&_.leaflet-control-attribution]:!whitespace-nowrap [&_.leaflet-control-attribution]:!bg-black/45 [&_.leaflet-control-attribution]:!px-2 [&_.leaflet-control-attribution]:!py-0.5 [&_.leaflet-control-attribution]:!text-[10px] [&_.leaflet-control-attribution]:!text-white/90`}
+      } [&_.leaflet-control-attribution]:!max-w-[70vw] [&_.leaflet-control-attribution]:!overflow-hidden [&_.leaflet-control-attribution]:!text-ellipsis [&_.leaflet-control-attribution]:!whitespace-nowrap [&_.leaflet-control-attribution]:!bg-black/45 [&_.leaflet-control-attribution]:!px-2 [&_.leaflet-control-attribution]:!py-0.5 [&_.leaflet-control-attribution]:!text-[11px] [&_.leaflet-control-attribution]:!text-white/90`}
     >
-      <div ref={mapElRef} className="absolute inset-0 z-0" />
+      <div
+        ref={mapElRef}
+        className="absolute inset-0 z-0"
+        role="group"
+        aria-label={
+          ar
+            ? 'خريطة الحقل — الأزرار حولها للطبقات والتكبير، ورسم الحدود بالنقر أو بإدخال الإحداثيات أسفل الخريطة'
+            : 'Field map — buttons around it control layers and zoom; draw by tapping or by entering coordinates below the map'
+        }
+      />
 
       {/* North arrow — tiny, quiet, click recentres on the field. */}
       <button
@@ -931,7 +983,7 @@ export default function GisMap({
         title={ar ? 'الشمال' : 'North'}
         className="pointer-events-auto absolute start-3 top-3 z-[1000] flex min-h-11 min-w-11 flex-col items-center justify-center rounded-full bg-[#FAF7F2]/90 text-[#243023] shadow-md transition active:scale-95"
       >
-        <span aria-hidden="true" className="text-[10px] font-black leading-none">N</span>
+        <span aria-hidden="true" className="text-[11px] font-black leading-none">N</span>
         <span aria-hidden="true" className="text-sm font-black leading-none text-[#A8382B]">↑</span>
       </button>
 
@@ -1009,7 +1061,7 @@ export default function GisMap({
                         aria-label={`${ar ? 'شرح' : 'About'} ${ar ? meta.labelAr : meta.labelEn}`}
                         title={conceptTooltip(meta.concept, ar)}
                         onClick={() => setInfoLayer((cur) => (cur === meta.id ? null : meta.id))}
-                        className="flex min-h-11 min-w-8 items-center justify-center text-[#7E907C] transition active:scale-95"
+                        className="flex min-h-11 min-w-11 items-center justify-center text-[#7E907C] transition active:scale-95"
                       >
                         <InfoIcon className="h-4 w-4" />
                       </button>
@@ -1019,13 +1071,17 @@ export default function GisMap({
                         aria-checked={on}
                         aria-label={ar ? meta.labelAr : meta.labelEn}
                         onClick={() => toggleLayer(meta.id)}
-                        className={`relative h-7 w-12 shrink-0 rounded-full transition ${on ? 'bg-[#2F6E3E]' : 'bg-[#D8CFBB]'}`}
+                        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center"
                       >
                         <span
-                          className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${
-                            on ? 'start-[22px]' : 'start-0.5'
-                          }`}
-                        />
+                          className={`relative block h-7 w-12 rounded-full transition ${on ? 'bg-[#2F6E3E]' : 'bg-[#D8CFBB]'}`}
+                        >
+                          <span
+                            className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${
+                              on ? 'start-[22px]' : 'start-0.5'
+                            }`}
+                          />
+                        </span>
                       </button>
                     </div>
                     {infoLayer === meta.id && (
@@ -1052,7 +1108,7 @@ export default function GisMap({
                   value={Math.round(opacity * 100)}
                   onChange={(e) => setOpacity(Number(e.target.value) / 100)}
                   aria-label={ar ? 'شفافية الطبقة' : 'Layer opacity'}
-                  className="min-w-0 flex-1 accent-[#2F6E3E]"
+                  className="min-h-11 min-w-0 flex-1 accent-[#2F6E3E]"
                 />
                 <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
                   {Math.round(opacity * 100)}%
@@ -1251,7 +1307,7 @@ export default function GisMap({
               <p className="flex items-baseline justify-between gap-2 text-[12px] font-black text-[#243023]" title={conceptTooltip('ndvi', ar)}>
                 <span>
                   {ar ? 'خضرة النبات' : 'Greenness'}{' '}
-                  <span dir="ltr" className="text-[10px] font-bold text-[#7E907C] [unicode-bidi:isolate]">NDVI</span>
+                  <span dir="ltr" className="text-[11px] font-bold text-[#7E907C] [unicode-bidi:isolate]">NDVI</span>
                 </span>
                 {ndviData?.status === 'ok' && ndviData.pointNdvi !== null && ndviData.pointNdvi !== undefined && (
                   <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
@@ -1264,7 +1320,7 @@ export default function GisMap({
               ) : ndviData?.status === 'ok' ? (
                 <>
                   <div dir="ltr" className="relative mt-1.5 h-2.5 rounded-full" style={{ background: ndviGradientCss() }} />
-                  <div dir="ltr" className="relative mt-0.5 h-3 text-[9px] font-bold text-[#576855] tabular-nums">
+                  <div dir="ltr" className="relative mt-0.5 h-3 text-[11px] font-bold text-[#576855] tabular-nums">
                     {[-0.2, 0, 0.2, 0.4, 0.6, 0.9].map((v) => (
                       <span
                         key={v}
@@ -1275,7 +1331,7 @@ export default function GisMap({
                       </span>
                     ))}
                   </div>
-                  <p className="mt-0.5 flex flex-wrap gap-x-1.5 text-[10px] font-bold leading-snug text-[#7E907C]">
+                  <p className="mt-0.5 flex flex-wrap gap-x-1.5 text-[11px] font-bold leading-snug text-[#7E907C]">
                     {ndviData.pointNdvi !== null && ndviData.pointNdvi !== undefined && (
                       <span>{classifyNdvi(ndviData.pointNdvi, ar)}</span>
                     )}
@@ -1312,15 +1368,15 @@ export default function GisMap({
             <div className="pointer-events-auto w-48 max-w-full rounded-2xl bg-[#FAF7F2]/95 px-3 py-2 shadow-md">
               <p className="text-[12px] font-black text-[#243023]" title={conceptTooltip('clay', ar)}>
                 {ar ? 'طين التربة' : 'Soil clay'}{' '}
-                <span className="text-[10px] font-bold text-[#7E907C]">{ar ? SOIL_CLAY_LEGEND.unitAr : SOIL_CLAY_LEGEND.unitEn}</span>
+                <span className="text-[11px] font-bold text-[#7E907C]">{ar ? SOIL_CLAY_LEGEND.unitAr : SOIL_CLAY_LEGEND.unitEn}</span>
               </p>
               <div dir="ltr" className="mt-1.5 h-2.5 rounded-full" style={{ background: SOIL_CLAY_LEGEND.gradientCss }} />
-              <div dir="ltr" className="mt-0.5 flex justify-between text-[9px] font-bold text-[#576855] tabular-nums">
+              <div dir="ltr" className="mt-0.5 flex justify-between text-[11px] font-bold text-[#576855] tabular-nums">
                 {SOIL_CLAY_LEGEND.ticksPct.map((v) => (
                   <span key={v}>{v}</span>
                 ))}
               </div>
-              <p className="mt-0.5 text-[10px] font-bold leading-snug text-[#7E907C]">
+              <p className="mt-0.5 text-[11px] font-bold leading-snug text-[#7E907C]">
                 {ar ? 'خريطة تربة ثابتة · 250 م · ' : 'Static soil map · 250 m · '}
                 {ar ? SOIL_CLAY_LEGEND.noteAr : SOIL_CLAY_LEGEND.noteEn}
               </p>
@@ -1341,14 +1397,14 @@ export default function GisMap({
                 <p className="mt-1 text-[11px] font-bold text-[#7E907C]">{ar ? 'بيحمّل…' : 'Loading…'}</p>
               ) : moistureData?.status === 'ok' && moistureData.layers ? (
                 <>
-                  <p dir="ltr" className="mt-1 flex flex-wrap gap-x-2 text-[10px] font-bold text-[#576855] tabular-nums">
+                  <p dir="ltr" className="mt-1 flex flex-wrap gap-x-2 text-[11px] font-bold text-[#576855] tabular-nums">
                     {moistureData.layers.map((l) => (
                       <span key={l.depth}>
                         {l.depth}cm {Math.round(l.value * 100)}%
                       </span>
                     ))}
                   </p>
-                  <p className="mt-0.5 text-[10px] font-bold leading-snug text-[#7E907C]">
+                  <p className="mt-0.5 text-[11px] font-bold leading-snug text-[#7E907C]">
                     {ar ? 'نموذج طقس — قيمة نقطة، مش حساس' : 'Weather model — point value, not a probe'}
                   </p>
                 </>
@@ -1382,7 +1438,7 @@ export default function GisMap({
           {showReadout && !hideCoordsReadout && (
             <span
               dir="ltr"
-              className="pointer-events-auto rounded-full bg-black/50 px-2.5 py-1 text-[10px] font-bold text-white tabular-nums [unicode-bidi:isolate]"
+              className="pointer-events-auto rounded-full bg-black/50 px-2.5 py-1 text-[11px] font-bold text-white tabular-nums [unicode-bidi:isolate]"
             >
               {formatCoords(readout[0], readout[1])}
             </span>
@@ -1411,7 +1467,7 @@ export default function GisMap({
               className="block h-[5px] border-b-2 border-s-2 border-e-2 border-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,.7)]"
               style={{ width: `${scale.widthPx}px` }}
             />
-            <span dir="ltr" className="mt-0.5 text-[10px] font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,.8)] [unicode-bidi:isolate]">
+            <span dir="ltr" className="mt-0.5 text-[11px] font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,.8)] [unicode-bidi:isolate]">
               {formatDistanceM(scale.distanceM, false)}
             </span>
           </span>
