@@ -139,7 +139,7 @@ export default function ProfileModal({
             ar ? 'المساحة الحالية' : 'Current area',
             farmAcreage === null
               ? d.unavailable
-              : `${fmtNum(farmAcreage, lang, 1)} ${ar ? 'فدان' : 'feddans'}`
+              : `${fmtNum(farmAcreage, lang, 2)} ${ar ? 'فدان' : 'feddans'}`
           )}
           {row(ar ? 'الحقل الحالي' : 'Current field', fieldName)}
         </div>

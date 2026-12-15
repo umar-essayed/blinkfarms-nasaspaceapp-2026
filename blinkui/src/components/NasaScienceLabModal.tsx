@@ -113,7 +113,7 @@ export default function NasaScienceLabModal({
   const metricRows: Record<DiagnosticTargetMetric, React.ReactNode> = {
     health: ready ? (
       <>
-        {row(ar ? 'إجهاد النبات' : 'Plant stress', num(fmtNum(telemetry.currentESI, lang, 2)))}
+        {row(ar ? 'مؤشر ESI (الأعلى = إجهاد أقل)' : 'ESI (higher = less stress)', num(fmtNum(telemetry.currentESI, lang, 2)))}
         {row(ar ? 'تغير الإجهاد — أسبوع' : 'Stress change — week', num(fmtNum(telemetry.deltaESI7d, lang, 2)))}
         {row(ar ? 'خضرة المحصول' : 'Crop greenness', num(fmtNum(telemetry.currentNDVI, lang, 2)))}
         {row(
@@ -128,9 +128,20 @@ export default function NasaScienceLabModal({
       <>
         {row(
           ar ? 'التنبيه' : 'Alert',
-          telemetry.isFlashDroughtAlert ? (ar ? 'نشط' : 'Active') : ar ? 'لا تنبيه' : 'None'
+          telemetry.isFlashDroughtAlert === null ||
+          telemetry.isFlashDroughtAlert === undefined
+            ? ar
+              ? 'غير متاح'
+              : 'Unavailable'
+            : telemetry.isFlashDroughtAlert
+              ? ar
+                ? 'نشط'
+                : 'Active'
+              : ar
+                ? 'لا تنبيه'
+                : 'None'
         )}
-        {row(ar ? 'إجهاد النبات' : 'Plant stress', num(fmtNum(telemetry.currentESI, lang, 2)))}
+        {row(ar ? 'مؤشر ESI (الأعلى = إجهاد أقل)' : 'ESI (higher = less stress)', num(fmtNum(telemetry.currentESI, lang, 2)))}
         {row(ar ? 'تغير الإجهاد — أسبوع' : 'Stress change — week', num(fmtNum(telemetry.deltaESI7d, lang, 2)))}
         {row(ar ? 'زمن السبق' : 'Lead time', ar ? 'غير مثبت — لا رقم' : 'Not validated — no figure')}
       </>
@@ -138,14 +149,34 @@ export default function NasaScienceLabModal({
     irrigation: ready && vitals ? (
       <>
         {row(
-          ar ? 'عمق المياه' : 'Water depth',
+          vitals.irrigationPrescription.depthMm !== null &&
+            vitals.irrigationPrescription.depthMm > 100
+            ? ar
+              ? 'عمق المياه — تقدير متدهور'
+              : 'Water depth — degraded estimate'
+            : ar
+              ? 'عمق المياه'
+              : 'Water depth',
           <>
             {num(fmtNum(vitals.irrigationPrescription.depthMm, lang, 1))} {ar ? 'مم' : 'mm'}
           </>
         )}
-        {row(d.perFeddan, num(fmtNum(vitals.irrigationPrescription.volumePerFeddanM3, lang, 0)))}
         {row(
-          ar ? 'إجمالي الحقل' : 'Field total',
+          vitals.irrigationPrescription.depthMm !== null &&
+            vitals.irrigationPrescription.depthMm > 100
+            ? `${d.perFeddan} — ${ar ? 'تقدير متدهور' : 'degraded estimate'}`
+            : d.perFeddan,
+          num(fmtNum(vitals.irrigationPrescription.volumePerFeddanM3, lang, 0))
+        )}
+        {row(
+          vitals.irrigationPrescription.depthMm !== null &&
+            vitals.irrigationPrescription.depthMm > 100
+            ? ar
+              ? 'إجمالي الحقل — تقدير متدهور'
+              : 'Field total — degraded estimate'
+            : ar
+              ? 'إجمالي الحقل'
+              : 'Field total',
           <>
             {num(fmtNum(vitals.irrigationPrescription.volumeTotalFieldM3, lang, 0))}{' '}
             {ar ? 'م³' : 'm³'}
@@ -192,7 +223,7 @@ export default function NasaScienceLabModal({
             : num(`${fmtNum(vitals.sprayWindow.relativeHumidityPct, lang, 0)}%`)
         )}
         {row(
-          ar ? 'المطر' : 'Rain',
+          ar ? 'مطر متوقع 24 ساعة' : 'Rain forecast 24h',
           vitals.sprayWindow.rainMm === null ? (
             ar ? 'غير متاح' : 'Unavailable'
           ) : (
@@ -205,9 +236,24 @@ export default function NasaScienceLabModal({
     ) : null,
     temp: ready ? (
       <>
-        {row(ar ? 'حرارة الورق' : 'Canopy temp', num(`${fmtNum(telemetry.canopyTempC, lang, 1)}°`))}
-        {row(ar ? 'حرارة الهواء' : 'Air temp', num(`${fmtNum(telemetry.airTempC, lang, 1)}°`))}
-        {row(ar ? 'الفرق' : 'Difference', num(`${fmtNum(telemetry.canopyTempAnomalyC, lang, 1)}°`))}
+        {row(
+          ar ? 'حرارة الورق' : 'Canopy temp',
+          telemetry.canopyTempC === null
+            ? ar ? 'غير متاح' : 'Unavailable'
+            : num(`${fmtNum(telemetry.canopyTempC, lang, 1)}°`)
+        )}
+        {row(
+          ar ? 'حرارة الهواء' : 'Air temp',
+          telemetry.airTempC === null
+            ? ar ? 'غير متاح' : 'Unavailable'
+            : num(`${fmtNum(telemetry.airTempC, lang, 1)}°`)
+        )}
+        {row(
+          ar ? 'الفرق' : 'Difference',
+          telemetry.canopyTempAnomalyC === null
+            ? ar ? 'غير متاح' : 'Unavailable'
+            : num(`${fmtNum(telemetry.canopyTempAnomalyC, lang, 1)}°`)
+        )}
       </>
     ) : null,
     rotation: (
@@ -231,9 +277,9 @@ export default function NasaScienceLabModal({
   const equations = [
     {
       id: 11,
-      name: ar ? 'إجهاد النبات' : 'Plant stress',
+      name: ar ? 'مؤشر الإجهاد التبخري ESI' : 'Evaporative stress index (ESI)',
       formula: 'ESI = ETa / PET',
-      note: ar ? 'تعريف؛ القيمة هنا تقدير نموذج.' : 'Definition; the value here is a model estimate.',
+      note: ar ? 'الأعلى = إجهاد أقل. القيمة هنا تقدير نموذج.' : 'Higher = less stress. The value here is a model estimate.',
     },
     {
       id: 14,

@@ -9,7 +9,9 @@ import { GlobeIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, Satelli
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import ToolExecutionBadge from '@/components/ToolExecutionBadge';
-import { DEMO_FIELDS } from '@/lib/fieldPresets';
+import { DEMO_FIELDS,
+  calculatePolygonAreaFeddan,
+} from '@/lib/fieldPresets';
 import { readAuthProfile } from '@/lib/flow';
 import { PageLoading } from '@/components/AppNav';
 import { csrfHeaders } from '@/lib/accountClient';
@@ -259,7 +261,7 @@ export default function DedicatedChatPage() {
       try {
         const w = JSON.parse(savedWizard);
         setWizardData(w);
-        if (w.areaFeddan) setAreaFeddan(w.areaFeddan);
+        if (Number.isFinite(w.areaFeddan) && w.areaFeddan > 0) setAreaFeddan(w.areaFeddan);
       } catch {}
     }
 
@@ -271,7 +273,7 @@ export default function DedicatedChatPage() {
       const p = DEMO_FIELDS.find(f => f.id === savedPresetId);
       if (p) {
         setFieldName(savedLang === 'en' ? p.nameEn : p.nameAr);
-        setAreaFeddan(Math.round(p.areaHa * 2.38));
+        setAreaFeddan(Number(calculatePolygonAreaFeddan(p.polygonBoundary).toFixed(2)));
         if (Array.isArray(p.coordinates)) setFieldCoords({ lat: p.coordinates[0], lon: p.coordinates[1] });
       }
     } else if (savedPresetId === 'custom') {
@@ -279,7 +281,7 @@ export default function DedicatedChatPage() {
       const savedCustomName = localStorage.getItem('blinkfarms_custom_name');
       if (savedCustomName) setFieldName(savedCustomName);
       const savedArea = localStorage.getItem('blinkfarms_custom_area');
-      if (savedArea && Number.isFinite(Number(savedArea))) setAreaFeddan(Number(savedArea));
+      if (savedArea && Number.isFinite(Number(savedArea)) && Number(savedArea) > 0) setAreaFeddan(Number(savedArea));
       try {
         const poly = JSON.parse(localStorage.getItem('blinkfarms_custom_polygon') || 'null');
         if (Array.isArray(poly) && poly.length >= 3) {
@@ -807,7 +809,7 @@ export default function DedicatedChatPage() {
                       ? lang === 'ar' ? 'حقلّك · ' : 'Your field · '
                       : ''}
                   {fieldName
-                    ? `${fieldName}${areaFeddan !== null ? ` • ${areaFeddan} ${lang === 'ar' ? 'فدان' : 'feddans'}` : ''}`
+                    ? `${fieldName}${areaFeddan !== null ? ` • ${Number(areaFeddan.toFixed(2))} ${lang === 'ar' ? 'فدان' : 'feddans'}` : ''}`
                     : lang === 'ar' ? 'مفيش حقل مختار' : 'No field selected'}
                 </span>
               </div>

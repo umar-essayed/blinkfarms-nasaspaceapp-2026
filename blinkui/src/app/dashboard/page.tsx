@@ -17,6 +17,7 @@ import {
   DEMO_FIELDS,
   FieldPreset,
   UserPriorities,
+  calculatePolygonAreaFeddan,
   deriveFieldMemoryFromCoords,
 } from '@/lib/fieldPresets';
 import { simulateRotationStrategies } from '@/lib/fieldShiftEngine';
@@ -85,7 +86,11 @@ export default function BlinkFarmsApp() {
   const [currentFieldName, setCurrentFieldName] =
     useState('دلتا النيل (طنطا / الغربية)');
   const [selectedPresetId, setSelectedPresetId] = useState('nile_delta');
-  const [currentAreaFeddan, setCurrentAreaFeddan] = useState(15);
+  // Area of the sample polygon actually shown — never a planted default
+  // that disagrees with the map/fields pages for the same field.
+  const [currentAreaFeddan, setCurrentAreaFeddan] = useState(() =>
+    Number(calculatePolygonAreaFeddan(DEMO_FIELDS[0].polygonBoundary).toFixed(2))
+  );
   const [customPolygon, setCustomPolygon] = useState<[number, number][] | null>(null);
 
   const activePreset = useMemo(
@@ -134,6 +139,8 @@ export default function BlinkFarmsApp() {
   const [decisionMeta, setDecisionMeta] = useState<{
     urgency: LiveUrgency | null;
     depthWarning: boolean;
+    netOnly: boolean;
+    rootDepthM: number | null;
   } | null>(null);
 
   /** Changing field wipes every trace of the previous field's data. */
@@ -231,7 +238,7 @@ export default function BlinkFarmsApp() {
         setCurrentLat(matched.coordinates[0]);
         setCurrentLon(matched.coordinates[1]);
         setCurrentFieldName(effectiveLang === 'en' ? matched.nameEn : matched.nameAr);
-        setCurrentAreaFeddan(Math.round(matched.areaHa * 2.38));
+        setCurrentAreaFeddan(Number(calculatePolygonAreaFeddan(matched.polygonBoundary).toFixed(2)));
       } else if (savedPresetId === 'custom') {
         const savedCustomPoly = localStorage.getItem('blinkfarms_custom_polygon');
         if (savedCustomPoly) {
@@ -293,7 +300,12 @@ export default function BlinkFarmsApp() {
         }
         setLiveTelemetry(mapped.telemetry);
         setServerVitals(mapped.vitals);
-        setDecisionMeta({ urgency: mapped.urgency, depthWarning: mapped.depthWarning });
+        setDecisionMeta({
+          urgency: mapped.urgency,
+          depthWarning: mapped.depthWarning,
+          netOnly: mapped.netOnly,
+          rootDepthM: mapped.rootDepthM,
+        });
         setTelemetryStatus('ready');
       } catch {
         if (cancelled) return;
@@ -437,7 +449,7 @@ export default function BlinkFarmsApp() {
     setCurrentLat(preset.coordinates[0]);
     setCurrentLon(preset.coordinates[1]);
     setCurrentFieldName(lang === 'ar' ? preset.nameAr : preset.nameEn);
-    setCurrentAreaFeddan(Math.round(preset.areaHa * 2.38));
+    setCurrentAreaFeddan(Number(calculatePolygonAreaFeddan(preset.polygonBoundary).toFixed(2)));
     setAppStep('dashboard');
   };
 
@@ -499,7 +511,9 @@ export default function BlinkFarmsApp() {
     setCurrentLat(Number(avgLat.toFixed(4)));
     setCurrentLon(Number(avgLon.toFixed(4)));
     const customName =
-      lang === 'ar' ? `قطعة محددة (${areaFeddan} فدان)` : `Custom parcel (${areaFeddan} fed)`;
+      lang === 'ar'
+        ? `قطعة محددة (${areaFeddan.toFixed(2)} فدان)`
+        : `Custom parcel (${areaFeddan.toFixed(2)} fed)`;
     setCurrentFieldName(customName);
     localStorage.setItem('blinkfarms_custom_name', customName);
   };
@@ -805,6 +819,8 @@ export default function BlinkFarmsApp() {
                 lang={lang}
                 headline={decisionTitle}
                 depthWarning={decisionMeta?.depthWarning ?? false}
+                netOnly={decisionMeta?.netOnly ?? false}
+                rootDepthM={decisionMeta?.rootDepthM ?? null}
                 onOpenScienceModal={openScience}
                 onRetry={retryTelemetry}
               />

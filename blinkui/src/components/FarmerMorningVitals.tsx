@@ -40,6 +40,10 @@ interface FarmerMorningVitalsProps {
   headline?: string;
   /** Engine flagged the depth as likely cross-model disagreement (>100mm). */
   depthWarning?: boolean;
+  /** Depth is net only (application efficiency not included). */
+  netOnly?: boolean;
+  /** Assumed root depth (m) behind the numbers, shown in details. */
+  rootDepthM?: number | null;
   onOpenScienceModal?: (
     tab?: 'diagnostic' | 'satellites' | 'equations' | 'topsis',
     eqId?: number,
@@ -74,6 +78,8 @@ export function ageLabel(iso: string | null | undefined, ar: boolean): React.Rea
   const then = new Date(iso);
   if (Number.isNaN(then.getTime())) return ar ? 'بدون تاريخ' : 'No date';
   const days = Math.floor((Date.now() - then.getTime()) / 86_400_000);
+  // A future-dated observation is not "today"; its age is not trustworthy.
+  if (days < -1) return ar ? 'تاريخ مستقبلي — غير موثوق' : 'Future date — untrusted';
   if (days <= 0) return ar ? 'النهاردة' : 'Today';
   if (days === 1) return ar ? 'منذ يوم' : '1 day ago';
   return ar ? (
@@ -95,6 +101,8 @@ export default function FarmerMorningVitals({
   lang,
   headline,
   depthWarning,
+  netOnly,
+  rootDepthM,
   onOpenScienceModal,
   onRetry,
 }: FarmerMorningVitalsProps) {
@@ -190,6 +198,15 @@ export default function FarmerMorningVitals({
           ? 'text-[#B87314]'
           : 'text-[#A8382B]';
 
+  // Defensive gate, independent of the engine's own flag: a depth above
+  // 100mm (or a negative/absent one) is never the primary number. Urgency
+  // + warning lead; the figures live in details as a degraded estimate.
+  const depthMm =
+    typeof irr.depthMm === 'number' && Number.isFinite(irr.depthMm) && irr.depthMm >= 0
+      ? irr.depthMm
+      : null;
+  const depthDegraded = Boolean(depthWarning) || (depthMm !== null && depthMm > 100);
+
   const open = (metric: DiagnosticTargetMetric) =>
     onOpenScienceModal?.('diagnostic', undefined, metric);
 
@@ -238,30 +255,42 @@ export default function FarmerMorningVitals({
           >
             {headline || (isAlert ? (ar ? 'تنبيه إجهاد' : 'Stress alert') : ar ? 'الري على معاده' : 'On schedule')}
           </h2>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs font-bold text-[#7E907C]">
-            <span>
-              <N>{fmtNum(irr.depthMm, lang, 1)}</N> {ar ? 'مم' : 'mm'}
-            </span>
-            {areaFeddan > 0 && (
-              <span>
-                · <N>{fmtNum(irr.volumeTotalFieldM3, lang, 0)}</N> {ar ? 'م³ للحقل' : 'm³ total'}
-              </span>
-            )}
-            <span>· {ar ? 'تقدير نموذج' : 'Model estimate'}</span>
-          </p>
-          {depthWarning && (
-            <p className="mt-1 flex items-center gap-1.5 text-xs font-black text-[#B87314]">
+          {depthDegraded || depthMm === null ? (
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs font-black text-[#B87314]">
               <AlertTriangleIcon className="h-4 w-4 shrink-0" />
-              {ar ? 'رقم كبير — اتأكد من رطوبة الأرض قبل الري' : 'Large depth — check soil moisture before irrigating'}
+              {depthMm === null
+                ? ar ? 'مفيش تقدير عمق موثوق' : 'No reliable depth estimate'
+                : ar
+                  ? 'التقدير متدهور — اتأكد من رطوبة الأرض قبل الري'
+                  : 'Degraded estimate — check soil moisture before irrigating'}
+            </p>
+          ) : (
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs font-bold text-[#7E907C]">
+              <span>
+                <N>{fmtNum(depthMm, lang, 1)}</N> {ar ? 'مم' : 'mm'}
+                {netOnly ? (ar ? ' صافي' : ' net') : ''}
+              </span>
+              {areaFeddan > 0 && irr.volumeTotalFieldM3 !== null && (
+                <span>
+                  · <N>{fmtNum(irr.volumeTotalFieldM3, lang, 0)}</N> {ar ? 'م³ للحقل' : 'm³ total'}
+                </span>
+              )}
+              <span>· {ar ? 'تقدير نموذج' : 'Model estimate'}</span>
             </p>
           )}
         </div>
-        <div className="shrink-0 text-end">
-          <div className="text-3xl font-black leading-none text-[#243023] sm:text-4xl">
-            <N>{fmtNum(irr.volumePerFeddanM3, lang, 0)}</N>
+        {depthDegraded || depthMm === null ? (
+          <div className="shrink-0 text-end text-[#B87314]" aria-hidden="true">
+            <AlertTriangleIcon className="h-9 w-9" />
           </div>
-          <div className="mt-1 text-[11px] font-bold text-[#7E907C]">{d.perFeddan}</div>
-        </div>
+        ) : (
+          <div className="shrink-0 text-end">
+            <div className="text-3xl font-black leading-none text-[#243023] sm:text-4xl">
+              <N>{fmtNum(irr.volumePerFeddanM3, lang, 0)}</N>
+            </div>
+            <div className="mt-1 text-[11px] font-bold text-[#7E907C]">{d.perFeddan}</div>
+          </div>
+        )}
       </div>
 
       {/* Icon stats row — tap any for its details. */}
@@ -270,7 +299,7 @@ export default function FarmerMorningVitals({
           ? stat(
               <GaugeIcon className="h-5 w-5" />,
               <N>{esiPct}%</N>,
-              ar ? 'إجهاد النبات' : 'Plant stress',
+              ar ? 'نشاط تبخر النبات' : 'Transpiration',
               'drought',
               esiColor
             )
@@ -286,16 +315,24 @@ export default function FarmerMorningVitals({
             )}
         {stat(
           <DropletsIcon className="h-5 w-5" />,
-          <>
-            <N>{fmtNum(hydro.rootZoneMoistureMm, lang, 0)}</N>{' '}
-            <span className="text-[11px] font-bold text-[#7E907C]">{ar ? 'مم' : 'mm'}</span>
-          </>,
+          hydro.rootZoneMoistureMm === null ? (
+            '—'
+          ) : (
+            <>
+              <N>{fmtNum(hydro.rootZoneMoistureMm, lang, 0)}</N>{' '}
+              <span className="text-[11px] font-bold text-[#7E907C]">{ar ? 'مم' : 'mm'}</span>
+            </>
+          ),
           ar ? 'رطوبة الجذور' : 'Root moisture',
           'irrigation'
         )}
         {stat(
           <ThermometerIcon className="h-5 w-5" />,
-          <N>{fmtNum(temp.canopyTempC ?? temp.ambientAirC, lang, 1)}°</N>,
+          (temp.canopyTempC ?? temp.ambientAirC) === null ? (
+            '—'
+          ) : (
+            <N>{fmtNum(temp.canopyTempC ?? temp.ambientAirC, lang, 1)}°</N>
+          ),
           temp.canopyTempC === null || temp.canopyTempC === undefined
             ? ar ? 'حرارة الهواء' : 'Air temp'
             : ar ? 'حرارة الورق' : 'Canopy temp',
@@ -331,6 +368,43 @@ export default function FarmerMorningVitals({
           </span>
         </summary>
         <div className="divide-y divide-[#384536]/8 pb-2">
+          {depthDegraded &&
+            depthMm !== null &&
+            detailRow(
+              ar ? 'عمق الري — تقدير متدهور' : 'Irrigation depth — degraded estimate',
+              <>
+                <N>{fmtNum(depthMm, lang, 1)}</N> {ar ? 'مم' : 'mm'}
+                {netOnly ? (ar ? ' صافي' : ' net') : ''}
+              </>
+            )}
+          {depthDegraded &&
+            irr.volumePerFeddanM3 !== null &&
+            detailRow(
+              ar ? 'حجم الري — تقدير متدهور' : 'Irrigation volume — degraded estimate',
+              <>
+                <N>{fmtNum(irr.volumePerFeddanM3, lang, 0)}</N> {d.perFeddan}
+                {areaFeddan > 0 && irr.volumeTotalFieldM3 !== null && (
+                  <>
+                    {' · '}
+                    <N>{fmtNum(irr.volumeTotalFieldM3, lang, 0)}</N>{' '}
+                    {ar ? 'م³ للحقل' : 'm³ total'}
+                  </>
+                )}
+              </>
+            )}
+          {netOnly &&
+            detailRow(
+              ar ? 'كفاءة التطبيق' : 'Application efficiency',
+              ar ? 'غير محسوبة — العمق صافي' : 'Not included — depth is net'
+            )}
+          {rootDepthM !== null &&
+            rootDepthM !== undefined &&
+            detailRow(
+              ar ? 'عمق جذور مفترض' : 'Assumed root depth',
+              <>
+                <N>{fmtNum(rootDepthM, lang, 2)}</N> {ar ? 'م' : 'm'}
+              </>
+            )}
           {vitals.flashDroughtThreat.currentNDVI !== null &&
             vitals.flashDroughtThreat.currentNDVI !== undefined &&
             detailRow(
@@ -345,13 +419,14 @@ export default function FarmerMorningVitals({
             )}
           {hydro.rootZoneMoisturePercent !== null &&
             detailRow(
-              ar ? 'رطوبة الجذور من السعة' : 'Root moisture of capacity',
+              ar ? 'ماء متاح للجذور' : 'Available water for roots',
               <N>{fmtNum(hydro.rootZoneMoisturePercent, lang, 0)}%</N>
             )}
-          {detailRow(
-            ar ? 'حرارة الهواء' : 'Air temp',
-            <N>{fmtNum(temp.ambientAirC, lang, 1)}°</N>
-          )}
+          {temp.ambientAirC !== null &&
+            detailRow(
+              ar ? 'حرارة الهواء' : 'Air temp',
+              <N>{fmtNum(temp.ambientAirC, lang, 1)}°</N>
+            )}
           {spray.windSpeedKmH !== null &&
             detailRow(
               ar ? 'الرياح' : 'Wind',
@@ -363,7 +438,7 @@ export default function FarmerMorningVitals({
             detailRow(ar ? 'الرطوبة' : 'Humidity', <N>{fmtNum(spray.relativeHumidityPct, lang, 0)}%</N>)}
           {spray.rainMm !== null &&
             detailRow(
-              ar ? 'المطر' : 'Rain',
+              ar ? 'مطر متوقع 24 ساعة' : 'Rain forecast 24h',
               <>
                 <N>{fmtNum(spray.rainMm, lang, 1)}</N> {ar ? 'مم' : 'mm'}
               </>

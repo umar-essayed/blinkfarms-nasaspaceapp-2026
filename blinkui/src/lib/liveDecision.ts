@@ -12,14 +12,31 @@ export interface LiveDecision {
   telemetry: FlashDroughtTelemetry;
   vitals: UnifiedFarmVitals;
   urgency: LiveUrgency | null;
-  /** Engine flagged depth >100mm as likely cross-model disagreement. */
+  /**
+   * Depth >100mm: likely cross-model disagreement. Computed here from the
+   * value itself, not only from the engine's limitation string, so the UI
+   * gate holds even if the engine stops flagging it.
+   */
   depthWarning: boolean;
   /** Irrigation estimate exists but rests on degraded/model inputs. */
   estimateDegraded: boolean;
+  /** Depth is net (no application efficiency supplied), not gross applied. */
+  netOnly: boolean;
+  /** Assumed root depth (m) behind the depth/moisture numbers, if declared. */
+  rootDepthM: number | null;
 }
+
+/** Single-irrigation depth above this (mm) is not shown as a primary number. */
+export const DEPTH_WARNING_MM = 100;
 
 const num = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+/** Finite number inside a physically plausible range, else unavailable. */
+const ranged = (v: unknown, min: number, max: number): number | null => {
+  const n = num(v);
+  return n !== null && n >= min && n <= max ? n : null;
+};
 
 export function mapLiveDecision(
   res: LiveDecisionResponse,
@@ -32,16 +49,39 @@ export function mapLiveDecision(
   const inputs = res.inputs ?? {};
   const input = (name: string) => num(inputs[name]?.value);
 
-  const depthMm = num(irr.value);
-  const thetaRoot = num(rew.theta_root_m3m3);
+  // A negative depth is not a dose: unavailable, never displayed as one.
+  const rawDepth = num(irr.value);
+  const depthMm = rawDepth !== null && rawDepth >= 0 ? rawDepth : null;
+  const thetaRoot = ranged(rew.theta_root_m3m3, 0, 0.8);
   const zrAssumption = irr.assumptions?.find((a) => a.name === 'z_r_m');
-  const zr = num(zrAssumption?.value);
+  const zr = ranged(zrAssumption?.value, 0.05, 3);
   const rootMoistureMm =
     thetaRoot !== null && zr !== null ? Math.round(thetaRoot * zr * 1000) : null;
-  const rewValue = num(rew.value);
-  const windMs = input('wind_speed_10m_ms');
+  // REW is a 0-1 fraction; outside that it is cross-model disagreement,
+  // not a percent above 100 or below 0.
+  const rewValue = ranged(rew.value, 0, 1);
+  const windMs = ranged(input('wind_speed_10m_ms'), 0, 60);
   const sprayValue = typeof recs.spray.value === 'boolean' ? recs.spray.value : null;
-  const obsTime = inputs['t_air_c']?.observation_time ?? res.generated_at_utc ?? null;
+  // Observation age comes from the observation time only. Falling back to
+  // generated_at would label old data "today".
+  const obsTime = inputs['t_air_c']?.observation_time ?? null;
+  const airTempC = ranged(input('t_air_c'), -30, 60);
+  const esiValue = ranged(recs.esi.value, 0, 1);
+  const volumePerFeddan = ranged(irr.volume_per_feddan_m3, 0, Number.MAX_SAFE_INTEGER);
+  const volumeTotal = ranged(irr.volume_total_m3, 0, Number.MAX_SAFE_INTEGER);
+  // Depth, per-feddan volume and field total must multiply out; if the
+  // engine's three numbers disagree, the estimate is degraded.
+  const volumeConsistent =
+    depthMm === null ||
+    volumePerFeddan === null ||
+    Math.abs(volumePerFeddan - depthMm * 4.20083) <=
+      Math.max(2, depthMm * 4.20083 * 0.02);
+  const totalConsistent =
+    volumePerFeddan === null ||
+    volumeTotal === null ||
+    !(opts.areaFeddan > 0) ||
+    Math.abs(volumeTotal - volumePerFeddan * opts.areaFeddan) <=
+      Math.max(2, volumePerFeddan * opts.areaFeddan * 0.02);
 
   const provenance = {
     data_source: 'OPEN_METEO_SOILGRIDS_MODEL',
@@ -57,9 +97,9 @@ export function mapLiveDecision(
     coordinates: [opts.lat, opts.lon],
     currentDate: obsTime,
     canopyTempC: null,
-    airTempC: input('t_air_c'),
+    airTempC,
     canopyTempAnomalyC: null,
-    currentESI: num(recs.esi.value),
+    currentESI: esiValue,
     deltaESI7d: null,
     currentNDVI: null,
     rootZoneMoistureMm: rootMoistureMm,
@@ -86,9 +126,9 @@ export function mapLiveDecision(
     provenance,
     dataStatus: 'ready',
     temperature: {
-      ambientAirC: input('t_air_c'),
-      ambientMaxC: input('t_max_today_c'),
-      ambientMinC: input('t_min_today_c'),
+      ambientAirC: airTempC,
+      ambientMaxC: ranged(input('t_max_today_c'), -30, 65),
+      ambientMinC: ranged(input('t_min_today_c'), -35, 60),
       canopyTempC: null,
       deltaTC: null,
       thermodynamicState: 'unavailable',
@@ -96,7 +136,7 @@ export function mapLiveDecision(
       summaryEn: '',
     },
     hydrology: {
-      evaporativeStressIndex: num(recs.esi.value),
+      evaporativeStressIndex: esiValue,
       deltaESI7d: null,
       rootZoneMoistureMm: rootMoistureMm,
       rootZoneMoisturePercent: rewValue !== null ? Math.round(rewValue * 100) : null,
@@ -106,8 +146,8 @@ export function mapLiveDecision(
     },
     irrigationPrescription: {
       depthMm,
-      volumePerFeddanM3: num(irr.volume_per_feddan_m3),
-      volumeTotalFieldM3: num(irr.volume_total_m3),
+      volumePerFeddanM3: volumePerFeddan,
+      volumeTotalFieldM3: volumeTotal,
       urgencyLevel: irr.urgency ?? 'unavailable',
       optimalWindowAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا غير متاح حاليًا',
       optimalWindowEn: 'Not computed — needs an hourly forecast',
@@ -117,8 +157,8 @@ export function mapLiveDecision(
     sprayWindow: {
       isSafeToSpray: sprayValue,
       windSpeedKmH: windMs !== null ? Math.round(windMs * 3.6 * 10) / 10 : null,
-      relativeHumidityPct: input('rh_pct'),
-      rainMm: input('precip_forecast_next_24h_mm'),
+      relativeHumidityPct: ranged(input('rh_pct'), 0, 100),
+      rainMm: ranged(input('precip_forecast_next_24h_mm'), 0, 500),
       fungalSporeRisk: 'unknown',
       verdictAr: '',
       verdictEn: '',
@@ -139,7 +179,12 @@ export function mapLiveDecision(
     telemetry,
     vitals,
     urgency: irr.urgency ?? null,
-    depthWarning: (irr.limitations ?? []).some((l) => l.includes('>100')),
-    estimateDegraded: irr.status !== 'ok',
+    depthWarning:
+      (depthMm !== null && depthMm > DEPTH_WARNING_MM) ||
+      (irr.limitations ?? []).some((l) => l.includes('>100')),
+    estimateDegraded:
+      irr.status !== 'ok' || !volumeConsistent || !totalConsistent,
+    netOnly: num(irr.gross_depth_mm) === null && depthMm !== null,
+    rootDepthM: zr,
   };
 }

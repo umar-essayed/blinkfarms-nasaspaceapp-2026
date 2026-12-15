@@ -115,22 +115,55 @@ export default function CropRotationPlanner({
     : (nextSeason?.crop.nameEn || 'Unavailable');
   const cultivarName = cultivarLabel(nextSeason);
 
+  // EGP figures either come from the engine's economics block or from a
+  // fixed, undated 49 EGP/USD assumption applied to USD/ha. The second
+  // path is labelled as such everywhere it is shown.
+  const FX_EGP_PER_USD_ASSUMED = 49;
+  const usdHaToEgpFeddan = (usdHa: number) =>
+    Math.round(usdHa * (FX_EGP_PER_USD_ASSUMED / 2.38095));
+  const fxNote = lang === 'ar'
+    ? 'بسعر صرف افتراضي 49 ج/دولار غير مؤرخ'
+    : 'at an assumed, undated 49 EGP/USD';
+  const finiteOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null;
+
   // Accurate Agronomic Economics: Next Season & 3-Year Cumulative
   const nextSeasonEcon = activeStrategy?.economics?.seasonal_economics?.[0];
   // No invented defaults: missing economics render as unavailable, and a
   // loss keeps its negative sign everywhere.
-  const nextSeasonProfitFeddan = nextSeasonEcon?.net_profit_per_feddan_egp
-    ?? (activeStrategy?.seasons?.[0]?.netIncomeUsdHa !== undefined
-      ? Math.round(activeStrategy.seasons[0].netIncomeUsdHa * (49 / 2.38095))
+  const nextSeasonProfitFeddan =
+    finiteOrNull(nextSeasonEcon?.net_profit_per_feddan_egp) ??
+    (finiteOrNull(activeStrategy?.seasons?.[0]?.netIncomeUsdHa) !== null
+      ? usdHaToEgpFeddan(activeStrategy.seasons[0].netIncomeUsdHa)
       : null);
-  const cumulativeProfitFeddan = activeStrategy?.economics?.cumulative_net_profit_egp_feddan
-    ?? (activeStrategy?.totalNetProfitUsdHa !== undefined
-      ? Math.round(activeStrategy.totalNetProfitUsdHa * (49 / 2.38095))
+  const cumulativeProfitFeddan =
+    finiteOrNull(activeStrategy?.economics?.cumulative_net_profit_egp_feddan) ??
+    (finiteOrNull(activeStrategy?.totalNetProfitUsdHa) !== null
+      ? usdHaToEgpFeddan(activeStrategy.totalNetProfitUsdHa)
       : null);
+  const profitUsesFxAssumption =
+    finiteOrNull(nextSeasonEcon?.net_profit_per_feddan_egp) === null ||
+    finiteOrNull(activeStrategy?.economics?.cumulative_net_profit_egp_feddan) === null;
+  // Year rows use the same economics source as the cumulative total when
+  // it exists, so the years sum to the headline instead of contradicting it.
+  const seasonalEcon = activeStrategy?.economics?.seasonal_economics;
+  const yearProfitEgpFeddan = (yearIdx: number, usdHa: number): number | null => {
+    const a = finiteOrNull(seasonalEcon?.[yearIdx * 2]?.net_profit_per_feddan_egp);
+    const b = finiteOrNull(seasonalEcon?.[yearIdx * 2 + 1]?.net_profit_per_feddan_egp);
+    if (a !== null && b !== null) return a + b;
+    return finiteOrNull(usdHa) !== null ? usdHaToEgpFeddan(usdHa) : null;
+  };
   const formatSignedK = (value: number | null): string => {
     if (value === null || !Number.isFinite(value)) return lang === 'ar' ? 'غير متاح' : 'N/A';
+    if (value === 0) return '0';
+    // Below 10k the exact figure is shown: rounding 450 EGP (or a -450
+    // loss) to "0k" hides both the amount and the sign.
+    if (Math.abs(value) < 10000) {
+      const rounded = Math.round(value);
+      return `${rounded > 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`;
+    }
     const k = Math.round(value / 1000);
-    return `${k > 0 ? '+' : ''}${k}k`;
+    return `${k > 0 ? '+' : ''}${k.toLocaleString('en-US')}k`;
   };
   const seasonProfitK = formatSignedK(nextSeasonProfitFeddan);
   const totalProfitK = formatSignedK(cumulativeProfitFeddan);
@@ -138,23 +171,33 @@ export default function CropRotationPlanner({
     ? (lang === 'ar' ? 'غير متاح' : 'N/A')
     : formatSignedK(cumulativeProfitFeddan * areaFeddan);
   const isSeasonLoss = (nextSeasonProfitFeddan ?? 0) < 0;
-  const waterSavedPct = activeStrategy?.totalWaterSavedPercent ?? 0;
-  const soilHealthScore = activeStrategy?.soilHealthIndexScore ?? null;
+  const waterSavedPct = finiteOrNull(activeStrategy?.totalWaterSavedPercent);
+  const soilHealthRaw = finiteOrNull(activeStrategy?.soilHealthIndexScore);
+  const soilHealthScore =
+    soilHealthRaw !== null && soilHealthRaw >= 0 && soilHealthRaw <= 100
+      ? Math.round(soilHealthRaw)
+      : null;
 
   // Verdict from the actual evaluated result, never fixed per tab.
   const computedVerdict = (() => {
-    const profit = activeStrategy.totalNetProfitUsdHa;
+    const profit = finiteOrNull(activeStrategy.totalNetProfitUsdHa);
+    const risk = finiteOrNull(activeStrategy.avgFailureRiskPercent);
+    if (profit === null) {
+      return lang === 'ar'
+        ? 'النتيجة الاقتصادية غير متاحة في بيانات المحرك.'
+        : 'Economic result unavailable in engine data.';
+    }
     const hasLegume = activeStrategy.seasons?.some((s) => s.crop.family === 'fabaceae');
     const deepRoot = activeStrategy.seasons?.some((s) => (s.crop.rootDepthMaxM || 0) >= 1.4);
     if (lang === 'ar') {
       return `${profit < 0 ? `خسارة تقديرية ${Math.abs(Math.round(profit)).toLocaleString('en-US')} دولار/هكتار` : `ربح تقديري ${Math.round(profit).toLocaleString('en-US')} دولار/هكتار`} عبر 3 سنوات بأسعار كتالوج غير موثقة؛ `
-        + `${waterSavedPct > 0 ? `توفير مياه ${waterSavedPct}%` : waterSavedPct < 0 ? `مياه أعلى من خط الأساس ${Math.abs(waterSavedPct)}%` : 'مياه مساوية لخط الأساس'}؛ `
-        + `مخاطر فشل نموذجية ${activeStrategy.avgFailureRiskPercent}%`
+        + `${waterSavedPct === null ? 'توفير المياه غير متاح' : waterSavedPct > 0 ? `توفير مياه ${waterSavedPct}%` : waterSavedPct < 0 ? `مياه أعلى من خط الأساس ${Math.abs(waterSavedPct)}%` : 'مياه مساوية لخط الأساس'}؛ `
+        + (risk === null ? 'مخاطر الفشل غير متاحة' : `مخاطر فشل نموذجية ${risk}%`)
         + `${hasLegume ? '؛ تتضمن بقوليات' : ''}${deepRoot ? '؛ تتضمن جذورًا عميقة في الكتالوج' : ''}.`;
     }
     return `${profit < 0 ? `Estimated loss ${Math.abs(Math.round(profit)).toLocaleString('en-US')} USD/ha` : `Estimated profit ${Math.round(profit).toLocaleString('en-US')} USD/ha`} over 3 years at unverified catalog prices; `
-      + `${waterSavedPct > 0 ? `${waterSavedPct}% water saving` : waterSavedPct < 0 ? `${Math.abs(waterSavedPct)}% more water than baseline` : 'water equal to baseline'}; `
-      + `model failure risk ${activeStrategy.avgFailureRiskPercent}%`
+      + `${waterSavedPct === null ? 'water saving unavailable' : waterSavedPct > 0 ? `${waterSavedPct}% water saving` : waterSavedPct < 0 ? `${Math.abs(waterSavedPct)}% more water than baseline` : 'water equal to baseline'}; `
+      + (risk === null ? 'failure risk unavailable' : `model failure risk ${risk}%`)
       + `${hasLegume ? '; includes legumes' : ''}${deepRoot ? '; includes deep-rooted catalog crops' : ''}.`;
   })();
   const agronomicVerdict = (lang === 'ar' ? strategyMeta.verdictAr : strategyMeta.verdictEn)
@@ -171,8 +214,8 @@ export default function CropRotationPlanner({
     const targetCrop = customCropName || recommendedCropName;
     const targetCultivar = customCultivar || cultivarName;
     const promptText = lang === 'ar'
-      ? `يا باشمهندس، النظام رشحلي زراعة ${targetCrop} (${targetCultivar}) لأرضي في ${fieldName} (${areaFeddan} فدان). قولي إيه أنسب ميعاد لبدر التقاوي وبرنامج التسميد والري؟`
-      : `Based on the smart rotation recommendation for my farm in ${fieldName} (${areaFeddan} feddans), the system suggested ${targetCrop} (${targetCultivar}). What are the optimal sowing window, fertilizer schedule, and water quota?`;
+      ? `يا باشمهندس، النظام رشحلي زراعة ${targetCrop} (${targetCultivar}) لأرضي في ${fieldName} (${Number(areaFeddan.toFixed(2))} فدان). قولي إيه أنسب ميعاد لبدر التقاوي وبرنامج التسميد والري؟`
+      : `Based on the smart rotation recommendation for my farm in ${fieldName} (${Number(areaFeddan.toFixed(2))} feddans), the system suggested ${targetCrop} (${targetCultivar}). What are the optimal sowing window, fertilizer schedule, and water quota?`;
 
     router.push(`/chat?prompt=${encodeURIComponent(promptText)}&crop=${encodeURIComponent(targetCrop)}`);
   };
@@ -195,7 +238,7 @@ export default function CropRotationPlanner({
                 <bdi className="truncate">{fieldName}</bdi>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-baseline gap-1 shrink-0">
-                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{areaFeddan}</span>
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{Number(areaFeddan.toFixed(2))}</span>
                   <span>{lang === 'ar' ? 'فدان' : 'fed'}</span>
                 </span>
               </span>
@@ -347,7 +390,7 @@ export default function CropRotationPlanner({
                 <bdi>{cultivarName}</bdi>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-baseline gap-1">
-                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{areaFeddan}</span>
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{Number(areaFeddan.toFixed(2))}</span>
                   <span>{lang === 'ar' ? 'فدان' : 'feddans'}</span>
                 </span>
               </p>
@@ -386,6 +429,7 @@ export default function CropRotationPlanner({
               {lang === 'ar' ? ' ج/ف (' : '/fed ('}
               <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{totalFarmK}</span>
               {lang === 'ar' ? ' للمزرعة) بأسعار كتالوج غير موثقة' : ' farm) at unverified catalog prices'}
+              {profitUsesFxAssumption ? ` · ${fxNote}` : ''}
             </p>
           </div>
 
@@ -394,21 +438,29 @@ export default function CropRotationPlanner({
               <DropletsIcon className="w-4 h-4 shrink-0" size={16} />
               {lang === 'ar' ? 'ترشيد المياه' : 'Water saved'}
             </span>
-            <div className={`flex items-baseline gap-1.5 text-2xl sm:text-3xl lg:text-4xl font-bold tabular-nums ${waterSavedPct < 0 ? 'text-[#A8382B]' : 'text-[#384536]'}`}>
-              {waterSavedPct !== 0 && (
-                <span className="text-base lg:text-lg">{waterSavedPct > 0 ? (lang === 'ar' ? 'وفر' : 'Save') : lang === 'ar' ? 'أعلى' : 'More'}</span>
-              )}
-              {waterSavedPct !== 0 ? (
-                <span dir="ltr" className="[unicode-bidi:isolate]">{Math.abs(waterSavedPct)}%</span>
+            <div className={`flex items-baseline gap-1.5 text-2xl sm:text-3xl lg:text-4xl font-bold tabular-nums ${waterSavedPct !== null && waterSavedPct < 0 ? 'text-[#A8382B]' : 'text-[#384536]'}`}>
+              {waterSavedPct === null ? (
+                <span>{lang === 'ar' ? 'غير متاح' : 'Unavailable'}</span>
+              ) : waterSavedPct !== 0 ? (
+                <>
+                  <span className="text-base lg:text-lg">{waterSavedPct > 0 ? (lang === 'ar' ? 'وفر' : 'Save') : lang === 'ar' ? 'أعلى' : 'More'}</span>
+                  <span dir="ltr" className="[unicode-bidi:isolate]">{Math.abs(waterSavedPct)}%</span>
+                </>
               ) : (
                 <span>{lang === 'ar' ? 'مساوٍ للأساس' : 'Equal to baseline'}</span>
               )}
             </div>
             <p className="text-[11px] lg:text-xs text-[#576855] font-medium [unicode-bidi:isolate]">
-              <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                {activeStrategy.totalWaterSavedM3Feddan.toLocaleString('en-US')}
-              </span>{' '}
-              {lang === 'ar' ? 'م³/فدان مقابل خط الأساس المعلن' : 'm³/fed vs the declared baseline'}
+              {finiteOrNull(activeStrategy.totalWaterSavedM3Feddan) === null ? (
+                lang === 'ar' ? 'الحجم غير متاح' : 'Volume unavailable'
+              ) : (
+                <>
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                    {Math.round(activeStrategy.totalWaterSavedM3Feddan).toLocaleString('en-US')}
+                  </span>{' '}
+                  {lang === 'ar' ? 'م³/فدان مقابل خط الأساس المعلن' : 'm³/fed vs the declared baseline'}
+                </>
+              )}
             </p>
           </div>
 
@@ -421,7 +473,7 @@ export default function CropRotationPlanner({
               {soilHealthScore === null ? (
                 lang === 'ar' ? 'غير متاح' : 'N/A'
               ) : (
-                <span dir="ltr" className="[unicode-bidi:isolate]">{soilHealthScore}%</span>
+                <span dir="ltr" className="[unicode-bidi:isolate]">{soilHealthScore}/100</span>
               )}
             </div>
             <p className="text-[11px] lg:text-xs text-[#576855] font-medium [unicode-bidi:isolate]">
@@ -465,9 +517,9 @@ export default function CropRotationPlanner({
               <RefreshIcon className="w-5 h-5 text-[#384536] shrink-0" size={20} />
               <span>
                 {lang === 'ar' ? (
-                  <>خطة <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">3</span> سنوات · <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">6</span> مواسم</>
+                  <>خطة <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{activeStrategy.years?.length ?? 0}</span> سنوات · <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{allSeasons.length}</span> مواسم</>
                 ) : (
-                  '3-year plan · 6 seasons'
+                  `${activeStrategy.years?.length ?? 0}-year plan · ${allSeasons.length} seasons`
                 )}
               </span>
             </h3>
@@ -494,7 +546,7 @@ export default function CropRotationPlanner({
 
         {/* 3 Years Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 lg:gap-5 pt-1">
-          {activeStrategy?.years?.map((yr) => {
+          {activeStrategy?.years?.map((yr, yearIdx) => {
             const winterSeason = yr.seasons?.[0];
             const summerSeason = yr.seasons?.[1];
             const winterIdx = allSeasons.findIndex(s => s.season === winterSeason);
@@ -515,8 +567,8 @@ export default function CropRotationPlanner({
                   <span className="px-3 py-1 rounded-full text-[10px] lg:text-xs bg-[#384536] text-[#F8F5EE] [unicode-bidi:isolate]">
                     {lang === 'ar' ? `السنة ${yr.year}` : `Year ${yr.year}`}
                   </span>
-                  <span className={`inline-flex items-baseline gap-1 text-xs lg:text-sm font-bold tabular-nums ${yr.netIncomeUsdHa < 0 ? 'text-[#A8382B]' : 'text-[#2F6E3E]'}`}>
-                    <span dir="ltr" className="[unicode-bidi:isolate]">{formatSignedK(Math.round(yr.netIncomeUsdHa * (49 / 2.38095)))}</span>
+                  <span className={`inline-flex items-baseline gap-1 text-xs lg:text-sm font-bold tabular-nums ${(yearProfitEgpFeddan(yearIdx, yr.netIncomeUsdHa) ?? 0) < 0 ? 'text-[#A8382B]' : 'text-[#2F6E3E]'}`}>
+                    <span dir="ltr" className="[unicode-bidi:isolate]">{formatSignedK(yearProfitEgpFeddan(yearIdx, yr.netIncomeUsdHa))}</span>
                     <span>{lang === 'ar' ? 'ج/ف/سنة تقديري' : 'EGP/fed/yr est.'}</span>
                   </span>
                 </div>
@@ -614,10 +666,11 @@ export default function CropRotationPlanner({
               <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
                 <span className="text-[10px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><DropletsIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'المقنن المائي' : 'Water need'}</span>
                 <span className="font-black text-[#243023] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
-                  {currentInspectSeason.season ? (
+                  {currentInspectSeason.season &&
+                  finiteOrNull(currentInspectSeason.season.seasonalWaterNeedM3Ha) !== null ? (
                     <>
                       <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                        ~{Math.round(currentInspectSeason.season.seasonalWaterNeedM3Ha / 2.38).toLocaleString('en-US')}
+                        ~{Math.round(currentInspectSeason.season.seasonalWaterNeedM3Ha / 2.38095).toLocaleString('en-US')}
                       </span>{' '}
                       {lang === 'ar' ? 'م³/فدان (كتالوج)' : 'm³/fed (catalog)'}
                     </>
@@ -632,20 +685,23 @@ export default function CropRotationPlanner({
               <div className="p-3.5 lg:p-4 rounded-2xl bg-white border border-[#384536]/8 space-y-1 lg:space-y-1.5">
                 <span className="text-[10px] lg:text-xs font-bold text-[#576855] flex items-center gap-1.5"><LayersIcon className="w-3.5 h-3.5 shrink-0" size={14} />{lang === 'ar' ? 'التسميد والتربة' : 'Soil impact'}</span>
                 <span className="font-bold text-[#2F6E3E] block leading-tight text-xs lg:text-sm [unicode-bidi:isolate]">
-                  {currentInspectSeason.season?.soilNitrogenDeltaKgHa && currentInspectSeason.season.soilNitrogenDeltaKgHa > 0 ? (
+                  {finiteOrNull(currentInspectSeason.season?.soilNitrogenDeltaKgHa) !== null &&
+                  currentInspectSeason.season.soilNitrogenDeltaKgHa !== 0 ? (
                     <>
                       <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                        +{currentInspectSeason.season.soilNitrogenDeltaKgHa}
+                        {currentInspectSeason.season.soilNitrogenDeltaKgHa > 0 ? '+' : ''}
+                        {currentInspectSeason.season.soilNitrogenDeltaKgHa}
                       </span>{' '}
                       {lang === 'ar' ? 'كجم N/هكتار' : 'kg N/ha'}
                     </>
-                  ) : currentInspectSeason.season?.ureaBagsSavedPerFeddan && currentInspectSeason.season.ureaBagsSavedPerFeddan > 0 ? (
+                  ) : finiteOrNull(currentInspectSeason.season?.ureaBagsSavedPerFeddan) !== null &&
+                    currentInspectSeason.season.ureaBagsSavedPerFeddan > 0 ? (
                     <>
                       {lang === 'ar' ? 'وفر ' : 'Saves '}
                       <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
                         {currentInspectSeason.season.ureaBagsSavedPerFeddan}
                       </span>{' '}
-                      {lang === 'ar' ? 'شيكارة يوريا' : 'urea bags'}
+                      {lang === 'ar' ? 'شيكارة يوريا/فدان' : 'urea bags/feddan'}
                     </>
                   ) : lang === 'ar' ? (
                     'لا رصيد نيتروجين محسوب'
