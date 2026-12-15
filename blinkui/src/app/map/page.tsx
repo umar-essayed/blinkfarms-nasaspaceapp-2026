@@ -118,7 +118,10 @@ export default function MapPage() {
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
       <AppHeader active="fields" lang={lang} />
-      <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0">
+      <main className="w-full min-w-0 pt-6 lg:pt-8 pb-16">
+        {/* Text stays in the readable column; the map below is full-bleed
+            edge to edge (r15, same rule as dashboard/all-fields maps). */}
+        <div className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 w-full min-w-0">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[#243023]">{ar ? 'خريطة الحقل' : 'Field map'}</h1>
           <p className="mt-1.5 text-sm font-bold text-[#576855]">
@@ -188,6 +191,8 @@ export default function MapPage() {
         {notice && (
           <p className="mt-4 text-xs font-bold text-[#2F6E3E]" role="status">{notice}</p>
         )}
+
+        </div>
 
         <div className="mt-5 w-full min-w-0">
           <SplitFieldMap
@@ -284,6 +289,7 @@ export default function MapPage() {
           />
         </div>
 
+        <div className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 w-full min-w-0">
         <dl className="mt-5 border-t border-[#384536]/10 grid grid-cols-2 sm:grid-cols-4 text-sm">
           {(
             [
@@ -323,6 +329,7 @@ export default function MapPage() {
             </div>
           ))}
         </dl>
+        </div>
       </main>
       <MobileNav active="fields" lang={lang} />
     </div>

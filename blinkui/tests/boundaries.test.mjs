@@ -138,3 +138,19 @@ test('server-only modules are never imported by client components/pages', () => 
   }
   assert.deepEqual(offenders, []);
 });
+
+test('maps are full-bleed, never boxed (r15: عمور «الخريطه كامله مش ف بوكس»)', () => {
+  const multi = read(join(srcRoot, 'components', 'MultiFieldOverview.tsx'));
+  // The all-fields map element itself carries no radius/border box.
+  assert.doesNotMatch(multi, /h-\[52dvh\][^"]*rounded/);
+  assert.doesNotMatch(multi, /h-\[52dvh\][^"]*border/);
+  // It renders outside the padded max-width <main> on /fields.
+  const fields = read(join(srcRoot, 'app', 'fields', 'page.tsx'));
+  assert.ok(fields.indexOf('</main>') < fields.indexOf('<MultiFieldOverview'));
+  // /map main is full width; only its text column is constrained.
+  const mapPage = read(join(srcRoot, 'app', 'map', 'page.tsx'));
+  assert.match(mapPage, /<main className="w-full min-w-0/);
+  // The shared GIS map root has no radius/border either.
+  const gis = read(join(srcRoot, 'components', 'GisMap.tsx'));
+  assert.doesNotMatch(gis, /relative w-full overflow-hidden[^`]*rounded/);
+});

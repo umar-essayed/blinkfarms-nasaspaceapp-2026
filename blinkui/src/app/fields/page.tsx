@@ -318,7 +318,7 @@ export default function FieldsPage() {
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
       <AppHeader active="fields" lang={lang} />
-      <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0">
+      <main className={`max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 w-full min-w-0 ${view === 'map' ? 'pb-0' : 'pb-16'}`}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">{ar ? 'حقولي' : 'My fields'}</h1>
@@ -391,15 +391,7 @@ export default function FieldsPage() {
           </div>
         )}
 
-        {view === 'map' && accountFields && accountFields.length >= 2 ? (
-          <div className="mt-4">
-            <MultiFieldOverview
-              fields={accountFields}
-              lang={lang}
-              onOpenField={openAccountField}
-            />
-          </div>
-        ) : (
+        {view === 'map' && accountFields && accountFields.length >= 2 ? null : (
         <>
         <section aria-labelledby="mine" className="mt-6">
           <h2 id="mine" className="text-sm font-black">{ar ? 'حقلّي المرسوم' : 'My drawn field'}</h2>
@@ -779,6 +771,18 @@ export default function FieldsPage() {
         </>
         )}
       </main>
+      {/* Full-bleed (r15): the all-fields map lives OUTSIDE the padded,
+          max-width main so it spans the viewport edge to edge like the
+          dashboard map; its text sections re-apply the readable column. */}
+      {view === 'map' && accountFields && accountFields.length >= 2 && (
+        <div className="mt-4 pb-16 w-full min-w-0">
+          <MultiFieldOverview
+            fields={accountFields}
+            lang={lang}
+            onOpenField={openAccountField}
+          />
+        </div>
+      )}
       <MobileNav active="fields" lang={lang} />
     </div>
   );

@@ -401,11 +401,17 @@ export default function MultiFieldOverview({
     return [scene, age, basis].filter(Boolean).join(' · ');
   };
 
+  // Full-bleed map (عمور, r15): the map spans the viewport edge to edge,
+  // no box/border/radius — same rule as the dashboard map. Everything
+  // that is text (status, legend, card, comparison) stays in the page's
+  // readable column.
+  const wrap = 'mx-auto w-full max-w-7xl xl:max-w-[1400px] px-4 sm:px-6 lg:px-8';
+
   return (
     <section aria-label={ar ? 'كل الحقول على خريطة واحدة' : 'All fields on one map'}>
       {/* One quiet status line: how much is assessed, and the rest is a
           declared tap — not a silent burst of requests. */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={`${wrap} flex flex-wrap items-center gap-2`}>
         <p className="text-xs font-bold text-[#576855]" role="status" aria-live="polite">
           {ar
             ? `اتقيّم ${assessedCount} من ${prepared.length} حقل`
@@ -438,7 +444,7 @@ export default function MultiFieldOverview({
               ? 'خريطة حدود كل حقولك، لون كل حقل حسب قرار الري'
               : 'Map of all your field boundaries, coloured by irrigation decision'
           }
-          className="h-[52dvh] min-h-[320px] w-full overflow-hidden rounded-3xl border border-[#384536]/10 bg-[#EDE6D9] z-0"
+          className="h-[52dvh] min-h-[320px] w-full overflow-hidden bg-[#EDE6D9] z-0"
         />
         <div className="absolute top-3 end-3 z-[500] flex flex-col gap-2">
           <button
@@ -470,6 +476,7 @@ export default function MultiFieldOverview({
       </div>
 
       {/* Legend: one dot + one word per state, nothing more. */}
+      <div className={wrap}>
       <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1" aria-label={ar ? 'معنى الألوان' : 'Colour legend'}>
         {(['irrigate_soon', 'plan_irrigation', 'on_schedule', 'estimate', 'unavailable', 'pending'] as const)
           .filter((status) =>
@@ -502,9 +509,11 @@ export default function MultiFieldOverview({
             : `Map draws the first ${OVERVIEW_MAX_DRAWN} of ${prepared.length} fields — the rest are in the list below.`}
         </p>
       )}
+      </div>
 
       {/* Selected field: one small card, tap elsewhere to change it. */}
       {selected && (
+        <div className={wrap}>
         <article className="mt-3 rounded-3xl border border-[#384536]/10 bg-white p-4">
           <div className="flex items-start justify-between gap-3">
             <h3 className="min-w-0 font-black text-lg leading-snug">
@@ -631,9 +640,11 @@ export default function MultiFieldOverview({
               )}
           </div>
         </article>
+        </div>
       )}
 
       {/* Quick comparison: priority first, one line per field. */}
+      <div className={wrap}>
       <div className="mt-6 flex items-center justify-between gap-3">
         <h2 className="text-sm font-black">
           {ar ? 'مقارنة سريعة' : 'Quick comparison'}
@@ -737,6 +748,7 @@ export default function MultiFieldOverview({
           );
         })}
       </ul>
+      </div>
     </section>
   );
 }
