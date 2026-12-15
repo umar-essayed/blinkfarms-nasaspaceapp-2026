@@ -44,9 +44,9 @@ import LiveDataList from '@/components/LiveDataList';
 import FarmerMorningVitals from '@/components/FarmerMorningVitals';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
 import {
+  GlobeIcon,
   InfoIcon,
   LightningIcon,
-  MapPinIcon,
   RefreshIcon,
   SatelliteIcon,
   UserIcon,
@@ -80,7 +80,6 @@ export default function BlinkFarmsApp() {
   const [checklistDismissed, setChecklistDismissed] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
 
   const [currentLat, setCurrentLat] = useState(30.85);
   const [currentLon, setCurrentLon] = useState(31.05);
@@ -544,29 +543,8 @@ export default function BlinkFarmsApp() {
     localStorage.setItem('blinkfarms_custom_name', customName);
   };
 
-  const handleLocateMe = () => {
-    setGpsError(null);
-    if (!navigator.geolocation) {
-      setGpsError(
-        lang === 'ar' ? 'المتصفح لا يدعم تحديد الموقع.' : 'Geolocation is not supported here.'
-      );
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        handleLocationChange(
-          pos.coords.latitude,
-          pos.coords.longitude,
-          lang === 'ar' ? 'موقعي (GPS)' : 'My GPS location'
-        ),
-      () =>
-        setGpsError(
-          lang === 'ar'
-            ? 'تعذر تحديد موقعك — راجع إذن الموقع أو اختر الحقل من الخريطة.'
-            : 'Could not get your location — check permission or pick the field on the map.'
-        )
-    );
-  };
+  // Locate-me lives on the map itself (FieldMap pin button); the header
+  // copy was a duplicate eating the field name's room on mobile.
 
   const handleWizardComplete = (
     answers: WizardAnswers,
@@ -705,15 +683,15 @@ export default function BlinkFarmsApp() {
               <img
                 src="/logo.png"
                 alt=""
-                className="w-8 h-8 sm:w-9 sm:h-9 object-contain drop-shadow-sm group-hover:scale-105 active:scale-95 transition-transform"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover ring-1 ring-[#384536]/10 group-hover:scale-105 active:scale-95 transition-transform"
               />
-              <span className="text-sm sm:text-base font-extrabold tracking-tight text-[#243023] leading-none hidden sm:block">
+              <span dir="ltr" className="text-sm sm:text-base font-extrabold tracking-tight text-[#243023] leading-none hidden sm:block [unicode-bidi:isolate]">
                 BlinkFarms
               </span>
             </button>
 
             {/* Field picker: flex-1 + min-w-0, no fixed cap to clip against */}
-            <div className="flex min-w-0 flex-1 items-center rounded-full bg-[#EDE6D9] p-1 sm:max-w-[320px]">
+            <div className="flex min-w-0 flex-1 items-center rounded-full bg-[#EDE6D9] p-1 sm:max-w-[400px]">
               <label htmlFor="field-picker" className="sr-only">
                 {d.fieldLabel}
               </label>
@@ -728,7 +706,8 @@ export default function BlinkFarmsApp() {
                     if (p) handleSelectPreset(p);
                   }
                 }}
-                className="min-h-11 min-w-0 flex-1 cursor-pointer truncate bg-transparent px-2 text-[13px] font-bold text-[#243023] focus:outline-none"
+                title={displayFieldName}
+                className="min-h-11 min-w-0 flex-1 cursor-pointer truncate bg-transparent px-2 text-[13px] font-bold text-[#243023] focus:outline-none [unicode-bidi:isolate]"
               >
                 {selectedPresetId === 'custom' && (
                   <option value="custom" className="bg-[#FAF7F2] font-bold text-[#2F6E3E]">
@@ -737,23 +716,13 @@ export default function BlinkFarmsApp() {
                 )}
                 {DEMO_FIELDS.map((f) => (
                   <option key={f.id} value={f.id} className="bg-[#FAF7F2] text-[#243023]">
-                    {(lang === 'ar' ? f.nameAr : f.nameEn) +
-                      (lang === 'ar' ? ' · عينة' : ' · sample')}
+                    {lang === 'ar' ? f.nameAr : f.nameEn}
                   </option>
                 ))}
                 <option value="open_setup" className="bg-[#FAF7F2] font-bold text-[#384536]">
                   {lang === 'ar' ? 'حقل آخر…' : 'Another field…'}
                 </option>
               </select>
-              <button
-                type="button"
-                onClick={handleLocateMe}
-                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-white text-[#384536] shadow-sm transition active:scale-95"
-                title={d.gpsLocate}
-                aria-label={d.gpsLocate}
-              >
-                <MapPinIcon className="h-5 w-5" />
-              </button>
             </div>
           </div>
 
@@ -770,7 +739,7 @@ export default function BlinkFarmsApp() {
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/blink-ai-logo.png" alt="" className="w-4 h-4 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
-              <span>BlinkAI</span>
+              <span dir="ltr" className="[unicode-bidi:isolate]">BlinkAI</span>
             </Link>
           </nav>
 
@@ -779,7 +748,7 @@ export default function BlinkFarmsApp() {
             <button
               type="button"
               onClick={() => setIsProfileModalOpen(true)}
-              className="flex min-h-11 items-center gap-1.5 rounded-full bg-[#EDE6D9] px-3 text-xs font-bold text-[#243023] transition active:scale-95"
+              className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full bg-[#EDE6D9] px-0 sm:px-3 text-xs font-bold text-[#243023] transition active:scale-95"
               title={d.profile}
               aria-label={d.profile}
             >
@@ -796,21 +765,15 @@ export default function BlinkFarmsApp() {
             <button
               type="button"
               onClick={toggleLang}
-              className="min-h-11 rounded-full bg-[#384536] px-3.5 text-xs font-bold text-[#FAF7F2] shadow-sm transition active:scale-95"
+              aria-label={lang === 'ar' ? 'Switch to English' : 'التبديل للعربية'}
+              title={d.languageToggle}
+              className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full bg-[#384536] px-2.5 text-xs font-bold text-[#FAF7F2] shadow-sm transition active:scale-95"
             >
-              {d.languageToggle}
+              <GlobeIcon className="h-4 w-4" />
+              <span dir={lang === 'ar' ? 'ltr' : 'rtl'}>{lang === 'ar' ? 'EN' : 'ع'}</span>
             </button>
           </div>
         </div>
-
-        {gpsError && (
-          <p
-            role="alert"
-            className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pb-2 text-xs font-bold text-[#A8382B]"
-          >
-            {gpsError}
-          </p>
-        )}
       </header>
 
       {/* Map first, full-bleed; everything below flows in one column. */}
@@ -941,13 +904,13 @@ export default function BlinkFarmsApp() {
       {/* Mobile Bottom Navigation Bar (original: Radar, Rotation, BlinkAI) */}
       <nav
         aria-label={d.mainNav}
-        className="md:hidden fixed bottom-0 inset-x-0 z-[2000] bg-[#FAF7F2]/95 backdrop-blur-2xl border-t border-[#384536]/10 px-6 py-2 pb-5 flex items-center justify-around shadow-2xl max-w-full overflow-hidden"
+        className="md:hidden fixed bottom-0 inset-x-0 z-[2000] bg-[#FAF7F2]/95 backdrop-blur-2xl border-t border-[#384536]/10 px-3 py-2 pb-5 flex items-stretch gap-1 shadow-2xl max-w-full overflow-hidden"
       >
         <button
           type="button"
           onClick={() => setActiveTab('radar')}
           aria-current={activeTab === 'radar' ? 'page' : undefined}
-          className={`flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-4 rounded-2xl transition-all active:scale-95 ${
+          className={`flex flex-1 min-w-0 min-h-11 flex-col items-center justify-center gap-1 text-[11px] font-bold py-1.5 px-2 rounded-2xl transition-all active:scale-95 ${
             activeTab === 'radar' ? 'text-[#384536] bg-[#384536]/10' : 'text-[#576855]'
           }`}
         >
@@ -959,7 +922,7 @@ export default function BlinkFarmsApp() {
           type="button"
           onClick={() => setActiveTab('rotation')}
           aria-current={activeTab === 'rotation' ? 'page' : undefined}
-          className={`flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-4 rounded-2xl transition-all active:scale-95 ${
+          className={`flex flex-1 min-w-0 min-h-11 flex-col items-center justify-center gap-1 text-[11px] font-bold py-1.5 px-2 rounded-2xl transition-all active:scale-95 ${
             activeTab === 'rotation' ? 'text-[#384536] bg-[#384536]/10' : 'text-[#576855]'
           }`}
         >
@@ -969,11 +932,11 @@ export default function BlinkFarmsApp() {
 
         <Link
           href="/chat"
-          className="flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-3 rounded-2xl transition-all active:scale-95 text-[#576855] hover:text-[#384536]"
+          className="flex flex-1 min-w-0 min-h-11 flex-col items-center justify-center gap-1 text-[11px] font-bold py-1.5 px-2 rounded-2xl transition-all active:scale-95 text-[#576855] hover:text-[#384536]"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/blink-ai-logo.png" alt="" className="w-5 h-5 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
-          <span>BlinkAI</span>
+          <span dir="ltr" className="[unicode-bidi:isolate]">BlinkAI</span>
         </Link>
       </nav>
 

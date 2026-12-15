@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import { SendIcon } from '@/components/Icons';
+import { GlobeIcon, MenuIcon, MicIcon, SendIcon, StopIcon, VolumeIcon, XIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import ToolExecutionBadge from '@/components/ToolExecutionBadge';
@@ -791,15 +791,15 @@ export default function DedicatedChatPage() {
               title={lang === 'ar' ? 'المحادثات والذاكرة' : 'Toggle Sidebar'}
               aria-label={lang === 'ar' ? 'المحادثات والذاكرة' : 'Toggle sidebar'}
             >
-              ☰
+              <MenuIcon className="w-5 h-5" />
             </button>
 
             <div className="flex items-center gap-2.5 flex-1 min-w-0">
-              <img src="/blink-ai-logo.png" alt="BlinkAI" className="w-8 h-8 rounded-full object-cover border border-[#384536]/30 shrink-0 shadow-sm" />
+              <img src="/blink-ai-logo.png" alt="" className="hidden sm:block w-8 h-8 rounded-full object-cover border border-[#384536]/30 shrink-0 shadow-sm" />
               <div className="flex-1 min-w-0">
-                <span className="text-sm font-black text-[#243023] block truncate">
+                <bdi className="text-sm font-black text-[#243023] block truncate">
                   {activeSession?.title || (lang === 'ar' ? 'المساعد' : 'Assistant')}
-                </span>
+                </bdi>
                 <span className="text-[10px] text-[#7E907C] font-semibold block truncate [unicode-bidi:isolate]">
                   {fieldSource === 'sample'
                     ? lang === 'ar' ? 'عينة · ' : 'Sample · '
@@ -817,9 +817,12 @@ export default function DedicatedChatPage() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={toggleLang}
-              className="inline-flex items-center min-h-[44px] text-xs font-bold px-3 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] active:scale-95 transition-all"
+              aria-label={lang === 'ar' ? 'Switch to English' : 'التبديل للعربية'}
+              title={lang === 'ar' ? 'English' : 'عربي'}
+              className="inline-flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] text-xs font-bold px-2.5 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] active:scale-95 transition-all"
             >
-              {lang === 'ar' ? 'English' : 'عربي'}
+              <GlobeIcon className="w-4 h-4" />
+              <span dir={lang === 'ar' ? 'ltr' : 'rtl'}>{lang === 'ar' ? 'EN' : 'ع'}</span>
             </button>
             <Link
               href="/dashboard"
@@ -827,7 +830,7 @@ export default function DedicatedChatPage() {
               title={lang === 'ar' ? 'الرجوع للرادار' : 'Back to Radar'}
               aria-label={lang === 'ar' ? 'الرجوع للرادار' : 'Back to Radar'}
             >
-              <span aria-hidden="true">✕</span>
+              <XIcon className="w-5 h-5" />
             </Link>
           </div>
         </header>
@@ -1039,10 +1042,11 @@ export default function DedicatedChatPage() {
             <button
               type="button"
               onClick={() => setIsVoiceOverlayOpen(true)}
-              className="h-11 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] border border-[#384536]/15 text-xs lg:text-sm font-black flex items-center gap-1.5 lg:gap-2 shadow-xs transition-all active:scale-95 shrink-0"
+              className="h-11 w-11 sm:w-auto lg:h-12 px-0 sm:px-3.5 lg:px-5 rounded-2xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] border border-[#384536]/15 text-xs lg:text-sm font-black flex items-center justify-center gap-1.5 lg:gap-2 shadow-xs transition-all active:scale-95 shrink-0"
               title={lang === 'ar' ? 'محادثة صوتية بالضغط والتحدث (تسجيل دفعة واحدة)' : 'Push-to-talk voice chat (batch recording)'}
+              aria-label={lang === 'ar' ? 'محادثة صوتية' : 'Voice chat'}
             >
-              <span aria-hidden="true">🎙️</span>
+              <VolumeIcon className="w-5 h-5" />
               <span className="hidden sm:inline">{lang === 'ar' ? 'صوت' : 'Voice'}</span>
             </button>
 
@@ -1056,8 +1060,9 @@ export default function DedicatedChatPage() {
                   : 'bg-[#EDE6D9] text-[#384536] border-[#384536]/15 hover:bg-[#E3D9C9] shadow-xs'
               }`}
               title={isDictating ? (lang === 'ar' ? 'إيقاف التسجيل' : 'Stop Dictation') : (lang === 'ar' ? 'إملاء صوتي بالميكروفون' : 'Voice Dictation')}
+              aria-label={isDictating ? (lang === 'ar' ? 'إيقاف الإملاء' : 'Stop dictation') : (lang === 'ar' ? 'إملاء صوتي' : 'Voice dictation')}
             >
-              <span aria-hidden="true">{isDictating ? '⏹️' : '🎙️'}</span>
+              {isDictating ? <StopIcon className="w-5 h-5" /> : <MicIcon className="w-5 h-5" />}
             </button>
 
             {/* 3. Text Input Box */}

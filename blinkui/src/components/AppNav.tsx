@@ -12,6 +12,7 @@ import { useRouter } from 'next/navigation';
 import type { Language } from '@/lib/types';
 import { readAuthProfile, readLang, writeLang, type AuthProfile } from '@/lib/flow';
 import {
+  GlobeIcon,
   LayersIcon,
   LightningIcon,
   MessageCircleIcon,
@@ -74,7 +75,7 @@ export function MobileNav({
             className="bf-bottom-nav-item"
           >
             {BOTTOM_ICONS[s]}
-            <span>{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
+            <span className="bf-bottom-nav-label">{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
           </button>
         ) : (
           <Link
@@ -84,7 +85,7 @@ export function MobileNav({
             className="bf-bottom-nav-item"
           >
             {BOTTOM_ICONS[s]}
-            <span>{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
+            <span className="bf-bottom-nav-label">{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
           </Link>
         )
       )}
@@ -108,7 +109,7 @@ export function AppHeader({
         <Link href="/dashboard" className="bf-brand" aria-label="BlinkFarms">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" width={36} height={36} />
-          <span className="bf-brand-name">BlinkFarms</span>
+          <span className="bf-brand-name" dir="ltr">BlinkFarms</span>
         </Link>
         {/* Desktop/tablet segmented pill nav, as in the original header */}
         <nav
@@ -127,8 +128,15 @@ export function AppHeader({
             </Link>
           ))}
         </nav>
-        <button type="button" onClick={onToggleLang} className="bf-lang-btn">
-          {ar ? 'English' : 'عربي'}
+        <button
+          type="button"
+          onClick={onToggleLang}
+          className="bf-lang-btn"
+          aria-label={ar ? 'Switch to English' : 'التبديل للعربية'}
+          title={ar ? 'English' : 'عربي'}
+        >
+          <GlobeIcon className="w-4 h-4" size={16} />
+          <span dir={ar ? 'ltr' : 'rtl'}>{ar ? 'EN' : 'ع'}</span>
         </button>
       </div>
     </header>

@@ -647,7 +647,11 @@ a.bf-chip:hover {
 .bf-brand img {
   width: 32px; /* w-8 */
   height: 32px;
-  object-fit: contain;
+  /* logo.png is an opaque dark square; crop it to a circle so it reads
+     as an emblem on cream, not a black box. Logo itself unchanged. */
+  object-fit: cover;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--forest-ink-10);
   flex-shrink: 0;
   filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.05));
   transition: transform 0.15s ease;
@@ -665,6 +669,7 @@ a.bf-chip:hover {
   }
 }
 .bf-brand-name {
+  unicode-bidi: isolate;
   font-size: 0.875rem; /* text-sm, sm:text-base */
   font-weight: 800;
   letter-spacing: -0.025em;
@@ -701,6 +706,7 @@ a.bf-chip:hover {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  min-height: var(--bf-touch);
   padding: 0.375rem 0.75rem; /* px-3 py-1.5 */
   border-radius: var(--bf-radius-sm);
   color: var(--text-secondary);
@@ -729,8 +735,10 @@ a.bf-chip:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.25rem;
   min-height: var(--bf-touch);
-  padding: 0.375rem 0.75rem;
+  min-width: var(--bf-touch);
+  padding: 0.375rem 0.625rem;
   border-radius: var(--bf-radius);
   background: var(--forest-ruin);
   color: var(--cream-on-forest);
@@ -766,10 +774,14 @@ a.bf-chip:hover {
 }
 .bf-bottom-nav-item {
   display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--bf-touch);
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 0.25rem;
-  padding: 0.375rem 0.625rem;
+  padding: 0.375rem 0.25rem;
   border-radius: var(--bf-radius);
   font-size: 11px;
   line-height: 1rem;
@@ -781,6 +793,12 @@ a.bf-chip:hover {
   cursor: pointer;
   font-family: inherit;
   transition: all 0.15s ease;
+}
+.bf-bottom-nav-label {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bf-bottom-nav-item:active {
   transform: scale(0.95);
