@@ -692,8 +692,8 @@ export function simulateRotationStrategies(
     },
     {
       code: 'local_fallback',
-      messageAr: 'محاكاة محلية تقريبية في المتصفح لعدم توفر محرك Python؛ ليست نتائج Python ولا نموذجًا معايرًا ميدانيًا.',
-      messageEn: 'Approximate local browser simulation because the Python engine is unavailable; not Python output and not field-calibrated.',
+      messageAr: 'محاكاة محلية تقريبية في المتصفح لعدم توفر المحرك؛ ليست نتائج محرك ولا نموذجًا معايرًا ميدانيًا.',
+      messageEn: 'Approximate local browser simulation because the engine is unavailable; not engine output and not field-calibrated.',
     },
     {
       code: 'catalog_uncalibrated',
@@ -749,8 +749,8 @@ export function simulateRotationStrategies(
       soilHealthIndexScore: ev.soilHealthIndexScore,
       topsisCloseness: scores[idx],
       biodrillingRemediated: ev.biodrillingRemediated,
-      evidenceSummaryAr: 'محاكاة محلية تقريبية في المتصفح (محرك Python غير متاح) بمدخلات كتالوج غير معايرة؛ ليست تحققًا ميدانيًا.',
-      evidenceSummaryEn: 'Approximate local browser simulation (Python engine unavailable) from uncalibrated catalog inputs; not field validation.',
+      evidenceSummaryAr: 'محاكاة محلية تقريبية في المتصفح (المحرك غير متاح) بمدخلات كتالوج غير معايرة؛ ليست تحققًا ميدانيًا.',
+      evidenceSummaryEn: 'Approximate local browser simulation (engine unavailable) from uncalibrated catalog inputs; not field validation.',
       risksAndGapsAr: [...generationWarnings, ...ev.warnings].map((w) => w.messageAr).join(' ')
         || 'لا تحذيرات جدوى؛ تبقى محاكاة محلية غير معايرة.',
       risksAndGapsEn: [...generationWarnings, ...ev.warnings].map((w) => w.messageEn).join(' ')

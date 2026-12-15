@@ -5,12 +5,13 @@
 // samples. Empty / corrupt states are explicit; samples never masquerade
 // as official boundaries or measurements.
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { DEMO_FIELDS, calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
 import {
   FIELD_CROPS,
+  fieldCropLabel,
   parseFieldCrop,
   parsePlantingDate,
   readCustomField,
@@ -60,6 +61,19 @@ export default function FieldsPage() {
   const [cropDraft, setCropDraft] = useState('');
   const [dateDraft, setDateDraft] = useState('');
   const [cropSaved, setCropSaved] = useState(false);
+  // Search/sort for many fields (r12): name+crop search, recent/name/area.
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<'recent' | 'name' | 'area'>('recent');
+  // Actionable notice (r12): success feedback + undo for delete. Undo
+  // recreates the field record from its snapshot; conversations/plans
+  // that were unlinked stay unlinked and the notice says so.
+  const [notice, setNotice] = useState<{ msg: string; undo?: AccountField } | null>(null);
+  const noticeTimer = useRef<number | null>(null);
+  const showNotice = (msg: string, undo?: AccountField) => {
+    setNotice({ msg, undo });
+    if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), undo ? 15000 : 5000);
+  };
   // Area display unit: account setting, device copy as fallback.
   const areaUnit = useAreaUnit();
 
@@ -151,6 +165,7 @@ export default function FieldsPage() {
     saveCustomFieldCrop(cropId, plantingDate);
     setCustom(readCustomField());
     setCropSaved(true);
+    showNotice(ar ? 'اتحفظ المحصول وتاريخ الزراعة.' : 'Crop and planting date saved.');
   };
 
   // Full delete: server first (conversations/plans unlinked, retained),
@@ -172,6 +187,9 @@ export default function FieldsPage() {
           : readCustomField());
       setSelected(readSelectedPresetId());
       setConfirmDelete(null);
+      showNotice(
+        ar ? `اتحذف «${field.name}».` : `"${field.name}" deleted.`,
+        field);
     } catch {
       setDeleteError(
         ar
@@ -221,6 +239,61 @@ export default function FieldsPage() {
     setDeleting(false);
   };
 
+  const undoDelete = async (field: AccountField) => {
+    setNotice(null);
+    const { status, data } = await accountApi.createField({
+      name: field.name,
+      latitude: field.latitude,
+      longitude: field.longitude,
+      polygon: field.polygon,
+      wizard: field.wizard ?? undefined,
+    });
+    if ((status === 200 || status === 201) && data.field) {
+      setAccountFields((prev) => [data.field!, ...(prev ?? [])]);
+      showNotice(
+        ar
+          ? `رجع «${field.name}». المحادثات والخطط فضلت من غير ربط بالحقل.`
+          : `"${field.name}" restored. Conversations and plans stay unlinked.`);
+    } else {
+      showNotice(
+        ar ? `ما رجعش «${field.name}» — جرّب تاني من حقل جديد.` : `Could not restore "${field.name}".`);
+    }
+  };
+
+  const fieldCrop = (f: AccountField): string | null => {
+    const w = f.wizard && typeof f.wizard === 'object'
+      ? (f.wizard as { currentCropId?: unknown; plantingDate?: unknown })
+      : null;
+    return w && typeof w.currentCropId === 'string'
+      ? fieldCropLabel(w.currentCropId, ar)
+      : null;
+  };
+  const fieldPlanting = (f: AccountField): string | null => {
+    const w = f.wizard && typeof f.wizard === 'object'
+      ? (f.wizard as { plantingDate?: unknown })
+      : null;
+    return w && typeof w.plantingDate === 'string' ? fmtDate(w.plantingDate) : null;
+  };
+  const fieldArea = (f: AccountField): number | null => {
+    const polygon = Array.isArray(f.polygon) ? (f.polygon as LatLon[]) : null;
+    return polygon && polygon.length >= 3
+      ? calculatePolygonAreaFeddan(polygon)
+      : f.areaFeddan;
+  };
+  // Plain derivation, not a hook: this sits after the ready-gate return.
+  const visibleFields = (() => {
+    const list = [...(accountFields ?? [])];
+    const q = query.trim().toLowerCase();
+    const filtered = q
+      ? list.filter((f) =>
+          f.name.toLowerCase().includes(q) ||
+          (fieldCrop(f) ?? '').toLowerCase().includes(q))
+      : list;
+    if (sort === 'name') filtered.sort((a, b) => a.name.localeCompare(b.name, ar ? 'ar' : 'en'));
+    if (sort === 'area') filtered.sort((a, b) => (fieldArea(b) ?? 0) - (fieldArea(a) ?? 0));
+    return filtered;
+  })();
+
   const deleteConfirmText = (name: string) =>
     ar
       ? `حذف «${name}» نهائيًا؟ المحادثات والخطط هتفضل من غير حقل.`
@@ -247,6 +320,33 @@ export default function FieldsPage() {
             {ar ? 'حقل جديد' : 'New field'}
           </Link>
         </div>
+
+        {notice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-[#384536] px-4 py-3 text-[#FAF7F2] shadow-sm"
+          >
+            <p className="text-xs font-bold min-w-0 flex-1"><bdi>{notice.msg}</bdi></p>
+            {notice.undo && (
+              <button
+                type="button"
+                className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#FAF7F2] text-[#243023] text-xs font-black active:scale-95 transition-all shrink-0"
+                onClick={() => { void undoDelete(notice.undo!); }}
+              >
+                {ar ? 'تراجع' : 'Undo'}
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={ar ? 'اقفل الإشعار' : 'Dismiss notice'}
+              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-2xl text-[#FAF7F2] text-sm font-black active:scale-95 transition-all shrink-0"
+              onClick={() => setNotice(null)}
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         <section aria-labelledby="mine" className="mt-6">
           <h2 id="mine" className="text-sm font-black">{ar ? 'حقلّي المرسوم' : 'My drawn field'}</h2>
@@ -299,9 +399,9 @@ export default function FieldsPage() {
                   <span className="text-sm font-bold text-[#576855]">{areaUnitLabel(areaUnit, ar)}</span>
                 </p>
               </div>
-              <p className="text-[11px] text-[#7E907C] font-medium mt-2 leading-relaxed">
-                {selected === 'custom' ? (ar ? 'الحالي · ' : 'Current · ') : ''}
-                <span dir="ltr" className="[unicode-bidi:isolate]">Esri</span>
+              <p className="text-[11px] text-[#576855] font-medium mt-2 leading-relaxed">
+                {selected === 'custom' ? (ar ? 'الحالي على الجهاز · ' : 'Current on this device · ') : ''}
+                {ar ? 'حدود مرسومة' : 'Drawn boundary'}
                 {' · '}
                 <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{custom.field.polygon.length}</span>{' '}
                 {ar ? 'نقطة' : 'points'}
@@ -318,7 +418,7 @@ export default function FieldsPage() {
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <select
                   aria-label={ar ? 'المحصول الحالي' : 'Current crop'}
-                  className="min-h-[44px] min-w-0 flex-1 rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none sm:max-w-[260px]"
+                  className="min-h-[44px] min-w-0 flex-1 rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E] sm:max-w-[260px] basis-[180px]"
                   value={cropDraft}
                   onChange={(e) => { setCropDraft(e.target.value); setCropSaved(false); }}
                 >
@@ -329,9 +429,10 @@ export default function FieldsPage() {
                 </select>
                 <input
                   type="date"
+                  lang={ar ? 'ar-EG' : 'en-GB'}
                   aria-label={ar ? 'تاريخ الزراعة' : 'Planting date'}
                   title={ar ? 'تاريخ الزراعة' : 'Planting date'}
-                  className="min-h-[44px] w-[150px] rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none"
+                  className="min-h-[44px] w-[150px] rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E]"
                   value={dateDraft}
                   max={new Date().toISOString().slice(0, 10)}
                   onChange={(e) => { setDateDraft(e.target.value); setCropSaved(false); }}
@@ -382,27 +483,84 @@ export default function FieldsPage() {
           <section aria-labelledby="account-fields" className="mt-8">
             <h2 id="account-fields" className="text-sm font-black">
               {ar ? 'حقول حسابك' : 'Your account fields'}
+              <span className="text-xs font-bold text-[#576855]">
+                {' · '}
+                <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{accountFields.length}</span>
+              </span>
             </h2>
+            {accountFields.length > 3 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={ar ? 'ابحث بالاسم أو المحصول…' : 'Search by name or crop…'}
+                  aria-label={ar ? 'ابحث في حقولك' : 'Search your fields'}
+                  className="min-h-[44px] min-w-0 flex-1 basis-[200px] rounded-2xl border border-[#384536]/10 bg-white px-4 text-sm font-bold text-[#243023] placeholder:text-[#576855] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E]"
+                />
+                <select
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as typeof sort)}
+                  aria-label={ar ? 'رتّب الحقول' : 'Sort fields'}
+                  className="min-h-[44px] rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E]"
+                >
+                  <option value="recent">{ar ? 'الأحدث' : 'Newest'}</option>
+                  <option value="name">{ar ? 'الاسم' : 'Name'}</option>
+                  <option value="area">{ar ? 'المساحة' : 'Area'}</option>
+                </select>
+              </div>
+            )}
+            <p className="sr-only" role="status" aria-live="polite">
+              {ar
+                ? `ظاهر ${visibleFields.length} من ${accountFields.length} حقل`
+                : `Showing ${visibleFields.length} of ${accountFields.length} fields`}
+            </p>
+            {visibleFields.length === 0 ? (
+              <div className="mt-3 border-t border-[#384536]/10 pt-4">
+                <p className="font-black">{ar ? 'لا حقل مطابق لبحثك' : 'No field matches your search'}</p>
+                <button
+                  type="button"
+                  className="mt-3 inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] text-xs font-bold active:scale-95 transition-all"
+                  onClick={() => setQuery('')}
+                >
+                  {ar ? 'امسح البحث' : 'Clear search'}
+                </button>
+              </div>
+            ) : (
             <ul className="mt-2 divide-y divide-[#384536]/10">
-              {accountFields.map((f) => {
-                const polygon = Array.isArray(f.polygon) ? (f.polygon as LatLon[]) : null;
-                const area =
-                  polygon && polygon.length >= 3
-                    ? calculatePolygonAreaFeddan(polygon)
-                    : f.areaFeddan;
+              {visibleFields.map((f) => {
+                const area = fieldArea(f);
                 const current = isCurrentAccountField(f);
+                const crop = fieldCrop(f);
+                const planting = fieldPlanting(f);
                 return (
-                  <li key={f.id} className="py-4 flex items-center gap-4 min-w-0">
+                  <li
+                    key={f.id}
+                    aria-current={current ? 'true' : undefined}
+                    className={`py-4 flex items-center gap-4 min-w-0 rounded-2xl px-3 -mx-3 ${current ? 'bg-[#EDE6D9]/70 ring-1 ring-[#2F6E3E]/40' : ''}`}
+                  >
                     <div className="min-w-0 flex-1">
-                      <h3 className="font-black leading-snug">
+                      <h3 className="font-black leading-snug flex flex-wrap items-center gap-2">
                         <bdi>{f.name}</bdi>
                         {current && (
-                          <span className="text-xs font-black text-[#2F6E3E]">
-                            {' '}
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6E3E] px-2.5 py-1 text-[11px] font-black text-[#FAF7F2]">
+                            <CheckIcon className="w-3.5 h-3.5" size={14} />
                             {ar ? 'الحالي' : 'Current'}
                           </span>
                         )}
                       </h3>
+                      {(crop || planting) && (
+                        <p className="mt-1 text-xs font-bold text-[#576855]">
+                          {crop && <bdi>{crop}</bdi>}
+                          {crop && planting ? ' · ' : ''}
+                          {planting && (
+                            <>
+                              {ar ? 'زراعة ' : 'Planted '}
+                              <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{planting}</span>
+                            </>
+                          )}
+                        </p>
+                      )}
                       {area !== null && area !== undefined && (
                         <p className="mt-1 inline-flex items-baseline gap-1.5">
                           <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-2xl font-black text-[#2F6E3E]">
@@ -437,6 +595,7 @@ export default function FieldsPage() {
                         <button
                           type="button"
                           className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"
+                          aria-label={ar ? `افتح ${f.name}` : `Open ${f.name}`}
                           onClick={() => openAccountField(f)}
                         >
                           {ar ? 'افتح' : 'Open'}
@@ -455,6 +614,7 @@ export default function FieldsPage() {
                 );
               })}
             </ul>
+            )}
             {confirmDelete && confirmDelete !== 'device' && (
               <p className="mt-2 text-xs font-bold text-[#A8382B]" role="alert">
                 {deleteConfirmText(
@@ -470,8 +630,19 @@ export default function FieldsPage() {
           </p>
         )}
 
-        <section aria-labelledby="samples" className="mt-8">
-          <h2 id="samples" className="text-sm font-black">{ar ? 'عينات' : 'Samples'}</h2>
+        <details
+          className="mt-8 group"
+          open={!accountFields || accountFields.length === 0}
+        >
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 text-sm font-black [&::-webkit-details-marker]:hidden">
+            <span id="samples">{ar ? 'عينات للتجربة' : 'Samples to try'}</span>
+            <span className="text-xs font-bold text-[#576855] group-open:hidden">
+              {ar ? 'اظهرها' : 'Show'}
+            </span>
+            <span className="text-xs font-bold text-[#576855] hidden group-open:inline">
+              {ar ? 'اخفيها' : 'Hide'}
+            </span>
+          </summary>
           <p className="mt-1 text-xs font-bold text-[#576855]">
             {ar ? 'يدوية للتجربة — المحصول والتربة افتراض عينة، مش رسمي.' : 'Hand-drawn for trying — crop and soil are sample assumptions, not official.'}
           </p>
@@ -484,9 +655,9 @@ export default function FieldsPage() {
                 <div className="min-w-0 flex-1">
                   <h3 className="font-black leading-snug">
                     <bdi>{shortSample(ar ? f.nameAr : f.nameEn)}</bdi>{' '}
-                    <span className="text-xs font-black text-[#B87314]">{ar ? 'عينة' : 'Sample'}</span>
+                    <span className="text-xs font-black text-[#8A5A10]">{ar ? 'عينة' : 'Sample'}</span>
                   </h3>
-                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#7E907C] font-bold mt-1.5">
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#576855] font-bold mt-1.5">
                     <span className="inline-flex items-center gap-1">
                       <LeafIcon className="w-3.5 h-3.5 shrink-0" size={14} />
                       <bdi>{shortSample(ar ? f.cropNameAr : f.cropNameEn)}</bdi>
@@ -525,7 +696,7 @@ export default function FieldsPage() {
               </li>
             ))}
           </ul>
-        </section>
+        </details>
       </main>
       <MobileNav active="fields" lang={lang} />
     </div>

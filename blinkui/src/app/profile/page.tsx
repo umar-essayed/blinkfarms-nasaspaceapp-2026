@@ -133,7 +133,7 @@ export default function ProfilePage() {
 
   const [load, setLoad] = useState<LoadState>({ kind: 'loading' });
   const [open, setOpen] = useState<Record<string, boolean>>({
-    account: true,
+    account: false,
     prefs: true,
     usage: false,
     memory: false,
@@ -636,7 +636,7 @@ export default function ProfilePage() {
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <select
         aria-label={ar ? 'المحصول الحالي' : 'Current crop'}
-        className="min-h-[44px] min-w-0 flex-1 rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none sm:max-w-[240px]"
+        className="min-h-[44px] min-w-0 flex-1 rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E] sm:max-w-[240px]"
         value={cropDraft}
         onChange={(e) => setCropDraft(e.target.value)}
       >
@@ -649,7 +649,7 @@ export default function ProfilePage() {
         type="date"
         aria-label={ar ? 'تاريخ الزراعة' : 'Planting date'}
         title={ar ? 'تاريخ الزراعة' : 'Planting date'}
-        className="min-h-[44px] w-[150px] rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none"
+        className="min-h-[44px] w-[150px] rounded-2xl border border-[#384536]/10 bg-white px-3 text-sm font-bold text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E]"
         value={dateDraft}
         max={new Date().toISOString().slice(0, 10)}
         onChange={(e) => setDateDraft(e.target.value)}
@@ -692,7 +692,7 @@ export default function ProfilePage() {
             <span className="w-11 h-11 rounded-2xl bg-[#384536] text-[#FAF7F2] flex items-center justify-center shrink-0">
               <UserIcon className="w-5 h-5" size={20} />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1 className="text-2xl sm:text-3xl font-black tracking-tight truncate">
                 <bdi>{user?.name || profile?.name || (ar ? 'حسابي' : 'My account')}</bdi>
               </h1>
@@ -702,6 +702,13 @@ export default function ProfilePage() {
                 </p>
               )}
             </div>
+            <button
+              type="button"
+              onClick={() => { void logout(); }}
+              className="inline-flex shrink-0 items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
+            >
+              {ar ? 'تسجيل الخروج' : 'Log out'}
+            </button>
           </div>
 
           {notice && (
@@ -738,7 +745,8 @@ export default function ProfilePage() {
 
           {/* 1) Account */}
           <section className="mt-4 border-t border-[#384536]/10" aria-label={ar ? 'الحساب' : 'Account'}>
-            {sectionHead('account', <UserIcon className="w-5 h-5" size={20} />, ar ? 'الحساب' : 'Account')}
+            {sectionHead('account', <UserIcon className="w-5 h-5" size={20} />, ar ? 'الحساب' : 'Account',
+              ar ? 'الاسم وكلمة السر' : 'Name & password')}
             {open.account && (
               <div className="pb-5 space-y-4">
                 {user ? (

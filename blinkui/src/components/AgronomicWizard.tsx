@@ -124,6 +124,46 @@ export default function AgronomicWizard({
   const [stepError, setStepError] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<SubmitState>('idle');
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const draftKey = `blinkfarms_wizard_draft:${fieldName || 'field'}:${lat ?? ''},${lon ?? ''}`;
+  const draftLoadedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (draftLoadedRef.current) return;
+    draftLoadedRef.current = true;
+    if (initialAnswers) return; // saved answers win over a stale draft
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return;
+      const d = JSON.parse(raw) as Record<string, unknown>;
+      const str = (v: unknown) => (typeof v === 'string' ? v : '');
+      if (str(d.cropCategory)) setCropCategory(str(d.cropCategory));
+      if (str(d.primaryPriority)) setPrimaryPriority(str(d.primaryPriority) as Priority);
+      if (str(d.previousCrop)) setPreviousCrop(str(d.previousCrop));
+      if (str(d.soilType)) setSoilType(str(d.soilType));
+      if (str(d.irrigationType)) setIrrigationType(str(d.irrigationType));
+      if (str(d.subsoilIssue)) setSubsoilIssue(str(d.subsoilIssue));
+      if (str(d.marketTarget)) setMarketTarget(str(d.marketTarget) as 'local' | 'export');
+      const step = typeof d.step === 'number' ? Math.min(TOTAL_STEPS, Math.max(1, d.step)) : 1;
+      if (step > 1) setCurrentStep(step);
+      setDraftRestored(true);
+    } catch { /* corrupt draft: start clean */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  React.useEffect(() => {
+    if (!draftLoadedRef.current || submitState === 'done') return;
+    const hasAny = cropCategory || primaryPriority || previousCrop || soilType ||
+      irrigationType || subsoilIssue || marketTarget;
+    try {
+      if (!hasAny && currentStep === 1) localStorage.removeItem(draftKey);
+      else {
+        localStorage.setItem(draftKey, JSON.stringify({
+          cropCategory, primaryPriority, previousCrop, soilType,
+          irrigationType, subsoilIssue, marketTarget, step: currentStep,
+        }));
+      }
+    } catch { /* storage unavailable */ }
+  }, [cropCategory, primaryPriority, previousCrop, soilType, irrigationType,
+      subsoilIssue, marketTarget, currentStep, draftKey, submitState]);
 
   const coordsValid = lat !== undefined && lon !== undefined && isValidCoordinate(lat, lon);
   const parsedAreaInput = areaInput.trim() === '' ? NaN : Number(areaInput);
@@ -236,6 +276,7 @@ export default function AgronomicWizard({
     setStepError(null);
     try {
       await onComplete(answers, PRIORITY_WEIGHTS[primaryPriority], memoryUpdates);
+      try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
       setSubmitState('done');
     } catch (err) {
       // Failure is shown as failure. Answers stay editable; nothing is
@@ -311,6 +352,31 @@ export default function AgronomicWizard({
           />
         </div>
 
+        <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] font-bold" aria-label={ar ? 'خطوات الإعداد' : 'Setup steps'}>
+          {(ar
+            ? ['المحصول', 'الهدف', 'السابق', 'الري والتربة', 'المساحة']
+            : ['Crop', 'Goal', 'Previous', 'Water & soil', 'Area']
+          ).map((label, i) => (
+            <li
+              key={label}
+              aria-current={currentStep === i + 1 ? 'step' : undefined}
+              className={currentStep === i + 1
+                ? 'rounded-full bg-[#384536] px-2.5 py-1 text-[#FAF7F2]'
+                : currentStep > i + 1
+                  ? 'rounded-full bg-[#2F6E3E]/15 px-2.5 py-1 text-[#2F6E3E]'
+                  : 'rounded-full bg-[#EFDFC8]/60 px-2.5 py-1 text-[#576855]'}
+            >
+              {label}
+            </li>
+          ))}
+        </ol>
+        {draftRestored && (
+          <p role="status" className="px-1 text-[11px] font-bold text-[#2F6E3E]">
+            {ar
+              ? 'رجعنا لإجاباتك المحفوظة على الجهاز — كمّل من حيث وقفت.'
+              : 'Your saved answers on this device are back — continue where you left off.'}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-[#576855]">
           <span className="font-black text-[#243023] min-w-0 max-w-full truncate">
             <bdi>{fieldName || (ar ? 'حقل' : 'Field')}</bdi>
