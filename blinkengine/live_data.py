@@ -673,12 +673,21 @@ def _ndvi_from_dn(red_asset, nir_asset, red_dn, nir_dn, boa_applied):
 
 def _polygon_ndvi_stats(source: str, pts: List[Tuple[float, float]], assets,
                         boa_applied: bool, timeout: float,
-                        opener) -> Tuple[Dict[str, Any], int]:
-    """Sample the scene COGs inside the polygon; returns (stats, attempts)."""
+                        opener, max_samples: int = MAX_POLYGON_SAMPLES,
+                        ) -> Tuple[Dict[str, Any], int]:
+    """Sample the scene COGs inside the polygon; returns (stats, attempts).
+
+    `max_samples` bounds the grid (default the single-scene 25); the NDVI
+    time series (ndvi_series.py) declares a smaller per-scene grid so a
+    12-scene season stays inside a bounded upstream read budget.
+    """
+    if not 1 <= int(max_samples) <= MAX_POLYGON_SAMPLES:
+        raise ValueError(f"max_samples must be between 1 and {MAX_POLYGON_SAMPLES}")
     red_asset = assets.get("red") or {}
     nir_asset = assets.get("nir") or assets.get("nir08") or {}
     scl_asset = assets.get("scl") or {}
-    samples, spacing_m = polygon_sample_points(pts, pixel_m=_PIXEL_M[source])
+    samples, spacing_m = polygon_sample_points(
+        pts, max_samples=int(max_samples), pixel_m=_PIXEL_M[source])
     stats: Dict[str, Any] = {
         "method": "grid sample points inside polygon, per-sample COG pixel "
                   "NDVI (sample mean, not full-raster zonal statistics)",

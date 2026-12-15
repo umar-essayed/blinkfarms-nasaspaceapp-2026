@@ -68,6 +68,7 @@ from field_memory_store import GLOBAL_FIELD_MEMORY_STORE
 from audit_logger import sanitize_id, resolve_run_dir
 from live_data import (SOURCE_REGISTRY, fetch_live_bundle, fetch_source,
                        fetch_stac_scene, validate_polygon as _validate_field_polygon)
+from ndvi_series import fetch_ndvi_series
 from live_inputs import collect_live_inputs
 from live_engine import compute_live_recommendations
 from agronomy import (
@@ -1634,6 +1635,38 @@ def live_data_bundle_post_endpoint(req: LiveDataRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"success": True, **bundle}
+
+
+class NdviSeriesRequest(StrictModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    polygon_boundary: Optional[List[List[float]]] = Field(None, max_length=500)
+    days_back: int = Field(180, ge=30, le=365)
+    max_cloud_cover: float = Field(30.0, ge=0.0, le=80.0)
+    max_points: int = Field(12, ge=4, le=16)
+
+    @field_validator("polygon_boundary")
+    @classmethod
+    def _polygon_valid(cls, value):
+        if value is not None:
+            _validate_field_polygon(value)  # >=3 pts, area, span bounds
+        return value
+
+
+@app.post("/api/v1/ndvi-series", dependencies=[Depends(verify_api_authorization)])
+def ndvi_series_endpoint(req: NdviSeriesRequest):
+    """Season NDVI series: one real scene value per date (polygon sample
+    mean or labelled point), cloud-excluded dates announced, failed dates
+    carry reasons, no interpolation. Auth required: it spends upstream
+    catalogue + COG-read quota (bounded, cached 6 h when complete)."""
+    try:
+        result = fetch_ndvi_series(
+            req.lat, req.lon, polygon=req.polygon_boundary,
+            days_back=req.days_back, max_cloud_cover=req.max_cloud_cover,
+            max_points=req.max_points)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"success": result["status"] != "unavailable", **result}
 
 
 @app.get("/api/v1/live-data/{source}", dependencies=[Depends(verify_api_authorization)])
