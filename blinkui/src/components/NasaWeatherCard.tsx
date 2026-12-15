@@ -61,15 +61,15 @@ export default function NasaWeatherCard({
 
   if (loading) {
     return (
-      <div className="bf-card p-4 sm:p-5" role="status" aria-busy="true">
+      <div className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] p-4 sm:p-5" role="status" aria-busy="true">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-sm font-bold text-ink">{d.weatherTitle}</h3>
+          <h3 className="text-sm font-bold text-[#243023]">{d.weatherTitle}</h3>
           <ProvenanceBadge state="LOADING" lang={lang} />
         </div>
-        <p className="text-sm text-muted mt-2">{d.weatherLoading}</p>
+        <p className="text-sm text-[#576855] mt-2">{d.weatherLoading}</p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="bf-skeleton h-20" />
+            <div key={i} className="bg-[#EDE6D9] animate-pulse rounded-xl h-20" />
           ))}
         </div>
       </div>
@@ -78,17 +78,17 @@ export default function NasaWeatherCard({
 
   if (error || !obs) {
     return (
-      <div className="bf-card p-4 sm:p-5" role="alert">
+      <div className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] p-4 sm:p-5" role="alert">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-sm font-bold text-ink">{d.weatherTitle}</h3>
+          <h3 className="text-sm font-bold text-[#243023]">{d.weatherTitle}</h3>
           <ProvenanceBadge state="UNAVAILABLE" lang={lang} />
         </div>
-        <p className="text-sm font-bold text-clay mt-2">{d.weatherError}</p>
-        <p className="text-sm text-muted mt-1 leading-relaxed">{d.errorNote}</p>
+        <p className="text-sm font-bold text-[#A8382B] mt-2">{d.weatherError}</p>
+        <p className="text-sm text-[#576855] mt-1 leading-relaxed">{d.errorNote}</p>
         <button
           type="button"
           onClick={retry}
-          className="mt-3 px-4 py-2 rounded-[10px] bg-ink text-paper text-sm font-bold shadow-stamp-sm"
+          className="mt-3 px-4 py-2 rounded-xl bg-[#384536] text-[#FAF7F2] text-sm font-bold shadow-xs"
         >
           {d.retry}
         </button>
@@ -101,19 +101,19 @@ export default function NasaWeatherCard({
   const windKmH = obs.wind_speed_ms.value * 3.6;
 
   const cell = (label: string, value: string, sub?: string) => (
-    <div className="bf-panel p-3 min-w-0">
-      <div className="bf-label">{label}</div>
-      <div className="bf-num text-xl font-bold text-ink mt-1">{value}</div>
-      {sub && <div className="text-[11px] text-muted mt-0.5">{sub}</div>}
+    <div className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 p-3 min-w-0">
+      <div className="text-[11px] font-bold text-[#576855]">{label}</div>
+      <div className="[direction:ltr] [unicode-bidi:isolate] tabular-nums text-xl font-bold text-[#243023] mt-1">{value}</div>
+      {sub && <div className="text-[11px] text-[#576855] mt-0.5">{sub}</div>}
     </div>
   );
 
   return (
-    <div className="bf-card p-4 sm:p-5 space-y-3">
+    <div className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] p-4 sm:p-5 space-y-3">
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <div className="min-w-0">
-          <h3 className="text-sm font-bold text-ink">{d.weatherTitle}</h3>
-          <p className="text-[11px] text-muted bf-num mt-0.5">
+          <h3 className="text-sm font-bold text-[#243023]">{d.weatherTitle}</h3>
+          <p className="text-[11px] text-[#576855] [direction:ltr] [unicode-bidi:isolate] tabular-nums mt-0.5">
             {lat.toFixed(3)}°, {lon.toFixed(3)}° · {d.observationDate}: {obs.date}
           </p>
         </div>
@@ -129,7 +129,7 @@ export default function NasaWeatherCard({
             type="button"
             aria-expanded={showProvenance}
             onClick={() => setShowProvenance((v) => !v)}
-            className="text-[11px] font-bold text-canal underline underline-offset-2"
+            className="text-[11px] font-bold text-[#384536] underline underline-offset-2"
           >
             {showProvenance ? d.hideProvenance : d.showProvenance}
           </button>
@@ -137,7 +137,7 @@ export default function NasaWeatherCard({
       </div>
 
       {isEstimated && (
-        <p className="bf-panel border-wheat-fill/70 bg-wheat-soft/60 px-3 py-2 text-[12px] font-bold text-wheat" role="status">
+        <p className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 border-[#B87314]/70 bg-[#B87314]/10/60 px-3 py-2 text-[12px] font-bold text-[#B87314]" role="status">
           {d.weatherEstimated}
           {rec.limitations ? ` — ${rec.limitations}` : ''}
         </p>
@@ -162,27 +162,27 @@ export default function NasaWeatherCard({
         )}
       </div>
 
-      <p className="text-[11px] text-muted leading-relaxed">{d.weatherDelayedNote}</p>
+      <p className="text-[11px] text-[#576855] leading-relaxed">{d.weatherDelayedNote}</p>
 
       {showProvenance && (
-        <dl className="bf-panel p-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
+        <dl className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 p-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
           <div>
-            <dt className="bf-label">{d.source}</dt>
-            <dd className="text-ink font-medium">
+            <dt className="text-[11px] font-bold text-[#576855]">{d.source}</dt>
+            <dd className="text-[#243023] font-medium">
               {rec.source_name} — {rec.source_product}
             </dd>
           </div>
           <div>
-            <dt className="bf-label">{d.observationDate}</dt>
-            <dd className="text-ink font-medium bf-num">{rec.observation_time}</dd>
+            <dt className="text-[11px] font-bold text-[#576855]">{d.observationDate}</dt>
+            <dd className="text-[#243023] font-medium [direction:ltr] [unicode-bidi:isolate] tabular-nums">{rec.observation_time}</dd>
           </div>
           <div>
-            <dt className="bf-label">{d.retrievedAt}</dt>
-            <dd className="text-ink font-medium bf-num">{rec.retrieved_at}</dd>
+            <dt className="text-[11px] font-bold text-[#576855]">{d.retrievedAt}</dt>
+            <dd className="text-[#243023] font-medium [direction:ltr] [unicode-bidi:isolate] tabular-nums">{rec.retrieved_at}</dd>
           </div>
           <div>
-            <dt className="bf-label">{lang === 'ar' ? 'الطريقة والحدود' : 'Method & limits'}</dt>
-            <dd className="text-ink font-medium">
+            <dt className="text-[11px] font-bold text-[#576855]">{lang === 'ar' ? 'الطريقة والحدود' : 'Method & limits'}</dt>
+            <dd className="text-[#243023] font-medium">
               {rec.processing_method}
               {rec.limitations ? ` — ${rec.limitations}` : ''}
             </dd>

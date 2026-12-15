@@ -8,7 +8,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { isSupabaseConfigured, supabase } from '@/lib/supabaseClient';
+import { supabase } from '@/lib/supabaseClient';
 import { checkPythonEngineHealth } from '@/lib/pythonBridgeClient';
 import {
   clearCustomField,
@@ -119,21 +119,28 @@ export default function SettingsPage() {
     router.push('/');
   };
 
-  const section = 'rounded-[24px] border border-[#384536]/10 bg-white/80 p-5 sm:p-6 shadow-[0_8px_30px_rgba(56,69,54,0.06)] backdrop-blur space-y-4';
-  const h2 = 'font-bold text-base text-[#253024]';
+  // Original dashboard card: white rounded-3xl, soft shadow, cream inner rows.
+  const section =
+    'rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 shadow-[0_4px_24px_rgba(56,69,54,0.04)] space-y-4';
+  const h2 = 'text-sm font-black text-[#243023]';
+  const pill =
+    'inline-flex items-center justify-center px-4 py-2 rounded-2xl text-xs font-bold active:scale-95 transition-all';
+  const pillGhost = `${pill} bg-white hover:bg-[#EDE6D9] text-[#243023] border border-[#384536]/10 shadow-xs`;
+  const pillSoft = `${pill} bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] border border-[#384536]/10 shadow-sm`;
 
   return (
-    <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 md:pb-12">
+    <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
       <AppHeader active="settings" lang={lang} onToggleLang={toggleLang} />
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-8 space-y-5">
+      <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0">
+        <div className="max-w-3xl space-y-5">
         <div>
-          <h1 className="text-[28px] font-bold text-[#253024]">{ar ? 'الإعدادات' : 'Settings'}</h1>
-          <p className="mt-1 text-sm text-[#576855]">
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[#243023]">{ar ? 'الإعدادات' : 'Settings'}</h1>
+          <p className="mt-1 text-xs font-bold text-[#576855]">
             {ar ? 'كل حاجة هنا محفوظة على الجهاز ده حاليًا.' : 'Everything here is stored on this device for now.'}
           </p>
         </div>
 
-        {notice && <p className="rounded-[18px] bg-[#2F6E3E]/10 px-4 py-3 text-sm font-bold text-[#2F6E3E]" role="status">{notice}</p>}
+        {notice && <p className="rounded-2xl bg-[#EDE6D9]/60 border border-[#384536]/10 px-4 py-3 text-xs font-bold text-[#2F6E3E]" role="status">{notice}</p>}
 
         <section className={section} aria-labelledby="acc">
           <h2 id="acc" className={h2}>{ar ? 'الحساب' : 'Account'}</h2>
@@ -141,7 +148,16 @@ export default function SettingsPage() {
             {[
               [ar ? 'الاسم' : 'Name', profile?.name || (ar ? 'غير مسجل' : 'Not recorded')],
               [ar ? 'البريد' : 'Email', profile?.email || (ar ? 'غير مسجل' : 'Not recorded')],
-              [ar ? 'طريقة الدخول' : 'Sign-in method', profile?.authProvider === 'google' ? 'Google' : 'Supabase'],
+              [
+                ar ? 'طريقة الدخول' : 'Sign-in method',
+                profile?.authProvider === 'google'
+                  ? 'Google'
+                  : profile?.authProvider === 'supabase'
+                    ? 'Supabase'
+                    : ar
+                      ? 'بريد وكلمة سر (حساب BlinkFarms)'
+                      : 'Email & password (BlinkFarms account)',
+              ],
             ].map(([k, v]) => (
               <div key={k} className="py-3 flex items-baseline justify-between gap-3">
                 <dt className="text-[#576855] shrink-0">{k}</dt>
@@ -149,7 +165,7 @@ export default function SettingsPage() {
               </div>
             ))}
           </dl>
-          <button type="button" className="inline-flex min-h-[52px] items-center justify-center rounded-[14px] bg-[#A8382B]/10 px-6 text-sm font-bold text-[#A8382B] transition hover:bg-[#A8382B]/15 active:scale-95" onClick={logout}>
+          <button type="button" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all" onClick={logout}>
             {ar ? 'تسجيل الخروج' : 'Sign out'}
           </button>
         </section>
@@ -158,7 +174,7 @@ export default function SettingsPage() {
           <h2 id="pref" className={h2}>{ar ? 'التفضيلات والإعداد' : 'Preferences & setup'}</h2>
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <span className="text-sm font-bold">{ar ? 'اللغة' : 'Language'}</span>
-            <div className="flex gap-2" role="group" aria-label={ar ? 'اللغة' : 'Language'}>
+            <div className="flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold border border-[#384536]/10 shadow-sm" role="group" aria-label={ar ? 'اللغة' : 'Language'}>
               {(['ar', 'en'] as const).map((l) => (
                 <button
                   key={l}
@@ -166,7 +182,7 @@ export default function SettingsPage() {
                   aria-pressed={lang === l}
                   disabled={lang === l}
                   onClick={toggleLang}
-                  className={`inline-flex min-h-11 items-center justify-center rounded-full px-5 text-xs font-bold transition active:scale-95 ${lang === l ? 'bg-[#384536] text-[#F8F5EE] shadow-[0_8px_22px_rgba(56,69,54,0.20)]' : 'border border-[#384536]/10 bg-[#F8F5EE] text-[#384536] hover:bg-[#EFDFC8]/50'}`}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${lang === l ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
                 >
                   {l === 'ar' ? 'عربي' : 'English'}
                 </button>
@@ -175,7 +191,7 @@ export default function SettingsPage() {
           </div>
           <div>
             <span className="text-sm font-bold block mb-2">{ar ? 'هدفك الأساسي' : 'Your main goal'}</span>
-            <div className="flex gap-2 flex-wrap" role="radiogroup" aria-label={ar ? 'هدفك الأساسي' : 'Your main goal'}>
+            <div className="inline-flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold border border-[#384536]/10 shadow-sm flex-wrap" role="radiogroup" aria-label={ar ? 'هدفك الأساسي' : 'Your main goal'}>
               {(Object.keys(GOAL_LABELS) as UserGoal[]).map((g) => (
                 <button
                   key={g}
@@ -183,7 +199,7 @@ export default function SettingsPage() {
                   role="radio"
                   aria-checked={onboarding.goal === g}
                   onClick={() => setOnboarding(writeOnboarding({ ...onboarding, goal: g }))}
-                  className={`inline-flex min-h-11 items-center justify-center rounded-full px-5 text-xs font-bold transition active:scale-95 ${onboarding.goal === g ? 'bg-[#384536] text-[#F8F5EE] shadow-[0_8px_22px_rgba(56,69,54,0.20)]' : 'border border-[#384536]/10 bg-[#F8F5EE] text-[#384536] hover:bg-[#EFDFC8]/50'}`}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${onboarding.goal === g ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
                 >
                   {ar ? GOAL_LABELS[g][0] : GOAL_LABELS[g][1]}
                 </button>
@@ -198,7 +214,7 @@ export default function SettingsPage() {
               <span className="text-sm font-bold block">{ar ? 'التعريف الأولي' : 'Onboarding'}</span>
               <span className="text-xs text-[#576855] [unicode-bidi:isolate]">{onboardingLabel}</span>
             </div>
-            <Link href="/onboarding" className="inline-flex min-h-11 items-center justify-center rounded-full px-5 text-xs font-bold transition active:scale-95 border border-[#384536]/10 bg-[#EFDFC8]/60 text-[#384536] hover:bg-[#EFDFC8]">
+            <Link href="/onboarding" className={pillSoft}>
               {onboarding.status === 'done'
                 ? ar ? 'إعادة التعريف' : 'Redo onboarding'
                 : ar ? 'استكمل التعريف' : 'Resume onboarding'}
@@ -214,24 +230,46 @@ export default function SettingsPage() {
               {engine.kind === 'checking' ? (
                 <span className="text-xs font-bold text-[#576855]" role="status">{ar ? 'جاري الفحص…' : 'Checking…'}</span>
               ) : engine.kind === 'ok' ? (
-                <span className="text-xs font-bold text-[#2F6E3E] [unicode-bidi:isolate]">{ar ? `بيرد — اتفحص ${engine.at}` : `Responding — checked ${engine.at}`}</span>
+                <span className="text-xs font-bold text-[#2F6E3E]">
+                  {ar ? 'بيرد — اتفحص ' : 'Responding — checked '}
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{engine.at}</span>
+                </span>
               ) : (
                 <span className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-[#A8382B] [unicode-bidi:isolate]">{ar ? `مش بيرد — اتفحص ${engine.at}` : `Not responding — checked ${engine.at}`}</span>
-                  <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full px-5 text-xs font-bold transition active:scale-95 border border-[#384536]/10 bg-[#F8F5EE] text-[#384536] hover:bg-[#EFDFC8]/50" onClick={() => void checkEngine()}>
+                  <span className="text-xs font-bold text-[#A8382B]">
+                    {ar ? 'مش بيرد — اتفحص ' : 'Not responding — checked '}
+                    <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{engine.at}</span>
+                  </span>
+                  <button type="button" className={pillGhost} onClick={() => void checkEngine()}>
                     {ar ? 'افحص تاني' : 'Check again'}
                   </button>
                 </span>
               )}
             </li>
             {[
-              [ar ? 'دخول بالبريد (Supabase)' : 'Email sign-in (Supabase)', isSupabaseConfigured],
-              [ar ? 'دخول Google' : 'Google sign-in', googleConfigured],
-            ].map(([label, ok]) => (
+              // Email/password accounts are the working local auth; Supabase
+              // is not the sign-in path and must not be labelled as such.
+              [
+                ar ? 'دخول بالبريد وكلمة السر' : 'Email & password sign-in',
+                ar ? 'شغال (حساب BlinkFarms)' : 'Working (BlinkFarms account)',
+              ],
+              [
+                ar ? 'دخول Google' : 'Google sign-in',
+                googleConfigured
+                  ? ar ? 'مهيأ' : 'Configured'
+                  : ar ? 'غير مهيأ' : 'Not configured',
+              ],
+            ].map(([label, state]) => (
               <li key={label as string} className="py-3 flex items-center justify-between gap-3">
                 <span className="font-bold">{label as string}</span>
-                <span className={`text-xs font-bold ${ok ? 'text-[#2F6E3E]' : 'text-[#B87314]'}`}>
-                  {ok ? (ar ? 'مهيأ' : 'Configured') : ar ? 'غير مهيأ' : 'Not configured'}
+                <span
+                  className={`text-xs font-bold ${
+                    state === (ar ? 'غير مهيأ' : 'Not configured')
+                      ? 'text-[#B87314]'
+                      : 'text-[#2F6E3E]'
+                  }`}
+                >
+                  {state}
                 </span>
               </li>
             ))}
@@ -266,17 +304,17 @@ export default function SettingsPage() {
               </span>
               {confirmClear === id ? (
                 <span className="flex gap-2" role="alert">
-                  <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full px-5 text-xs font-bold transition active:scale-95 bg-[#A8382B] text-[#F8F5EE] shadow-[0_8px_22px_rgba(168,56,43,0.22)]" onClick={() => clearLocal(id as 'field' | 'chats' | 'notes')}>
+                  <button type="button" className={`${pill} bg-[#A8382B] hover:bg-[#8F2E23] text-[#FAF7F2] shadow-sm`} onClick={() => clearLocal(id as 'field' | 'chats' | 'notes')}>
                     {ar ? 'أيوه امسح' : 'Yes, clear'}
                   </button>
-                  <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-full px-5 text-xs font-bold transition active:scale-95 border border-[#384536]/10 bg-[#F8F5EE] text-[#384536] hover:bg-[#EFDFC8]/50" onClick={() => setConfirmClear(null)}>
+                  <button type="button" className={pillGhost} onClick={() => setConfirmClear(null)}>
                     {ar ? 'إلغاء' : 'Cancel'}
                   </button>
                 </span>
               ) : (
                 <button
                   type="button"
-                  className="inline-flex min-h-11 items-center justify-center rounded-full px-5 text-xs font-bold transition active:scale-95 border border-[#384536]/10 bg-[#F8F5EE] text-[#384536] hover:bg-[#EFDFC8]/50 disabled:opacity-40"
+                  className={`${pillGhost} disabled:opacity-40`}
                   disabled={!has}
                   onClick={() => setConfirmClear(id)}
                 >
@@ -296,6 +334,7 @@ export default function SettingsPage() {
             {ar ? 'حدود المنتج' : 'Product limits'}
           </Link>
         </p>
+        </div>
       </main>
       <MobileNav active="settings" lang={lang} />
     </div>

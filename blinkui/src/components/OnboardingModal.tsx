@@ -37,6 +37,15 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
     if (isOpen) setCurrentStep(0);
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const steps: Step[] = ar
@@ -109,9 +118,9 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
   const isLast = currentStep === steps.length - 1;
 
   return (
-    <div className="fixed inset-0 z-[3000] flex items-end justify-center bg-black/80 p-0 sm:items-center sm:p-4">
-      <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border-t border-black/10 bg-white shadow-2xl sm:rounded-3xl sm:border">
-        <div className="flex shrink-0 items-center justify-between border-b border-black/5 px-4 py-3 sm:px-5">
+    <div dir={ar ? 'rtl' : 'ltr'} className="fixed inset-0 z-[3000] flex items-end justify-center bg-[#1B241A]/80 p-0 sm:items-center sm:p-4">
+      <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border-t border-[#384536]/15 bg-[#FAF7F2] shadow-2xl sm:rounded-3xl sm:border">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#384536]/10 px-4 py-3 sm:px-5">
           <div className="flex items-center gap-1.5" aria-label={ar ? `خطوة ${currentStep + 1} من ${steps.length}` : `Step ${currentStep + 1} of ${steps.length}`}>
             {steps.map((_, idx) => (
               <button
@@ -122,14 +131,14 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
                 aria-current={idx === currentStep ? 'step' : undefined}
                 className="flex min-h-11 items-center px-0.5"
               >
-                <span className={`h-2 rounded-full transition-all duration-300 ${idx === currentStep ? 'w-6 bg-blue-600' : 'w-2 bg-neutral-200'}`} />
+                <span className={`h-2 rounded-full transition-all duration-300 ${idx === currentStep ? 'w-6 bg-[#384536]' : 'w-2 bg-[#EDE6D9]'}`} />
               </button>
             ))}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-11 rounded-full bg-neutral-100 px-3 text-xs font-bold text-neutral-600 transition active:scale-95"
+            className="min-h-11 rounded-full bg-[#EDE6D9] px-3 text-xs font-bold text-[#576855] transition active:scale-95"
           >
             {ar ? 'تخطي ✕' : 'Skip ✕'}
           </button>
@@ -137,19 +146,19 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2">
-            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-blue-700">
+            <span className="rounded-full bg-[#EFDFC8]/60 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#384536]">
               {current.badge}
             </span>
           </div>
-          <h2 className="text-lg font-bold leading-snug tracking-tight text-neutral-900 sm:text-xl">{current.title}</h2>
-          <p className="text-sm leading-relaxed text-neutral-600">{current.desc}</p>
-          <div className="flex items-center gap-2 rounded-2xl border border-blue-200/60 bg-blue-50/70 px-3.5 py-3 text-xs font-bold text-blue-900">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-blue-600" />
+          <h2 className="text-lg font-bold leading-snug tracking-tight text-[#243023] sm:text-xl">{current.title}</h2>
+          <p className="text-sm leading-relaxed text-[#576855]">{current.desc}</p>
+          <div className="flex items-center gap-2 rounded-2xl border border-[#384536]/20 bg-[#EFDFC8]/60/70 px-3.5 py-3 text-xs font-bold text-[#243023]">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#384536]" />
             <span>{current.highlight}</span>
           </div>
 
           {isLast && (
-            <div className="space-y-2 border-t border-black/5 pt-3">
+            <div className="space-y-2 border-t border-[#384536]/10 pt-3">
               <p className="rounded-2xl bg-amber-50 px-3 py-2 text-xs font-bold leading-relaxed text-amber-900">
                 {ar
                   ? `${DEMO_FIELD_PROVENANCE.labelAr}، و${DEMO_FIELD_PROVENANCE.memoryLabelAr}.`
@@ -164,16 +173,17 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
                       onSelectPreset(preset);
                       onClose();
                     }}
-                    className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-black/10 bg-neutral-50 p-3 text-start transition hover:border-blue-500 active:scale-[0.98]"
+                    className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#384536]/15 bg-[#F8F5EE] p-3 text-start transition hover:border-[#384536] active:scale-[0.98]"
                   >
                     <span className="min-w-0">
-                      <span className="block truncate text-xs font-bold text-neutral-900">{ar ? preset.nameAr : preset.nameEn}</span>
-                      <span className="block truncate text-[11px] text-neutral-500">
-                        {ar ? preset.locationAr : preset.locationEn} · {calculatePolygonAreaFeddan(preset.polygonBoundary).toFixed(2)}{' '}
+                      <span className="block truncate text-xs font-bold text-[#243023]">{ar ? preset.nameAr : preset.nameEn}</span>
+                      <span className="block truncate text-[11px] text-[#7E907C]">
+                        {ar ? preset.locationAr : preset.locationEn} ·{' '}
+                        <span dir="ltr" className="bf-num">{calculatePolygonAreaFeddan(preset.polygonBoundary).toFixed(2)}</span>{' '}
                         {ar ? 'فدان (مضلع العينة)' : 'feddan (sample polygon)'}
                       </span>
                     </span>
-                    <span aria-hidden className="shrink-0 text-xs font-bold text-blue-600"></span>
+                    <span aria-hidden className="shrink-0 text-xs font-bold text-[#384536]"></span>
                   </button>
                 ))}
               </div>
@@ -183,7 +193,7 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
                   onLocateMe();
                   onClose();
                 }}
-                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs font-bold text-blue-800 transition active:scale-[0.98]"
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#384536]/25 bg-[#EFDFC8]/60 px-3 py-2.5 text-xs font-bold text-[#384536] transition active:scale-[0.98]"
               >
                 <span aria-hidden></span>
                 {ar ? 'أو استخدم موقعي الحالي (نقطة فقط)' : 'Or use my current location (point only)'}
@@ -192,12 +202,12 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-black/5 bg-neutral-50/90 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#384536]/10 bg-[#F3ECE1]/90 px-4 py-3">
           {currentStep > 0 ? (
             <button
               type="button"
               onClick={() => setCurrentStep(currentStep - 1)}
-              className="min-h-11 rounded-xl bg-neutral-200/80 px-4 text-sm font-bold text-neutral-700 transition active:scale-95"
+              className="min-h-11 rounded-xl bg-[#EDE6D9]/80 px-4 text-sm font-bold text-[#576855] transition active:scale-95"
             >
               {ar ? 'السابق' : 'Back'}
             </button>
@@ -207,7 +217,7 @@ export default function OnboardingModal({ isOpen, onClose, lang, onSelectPreset,
           <button
             type="button"
             onClick={() => (isLast ? onClose() : setCurrentStep(currentStep + 1))}
-            className="min-h-11 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white shadow-md transition hover:bg-blue-700 active:scale-95"
+            className="min-h-11 rounded-xl bg-[#384536] px-5 text-sm font-bold text-white shadow-md transition hover:bg-[#2F3C2E] active:scale-95"
           >
             {isLast ? (ar ? 'ابدأ ' : 'Start ') : ar ? 'التالي ' : 'Next '}
           </button>

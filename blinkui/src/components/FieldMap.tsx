@@ -95,10 +95,10 @@ export default function FieldMap({
     // box and no inward "core" buffer: both would invent land geometry.
     if (ring.length < 3) return;
     L.polygon(ring, {
-      color: '#1F6B3A',
+      color: '#2F6E3E',
       weight: 3,
       fillOpacity: 0.16,
-      fillColor: '#1F6B3A',
+      fillColor: '#2F6E3E',
     }).addTo(boundaryLayerRef.current);
   };
 
@@ -107,21 +107,21 @@ export default function FieldMap({
     draftLayerRef.current.clearLayers();
     if (corners.length >= 3) {
       L.polygon(corners, {
-        color: '#1F6B3A',
+        color: '#2F6E3E',
         weight: 3,
         dashArray: '5, 5',
         fillOpacity: 0.2,
-        fillColor: '#1F6B3A',
+        fillColor: '#2F6E3E',
       }).addTo(draftLayerRef.current);
     } else if (corners.length === 2) {
-      L.polyline(corners, { color: '#1F6B3A', weight: 3, dashArray: '5, 5' }).addTo(draftLayerRef.current);
+      L.polyline(corners, { color: '#2F6E3E', weight: 3, dashArray: '5, 5' }).addTo(draftLayerRef.current);
     }
     corners.forEach((corner, idx) => {
       const icon = L.divIcon({
         className: 'corner-drag-handle',
         html:
-          `<div style="width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #1F6B3A;` +
-          `display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#1F6B3A">${idx + 1}</div>`,
+          `<div style="width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #2F6E3E;` +
+          `display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#2F6E3E">${idx + 1}</div>`,
         iconSize: [28, 28],
         iconAnchor: [14, 14],
       });
@@ -163,7 +163,7 @@ export default function FieldMap({
       const icon = L.divIcon({
         className: 'field-point-marker',
         html:
-          `<div style="width:22px;height:22px;background:#0F5E63;border:3px solid #fff;border-radius:50%;` +
+          `<div style="width:22px;height:22px;background:#384536;border:3px solid #fff;border-radius:50%;` +
           `box-shadow:0 2px 8px rgba(0,0,0,.4)"></div>`,
         iconSize: [22, 22],
         iconAnchor: [11, 11],
@@ -383,11 +383,11 @@ export default function FieldMap({
           : 'Esri World Topo Map (Esri, HERE, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors).';
 
   return (
-    <div className="relative h-[360px] w-full overflow-hidden rounded-2xl border border-black/10 bg-neutral-900 shadow-sm sm:h-[440px]">
+    <div dir={ar ? 'rtl' : 'ltr'} className="relative h-[360px] w-full overflow-hidden rounded-2xl border border-[#384536]/15 bg-[#1B241A] shadow-sm sm:h-[440px]">
       <div ref={mapContainerRef} className="absolute inset-0 z-0" />
 
       <div className="pointer-events-none absolute inset-x-3 top-3 z-[1000] flex flex-wrap items-start justify-between gap-2">
-        <div className="pointer-events-auto flex items-center rounded-xl border border-black/5 bg-white/95 p-1 text-xs shadow-md">
+        <div className="pointer-events-auto flex items-center rounded-xl border border-[#384536]/10 bg-[#FAF7F2]/95 p-1 text-xs shadow-md">
           {(
             [
               ['satellite', SatelliteIcon, ar ? 'صور جوية' : 'Imagery'],
@@ -401,7 +401,7 @@ export default function FieldMap({
               onClick={() => handleLayerChange(mode)}
               aria-pressed={mapMode === mode}
               className={`flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 font-semibold transition active:scale-95 ${
-                mapMode === mode ? 'bg-blue-600 text-white' : 'text-neutral-600'
+                mapMode === mode ? 'bg-[#384536] text-white' : 'text-[#576855]'
               }`}
             >
               <Icon className="h-4 w-4" />
@@ -415,7 +415,7 @@ export default function FieldMap({
             <button
               type="button"
               onClick={startDrawing}
-              className="min-h-11 rounded-xl bg-white/95 px-3 text-xs font-bold text-neutral-800 shadow-md transition active:scale-95"
+              className="min-h-11 rounded-xl bg-[#FAF7F2]/95 px-3 text-xs font-bold text-[#243023] shadow-md transition active:scale-95"
             >
                {boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
             </button>
@@ -425,7 +425,7 @@ export default function FieldMap({
                 type="button"
                 onClick={saveDrawing}
                 disabled={!draftValidation.valid}
-                className="min-h-11 rounded-xl bg-[#1F6B3A] px-3 text-xs font-bold text-white shadow-md transition active:scale-95 disabled:opacity-40"
+                className="min-h-11 rounded-xl bg-[#2F6E3E] px-3 text-xs font-bold text-white shadow-md transition active:scale-95 disabled:opacity-40"
               >
                 ✓ {ar ? `حفظ (${draft.length})` : `Save (${draft.length})`}
               </button>
@@ -439,14 +439,14 @@ export default function FieldMap({
                   if (L) drawDraft(L, updated);
                 }}
                 disabled={draft.length === 0}
-                className="min-h-11 rounded-xl bg-white/95 px-3 text-xs font-bold text-neutral-800 shadow-md transition active:scale-95 disabled:opacity-40"
+                className="min-h-11 rounded-xl bg-[#FAF7F2]/95 px-3 text-xs font-bold text-[#243023] shadow-md transition active:scale-95 disabled:opacity-40"
               >
                 {ar ? 'تراجع' : 'Undo'}
               </button>
               <button
                 type="button"
                 onClick={cancelDrawing}
-                className="min-h-11 rounded-xl bg-white/95 px-3 text-xs font-bold text-neutral-800 shadow-md transition active:scale-95"
+                className="min-h-11 rounded-xl bg-[#FAF7F2]/95 px-3 text-xs font-bold text-[#243023] shadow-md transition active:scale-95"
               >
                 {ar ? 'إلغاء' : 'Cancel'}
               </button>
@@ -456,7 +456,7 @@ export default function FieldMap({
             type="button"
             onClick={handleLocateMe}
             disabled={isLocating}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl bg-white/95 px-3 text-xs font-bold text-neutral-800 shadow-md transition active:scale-95 disabled:opacity-60"
+            className="flex min-h-11 items-center gap-1.5 rounded-xl bg-[#FAF7F2]/95 px-3 text-xs font-bold text-[#243023] shadow-md transition active:scale-95 disabled:opacity-60"
           >
             <span className={`h-2 w-2 rounded-full ${isLocating ? 'animate-ping bg-amber-500' : 'bg-emerald-500'}`} />
             {isLocating ? (ar ? 'جارٍ التحديد…' : 'Locating…') : ar ? 'موقعي (نقطة)' : 'GPS point'}
@@ -469,7 +469,7 @@ export default function FieldMap({
           <p
             role={error ? 'alert' : 'status'}
             className={`pointer-events-auto rounded-xl px-3 py-2 text-xs font-bold leading-relaxed shadow-md ${
-              error ? 'bg-red-50/95 text-red-800' : 'bg-white/95 text-neutral-800'
+              error ? 'bg-red-50/95 text-red-800' : 'bg-[#FAF7F2]/95 text-[#243023]'
             }`}
           >
             {error || notice}
@@ -487,7 +487,7 @@ export default function FieldMap({
               type="button"
               aria-label={ar ? 'تكبير' : 'Zoom in'}
               onClick={() => mapInstanceRef.current?.zoomIn()}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-white/95 text-base font-bold shadow-md transition active:scale-90"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-[#FAF7F2]/95 text-base font-bold shadow-md transition active:scale-90"
             >
               +
             </button>
@@ -495,7 +495,7 @@ export default function FieldMap({
               type="button"
               aria-label={ar ? 'تصغير' : 'Zoom out'}
               onClick={() => mapInstanceRef.current?.zoomOut()}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-white/95 text-base font-bold shadow-md transition active:scale-90"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-[#FAF7F2]/95 text-base font-bold shadow-md transition active:scale-90"
             >
               −
             </button>

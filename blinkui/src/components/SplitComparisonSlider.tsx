@@ -150,7 +150,7 @@ export default function SplitComparisonSlider({
           value={Math.round(pos)}
           onChange={(e) => setPos(Number(e.target.value))}
           aria-valuetext={`${Math.round(pos)}%`}
-          className="flex-1 accent-[#14666B]"
+          className="flex-1 accent-[#384536] h-11"
         />
         <span className="bf-num shrink-0">{Math.round(pos)}%</span>
       </label>

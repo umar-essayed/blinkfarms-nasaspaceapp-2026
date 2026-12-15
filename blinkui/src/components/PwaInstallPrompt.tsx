@@ -100,7 +100,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
         <button
           type="button"
           onClick={install}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-ink text-paper text-xs font-bold shadow-stamp-sm shrink-0"
+          className="flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-[11px] sm:text-xs font-bold shadow-sm active:scale-95 transition-all shrink-0"
         >
           <DownloadIcon className="w-4 h-4" size={16} />
           <span>{ar ? 'تثبيت التطبيق' : 'Install app'}</span>
@@ -109,7 +109,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
           type="button"
           onClick={dismiss}
           aria-label={ar ? 'إخفاء اقتراح التثبيت' : 'Dismiss install suggestion'}
-          className="w-7 h-7 rounded-full bg-paper-2 border border-ink/15 flex items-center justify-center text-muted shrink-0"
+          className="w-7 h-7 rounded-full bg-[#F6F2EA] border border-[#384536]/15 flex items-center justify-center text-[#576855] shrink-0"
         >
           <XIcon className="w-3.5 h-3.5" size={14} />
         </button>
@@ -117,7 +117,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
 
       {showGuide && (
         <div
-          className="fixed inset-0 z-[5000] bg-ink/50 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
+          className="fixed inset-0 z-[5000] bg-black/40 backdrop-blur-md flex items-end sm:items-center justify-center p-3.5 sm:p-4 animate-fadeIn"
           onClick={() => setShowGuide(false)}
         >
           <div
@@ -125,22 +125,22 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
             aria-modal="true"
             aria-label={ar ? 'تثبيت BlinkFarms' : 'Install BlinkFarms'}
             dir={ar ? 'rtl' : 'ltr'}
-            className="bf-card w-full max-w-sm p-5 space-y-4 text-center rounded-b-none sm:rounded-b-[14px]"
+            className="w-full max-w-sm bg-white/95 border border-[#384536]/15 rounded-3xl p-5 space-y-4 shadow-2xl text-center text-[#243023]"
             onClick={(e) => e.stopPropagation()}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="" className="w-14 h-14 mx-auto rounded-[14px]" />
+            <img src="/logo.png" alt="" className="w-14 h-14 mx-auto rounded-full object-cover border-2 border-[#384536]/30 shadow-lg" />
             <div>
-              <h3 className="text-base font-bold text-ink">
+              <h3 className="text-base font-black text-[#243023]">
                 {ar ? 'تثبيت BlinkFarms على الشاشة الرئيسية' : 'Install BlinkFarms on your home screen'}
               </h3>
-              <p className="text-xs text-muted mt-1 leading-relaxed">
+              <p className="text-xs text-[#576855] mt-1 leading-relaxed">
                 {ar
                   ? 'التثبيت بيحتاج اتصال HTTPS (أو localhost أثناء التطوير).'
                   : 'Installation requires an HTTPS connection (or localhost while developing).'}
               </p>
             </div>
-            <ol className="bf-panel p-3.5 space-y-2.5 text-start text-[13px] font-medium text-ink-2 list-none">
+            <ol className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 p-3.5 space-y-2.5 text-start text-[13px] font-medium text-[#243023] list-none">
               {isIos ? (
                 <>
                   <li>{ar ? '١. اضغط زر المشاركة في سفاري.' : '1. Tap the Share button in Safari.'}</li>
@@ -157,7 +157,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
               ref={closeRef}
               type="button"
               onClick={() => setShowGuide(false)}
-              className="w-full py-2.5 rounded-[10px] bg-ink text-paper text-sm font-bold shadow-stamp-sm"
+              className="w-full py-2.5 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"
             >
               {ar ? 'فهمت' : 'Got it'}
             </button>

@@ -117,20 +117,20 @@ export default function EquationsSheet({
 
   return (
     <div
-      className="fixed inset-0 z-[2000] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-ink/50 animate-fadeIn"
+      className="fixed inset-0 z-[2000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={d.equations}
-        className="bf-card w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-b-none sm:rounded-b-[14px]"
+        className="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl border border-[#384536]/15 overflow-hidden flex flex-col max-h-[85dvh] text-[#243023]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b-2 border-ink/10">
+        <div className="p-5 border-b border-[#384536]/10 flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-ink">{d.equations}</h3>
-            <p className="text-[11px] text-muted">
+            <h3 className="text-base font-bold text-[#243023]">{d.equations}</h3>
+            <p className="text-[11px] text-[#576855]">
               {ar
                 ? 'تعريفات مرجعية؛ القيمة تظهر فقط لو رجعت لحقلك فعلًا'
                 : 'Reference definitions; a value shows only if it was actually returned for your field'}
@@ -141,7 +141,7 @@ export default function EquationsSheet({
             type="button"
             onClick={onClose}
             aria-label={ar ? 'إغلاق' : 'Close'}
-            className="shrink-0 w-9 h-9 rounded-[10px] bg-paper-2 border border-ink/20 flex items-center justify-center text-ink"
+            className="shrink-0 w-9 h-9 rounded-xl bg-[#F6F2EA] border border-[#384536]/20 flex items-center justify-center text-[#243023]"
           >
             <XIcon className="w-5 h-5" />
           </button>
@@ -151,28 +151,28 @@ export default function EquationsSheet({
           {equations.map((eq) => (
             <div
               key={eq.name}
-              className="bf-panel px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
             >
               <div className="min-w-0">
-                <div className="text-[13px] font-bold text-ink">{eq.name}</div>
-                <div className="bf-num text-[12px] text-canal font-bold" dir="ltr">
+                <div className="text-[13px] font-bold text-[#243023]">{eq.name}</div>
+                <div className="[direction:ltr] [unicode-bidi:isolate] tabular-nums text-[12px] text-[#384536] font-bold" dir="ltr">
                   {eq.formula}
                 </div>
-                <div className="text-[11px] text-muted mt-0.5">{eq.note}</div>
+                <div className="text-[11px] text-[#576855] mt-0.5">{eq.note}</div>
               </div>
-              <span className="bf-num shrink-0 text-[13px] font-bold text-ink bg-paper-card border border-ink/15 rounded-lg px-2.5 py-1">
+              <span className="[direction:ltr] [unicode-bidi:isolate] tabular-nums shrink-0 text-[13px] font-bold text-[#243023] bg-white border border-[#384536]/15 rounded-lg px-2.5 py-1">
                 {eq.value}
               </span>
             </div>
           ))}
         </div>
 
-        <div className="px-4 sm:px-5 py-3 border-t-2 border-ink/10 flex items-center justify-between gap-3">
-          <p className="text-[11px] text-muted">{d.modelEstimateNote}</p>
+        <div className="px-4 sm:px-5 py-3 border-t-2 border-[#384536]/10 flex items-center justify-between gap-3">
+          <p className="text-[11px] text-[#576855]">{d.modelEstimateNote}</p>
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 px-4 py-2 rounded-[10px] bg-ink text-paper text-sm font-bold shadow-stamp-sm"
+            className="shrink-0 px-4 py-2 rounded-xl bg-[#384536] text-[#FAF7F2] text-sm font-bold shadow-xs"
           >
             {ar ? 'إغلاق' : 'Close'}
           </button>

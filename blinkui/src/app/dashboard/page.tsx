@@ -33,7 +33,7 @@ import {
   readOnboarding,
   setupChecklist,
 } from '@/lib/flow';
-import { MobileNav, PageLoading } from '@/components/AppNav';
+import { PageLoading } from '@/components/AppNav';
 import { supabase } from '@/lib/supabaseClient';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
@@ -41,26 +41,16 @@ import ProfileModal from '@/components/ProfileModal';
 import { UserProfile } from '@/components/AuthGateway';
 import CropRotationPlanner from '@/components/CropRotationPlanner';
 import LiveDataList from '@/components/LiveDataList';
+import FarmerMorningVitals from '@/components/FarmerMorningVitals';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
-import {
-  LightningIcon,
-  MapPinIcon,
-  MessageCircleIcon,
-  RefreshIcon,
-  UserIcon,
-} from '@/components/Icons';
+import { LightningIcon, RefreshIcon } from '@/components/Icons';
 
 const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   ssr: false,
   loading: () => (
-    <div
-      className="bf-card w-full aspect-[16/10] min-h-[240px] max-h-[520px] flex flex-col items-center justify-center gap-2"
-      style={{ borderRadius: 24 }}
-      role="status"
-      aria-busy="true"
-    >
-      <div className="bf-skeleton h-8 w-40" />
-      <span className="text-xs font-bold text-[var(--bf-text-2)]">جاري تحميل الخريطة…</span>
+    <div className="w-full aspect-[16/9] min-h-[220px] max-h-[520px] rounded-3xl bg-neutral-900 animate-pulse flex flex-col items-center justify-center text-xs font-semibold text-neutral-400 gap-2" role="status" aria-busy="true">
+      <span className="text-3xl animate-spin" aria-hidden="true">🛰️</span>
+      <span>تحميل خريطة الأقمار الصناعية...</span>
     </div>
   ),
 });
@@ -606,10 +596,10 @@ export default function BlinkFarmsApp() {
       type="button"
       onClick={() => setActiveTab(tab)}
       aria-current={activeTab === tab ? 'page' : undefined}
-      className={`min-h-11 px-4 py-2 flex items-center gap-1.5 text-sm font-black rounded-[14px] transition-colors ${
+      className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 ${
         activeTab === tab
-          ? 'bg-[#384536] text-[#F8F5EE]'
-          : 'text-[var(--bf-text-2)] hover:bg-[#EFDFC8]/60 hover:text-[var(--bf-text)]'
+          ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold'
+          : 'text-[#576855] hover:text-[#243023]'
       }`}
     >
       {icon}
@@ -646,44 +636,20 @@ export default function BlinkFarmsApp() {
           : urgency === 'early_deficit_replenish'
             ? ar ? 'قرّب معاد الري' : 'Bring irrigation forward'
             : ar ? 'الري على معاده' : 'Irrigation is on schedule';
-  const decisionLine: React.ReactNode =
-    telemetryStatus === 'loading' ? (
-      <bdi>{displayFieldName}</bdi>
-    ) : !unifiedVitals ? (
-      telemetryStatus === 'degraded'
-        ? ar ? 'البيانات اللي وصلت ناقصة، فمش هنخترع رقم.' : 'The data that arrived is incomplete, so no invented number.'
-        : ar ? 'المحرك مش بيرد، فمش هنخترع رقم.' : 'The engine is not responding, so no invented number.'
-    ) : (
-      <>
-        <bdi>{displayFieldName}</bdi>
-        {selectedPresetId !== 'custom' ? (ar ? ' · حقل عينة' : ' · sample field') : ''}
-        {' · '}
-        <span dir="ltr" className="bf-num">{currentAreaFeddan}</span>{' '}
-        {ar ? 'فدان' : 'feddan'}
-      </>
-    );
-  const statusPill =
-    telemetryStatus === 'ready'
-      ? ar ? 'بيانات حقيقية' : 'Real data'
-      : telemetryStatus === 'loading'
-        ? ar ? 'بيتحمّل' : 'Loading'
-        : telemetryStatus === 'degraded'
-          ? ar ? 'بيانات ناقصة' : 'Incomplete data'
-          : ar ? 'المحرك مش بيرد' : 'Engine down';
 
   return (
     <div
       dir={dirFor(lang)}
-      className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#F8F5EE] text-[#243023] pb-24 md:pb-10"
-      style={{ fontFamily: "'Cairo', sans-serif" }}
+      className="min-h-screen bg-[#F8F5EE] text-[#243023] transition-colors pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none"
     >
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[6000] focus:bg-[var(--bf-primary)] focus:text-white focus:px-3 focus:py-2 text-sm font-bold"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[6000] focus:bg-[#384536] focus:text-[#FAF7F2] focus:px-3 focus:py-2 focus:rounded-xl text-sm font-bold"
       >
         {d.skipToContent}
       </a>
 
+      {/* Farm Selection Gateway */}
       {appStep === 'farm_setup' && (
         <FarmSetupGateway
           lang={lang}
@@ -692,6 +658,7 @@ export default function BlinkFarmsApp() {
         />
       )}
 
+      {/* Profile Modal */}
       <ProfileModal
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
@@ -710,158 +677,154 @@ export default function BlinkFarmsApp() {
         onOpenFarmSetup={() => setAppStep('farm_setup')}
       />
 
-      <header className="sticky top-0 z-40 bg-[#F8F5EE]/85 backdrop-blur-xl border-b border-[rgba(56,69,54,0.12)] w-full">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={() => setActiveTab('radar')}
-            className="flex items-center gap-2 shrink-0 py-2"
-            aria-label="BlinkFarms"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="" className="w-8 h-8 shrink-0" />
-            <span className="hidden sm:block text-base font-black tracking-tight">
-              BlinkFarms
-            </span>
-          </button>
+      {/* Ultra-Fluid Organic Top Bar: Logo + Field Picker + Nav + Profile (original) */}
+      <header className="sticky top-0 z-40 bg-[#F8F5EE]/85 backdrop-blur-2xl border-b border-[#384536]/10 w-full transition-all">
+        <div className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
+          {/* Brand + Field Picker */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('radar')}
+              className="flex items-center gap-2 shrink-0 focus:outline-none group"
+              aria-label="BlinkFarms"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo.png"
+                alt=""
+                className="w-8 h-8 sm:w-9 sm:h-9 object-contain drop-shadow-sm group-hover:scale-105 active:scale-95 transition-transform"
+              />
+              <span className="text-sm sm:text-base font-extrabold tracking-tight text-[#243023] leading-none hidden sm:block">
+                BlinkFarms
+              </span>
+            </button>
 
-          <label htmlFor="field-picker" className="sr-only">
-            {d.fieldLabel}
-          </label>
-          <select
-            id="field-picker"
-            value={selectedPresetId}
-            onChange={(e) => {
-              if (e.target.value === 'open_setup') {
-                setAppStep('farm_setup');
-              } else {
-                const p = DEMO_FIELDS.find((f) => f.id === e.target.value);
-                if (p) handleSelectPreset(p);
-              }
-            }}
-            className="bg-[#EFDFC8]/50 hover:bg-[#EFDFC8]/80 transition-colors rounded-[14px] text-[13px] font-black px-3 py-2.5 cursor-pointer truncate min-w-0 flex-1"
-          >
-            {selectedPresetId === 'custom' && (
-              <option value="custom">{displayFieldName}</option>
-            )}
-            {DEMO_FIELDS.map((f) => (
-              <option key={f.id} value={f.id}>
-                {(lang === 'ar' ? f.nameAr : f.nameEn) +
-                  (lang === 'ar' ? ' · عينة' : ' · sample')}
-              </option>
-            ))}
-            <option value="open_setup">+ {d.changeField}</option>
-          </select>
+            {/* Field Dropdown / Switcher */}
+            <div className="flex items-center bg-[#EDE6D9] p-1 rounded-2xl min-w-0 max-w-[170px] sm:max-w-[260px] lg:max-w-[340px] border border-[#384536]/10 shadow-sm">
+              <label htmlFor="field-picker" className="sr-only">
+                {d.fieldLabel}
+              </label>
+              <select
+                id="field-picker"
+                value={selectedPresetId}
+                onChange={(e) => {
+                  if (e.target.value === 'open_setup') {
+                    setAppStep('farm_setup');
+                  } else {
+                    const p = DEMO_FIELDS.find((f) => f.id === e.target.value);
+                    if (p) handleSelectPreset(p);
+                  }
+                }}
+                className="bg-transparent text-xs font-bold text-[#243023] px-2 py-1 focus:outline-none cursor-pointer truncate min-w-0 flex-1"
+              >
+                {selectedPresetId === 'custom' && (
+                  <option value="custom" className="bg-[#FAF7F2] font-bold text-[#2F6E3E]">
+                    📍 {displayFieldName}
+                  </option>
+                )}
+                {DEMO_FIELDS.map((f) => (
+                  <option key={f.id} value={f.id} className="bg-[#FAF7F2] text-[#243023]">
+                    {(lang === 'ar' ? f.nameAr : f.nameEn) +
+                      (lang === 'ar' ? ' · عينة' : ' · sample')}
+                  </option>
+                ))}
+                <option value="open_setup" className="bg-[#FAF7F2] font-bold text-[#384536]">
+                  {lang === 'ar' ? '➕ تحديد حقل آخر...' : '➕ Change Field...'}
+                </option>
+              </select>
+              <button
+                type="button"
+                onClick={handleLocateMe}
+                className="p-1 rounded-xl bg-white hover:bg-[#F2ECE1] text-[#384536] shadow-sm text-xs shrink-0 transition-colors"
+                title={d.gpsLocate}
+                aria-label={d.gpsLocate}
+              >
+                📍
+              </button>
+            </div>
+          </div>
 
-          <button
-            type="button"
-            onClick={handleLocateMe}
-            aria-label={d.gpsLocate}
-            title={d.gpsLocate}
-            className="shrink-0 w-11 h-11 rounded-[14px] text-[#2F6E3E] hover:bg-[#EFDFC8]/60 transition-colors flex items-center justify-center"
+          {/* Desktop/Tablet 3 Navigation Tabs (original) */}
+          <nav
+            aria-label={d.mainNav}
+            className="hidden md:flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold shrink-0 border border-[#384536]/10 shadow-sm"
           >
-            <MapPinIcon className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsProfileModalOpen(true)}
-            aria-label={d.profile}
-            className="shrink-0 w-11 h-11 rounded-[14px] hover:bg-[#EFDFC8]/60 transition-colors flex items-center justify-center"
-          >
-            <UserIcon className="w-5 h-5" size={20} />
-          </button>
-          <button
-            type="button"
-            onClick={toggleLang}
-            className="shrink-0 min-h-11 px-3 py-2 rounded-[14px] hover:bg-[#EFDFC8]/60 transition-colors text-[13px] font-black text-[#384536]"
-          >
-            {d.languageToggle}
-          </button>
+            {navButton('radar', d.tabRadar, <LightningIcon className="w-4 h-4" />)}
+            {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
+            <Link
+              href="/chat"
+              className="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 text-[#576855] hover:text-[#384536] active:scale-95 font-bold"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/blink-ai-logo.png" alt="" className="w-4 h-4 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
+              <span>BlinkAI</span>
+            </Link>
+          </nav>
+
+          {/* Right Controls: Profile Button + Language Switcher */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsProfileModalOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] border border-[#384536]/10 text-xs font-bold transition-all active:scale-95 shadow-sm"
+              title={d.profile}
+            >
+              <span className="text-sm" aria-hidden="true">👤</span>
+              <span className="hidden sm:inline max-w-[120px] truncate">
+                {currentUser?.name
+                  ? currentUser.name.split(' ')[0]
+                  : lang === 'ar'
+                    ? 'حسابي'
+                    : 'Profile'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="px-3 py-1.5 rounded-2xl bg-[#384536] text-[#FAF7F2] hover:bg-[#253024] text-xs font-bold shadow-sm active:scale-95 transition-all"
+            >
+              {d.languageToggle}
+            </button>
+          </div>
         </div>
 
-        <nav
-          aria-label={d.mainNav}
-          className="max-w-4xl mx-auto px-4 sm:px-6 pb-3 hidden md:flex items-center gap-1.5"
-        >
-          {navButton('radar', d.tabRadar, <LightningIcon className="w-4 h-4" />)}
-          {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
-          <Link
-            href="/chat"
-            className="min-h-11 px-4 py-2 flex items-center gap-1.5 text-sm font-black rounded-[14px] text-[var(--bf-text-2)] hover:bg-[#EFDFC8]/60 hover:text-[var(--bf-text)] transition-colors"
-          >
-            <MessageCircleIcon className="w-4 h-4" />
-            <span>{d.tabChat}</span>
-          </Link>
-          <Link href="/fields" className="min-h-11 px-4 py-2 flex items-center text-sm font-black rounded-[14px] text-[var(--bf-text-2)] hover:bg-[#EFDFC8]/60 hover:text-[var(--bf-text)] transition-colors">
-            {lang === 'ar' ? 'حقولي' : 'Fields'}
-          </Link>
-          <Link href="/settings" className="min-h-11 px-4 py-2 flex items-center text-sm font-black rounded-[14px] text-[var(--bf-text-2)] hover:bg-[#EFDFC8]/60 hover:text-[var(--bf-text)] transition-colors">
-            {lang === 'ar' ? 'الإعدادات' : 'Settings'}
-          </Link>
-        </nav>
-
         {gpsError && (
-          <p role="alert" className="max-w-4xl mx-auto px-4 sm:px-6 pb-2 text-xs font-bold text-[#A8382B]">
+          <p
+            role="alert"
+            className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pb-2 text-xs font-bold text-[#A8382B]"
+          >
             {gpsError}
           </p>
         )}
       </header>
 
-      <main id="main" className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 w-full min-w-0">
+      {/* Main Flow Content (Edge-to-Edge Fluid Background) */}
+      <main
+        id="main"
+        className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0"
+      >
         {activeTab === 'radar' && (
-          <div className="animate-fadeIn">
-            {/* The decision is the hero: forest-deep surface, cream type —
-                the original design's one dramatic moment. */}
-            <section
-              aria-label={ar ? 'قرار النهاردة' : "Today's decision"}
-              className="rounded-[28px] bg-[#253024] text-[#F8F5EE] px-6 py-7 sm:px-9 sm:py-9 shadow-[0_16px_40px_-16px_rgba(37,48,36,0.45)]"
-            >
-              <p
-                className={`text-[13px] font-black ${
-                  telemetryStatus === 'ready' ? 'text-[#EFDFC8]' : 'text-[#E8B36A]'
-                }`}
-              >
-                {statusPill}
-              </p>
-              <h1 className="mt-2 text-4xl sm:text-5xl font-black leading-tight">
-                {decisionTitle}
-              </h1>
-              <p className="mt-3 text-sm font-bold text-[#EFDFC8]/85">{decisionLine}</p>
-
-              {unifiedVitals ? (
-                <p className="mt-6 flex items-baseline gap-3 flex-wrap">
-                  <span dir="ltr" className="bf-num text-6xl sm:text-7xl font-black leading-none">
-                    {Math.round(unifiedVitals.irrigationPrescription.volumeTotalFieldM3).toLocaleString('en-US')}
-                  </span>
-                  <span className="text-base font-black text-[#EFDFC8]/85">
-                    {ar ? 'م³ مية للرية' : 'm³ of water this irrigation'}
-                  </span>
-                </p>
-              ) : telemetryStatus !== 'loading' ? (
-                <button
-                  type="button"
-                  onClick={retryTelemetry}
-                  className="mt-6 min-h-11 px-6 rounded-[14px] bg-[#EFDFC8] text-[#253024] text-sm font-black hover:bg-[#F8F5EE] transition-colors"
-                >
-                  {ar ? 'حاول تاني' : 'Retry'}
-                </button>
-              ) : null}
-            </section>
-
+          <div className="space-y-5 animate-fadeIn">
+            {/* Honest setup checklist: slim strip, original pill colours.
+                Not in the original — kept because setup state is real. */}
             {!checklist.complete && !checklistDismissed && missingSetup.length > 0 && (
-              <p className="bf-card mt-5 px-5 py-4 text-[13px] font-bold text-[var(--bf-text-2)]" style={{ borderRadius: 20 }}>
-                {ar ? 'ناقصك: ' : 'Still missing: '}
+              <p className="flex items-center gap-2 flex-wrap rounded-2xl bg-[#EDE6D9]/60 border border-[#384536]/10 px-4 py-2.5 text-xs font-bold text-[#576855]">
+                <span>{ar ? 'ناقصك: ' : 'Still missing: '}</span>
                 {missingSetup.map((item, i) => (
                   <span key={item.id}>
                     {i > 0 && ' · '}
-                    <Link href={item.href} className="font-black text-[#2F6E3E] underline underline-offset-4">
+                    <Link
+                      href={item.href}
+                      className="font-black text-[#2F6E3E] underline underline-offset-4"
+                    >
                       {setupLabel(item.id)}
                     </Link>
                   </span>
                 ))}
                 <button
                   type="button"
-                  className="ms-3 font-black text-[var(--bf-text-3)] underline underline-offset-4 min-h-11"
+                  className="ms-auto font-black text-[#7E907C] underline underline-offset-4"
                   onClick={() => setChecklistDismissed(true)}
                 >
                   {ar ? 'إخفاء' : 'Hide'}
@@ -869,47 +832,69 @@ export default function BlinkFarmsApp() {
               </p>
             )}
 
-            <div className="mt-6">
-              <LiveDataList lat={currentLat} lon={currentLon} lang={lang} />
+            {/* ROW 1: SATELLITE MAP (7 COLS) + CORE DECISIONS & RING (5 COLS) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              <div className="w-full min-w-0 lg:col-span-7 xl:col-span-7">
+                <SplitFieldMap
+                  lat={currentLat}
+                  lon={currentLon}
+                  fieldName={displayFieldName}
+                  lang={lang}
+                  onLocationChange={handleLocationChange}
+                  onCustomPolygonChange={handleCustomPolygonChange}
+                  isShockActive={liveTelemetry?.isFlashDroughtAlert ?? false}
+                  polygonBoundary={activePolygonBoundary}
+                  boundaryProvenance={
+                    selectedPresetId === 'custom' ? 'user_drawn' : 'illustrative_sample'
+                  }
+                  onBoundaryClear={() => {
+                    clearFieldData();
+                    setCustomPolygon(null);
+                    localStorage.removeItem('blinkfarms_custom_polygon');
+                    localStorage.removeItem('blinkfarms_custom_saved_at');
+                  }}
+                  subParcels={
+                    selectedPresetId === 'custom'
+                      ? undefined
+                      : activePreset?.internalSubParcels
+                  }
+                />
+              </div>
+
+              <div className="w-full min-w-0 lg:col-span-5 xl:col-span-5">
+                <FarmerMorningVitals
+                  telemetry={liveTelemetry}
+                  vitals={unifiedVitals}
+                  status={telemetryStatus}
+                  areaFeddan={currentAreaFeddan}
+                  lang={lang}
+                  mode="side_decisions"
+                  headline={decisionTitle}
+                  onOpenScienceModal={openScience}
+                  onRetry={retryTelemetry}
+                />
+              </div>
             </div>
 
-            <div className="mt-6 w-full min-w-0 rounded-[24px] overflow-hidden border border-[rgba(56,69,54,0.12)] shadow-[0_4px_20px_-2px_rgba(56,69,54,0.08)]">
-              <SplitFieldMap
-                lat={currentLat}
-                lon={currentLon}
-                fieldName={displayFieldName}
-                lang={lang}
-                onLocationChange={handleLocationChange}
-                onCustomPolygonChange={handleCustomPolygonChange}
-                isShockActive={liveTelemetry?.isFlashDroughtAlert ?? false}
-                polygonBoundary={activePolygonBoundary}
-                boundaryProvenance={selectedPresetId === 'custom' ? 'user_drawn' : 'illustrative_sample'}
-                onBoundaryClear={() => {
-                  clearFieldData();
-                  setCustomPolygon(null);
-                  localStorage.removeItem('blinkfarms_custom_polygon');
-                  localStorage.removeItem('blinkfarms_custom_saved_at');
-                }}
-                subParcels={
-                  selectedPresetId === 'custom'
-                    ? undefined
-                    : activePreset?.internalSubParcels
-                }
-              />
-            </div>
+            {/* ROW 2: DEEP SCIENCE GAUGES UNDER MAP (FULL WIDTH) */}
+            <FarmerMorningVitals
+              telemetry={liveTelemetry}
+              vitals={unifiedVitals}
+              status={telemetryStatus}
+              areaFeddan={currentAreaFeddan}
+              lang={lang}
+              mode="bottom_gauges"
+              onOpenScienceModal={openScience}
+              onRetry={retryTelemetry}
+            />
 
-            <button
-              type="button"
-              onClick={() => openScience('diagnostic')}
-              className="bf-btn bf-btn-secondary mt-6 text-[13px]"
-            >
-              {ar ? 'ليه القرار ده؟ التفاصيل العلمية' : 'Why this decision? Science details'}
-            </button>
+            {/* ROW 3: live numbers per source (honest addition, original banner shape) */}
+            <LiveDataList lat={currentLat} lon={currentLon} lang={lang} />
           </div>
         )}
 
         {activeTab === 'rotation' && (
-          <div className="animate-fadeIn">
+          <div className="space-y-6 animate-fadeIn">
             {!isWizardCompleted ? (
               <AgronomicWizard
                 lang={lang}
@@ -921,15 +906,19 @@ export default function BlinkFarmsApp() {
                 polygonBoundary={activePolygonBoundary}
               />
             ) : simulationStatus === 'loading' ? (
-              <div role="status" aria-busy="true" className="bf-card p-6" style={{ borderRadius: 24 }}>
-                <p className="text-sm font-black">{d.rotationLoading}</p>
-                <div className="bf-skeleton h-10 w-full mt-3" />
-                <div className="bf-skeleton h-10 w-4/5 mt-2" />
+              <div
+                role="status"
+                aria-busy="true"
+                className="rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 shadow-[0_4px_24px_rgba(56,69,54,0.04)] space-y-2.5"
+              >
+                <p className="text-sm font-black text-[#243023]">{d.rotationLoading}</p>
+                <div className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 h-10 animate-pulse" />
+                <div className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 h-10 w-4/5 animate-pulse" />
               </div>
             ) : (
-              <div>
+              <div className="space-y-4">
                 {simulationStatus === 'local' && (
-                  <p role="status" className="mb-4 text-[13px] font-bold text-[#B87314] leading-relaxed">
+                  <p role="status" className="text-xs font-bold text-[#B87314] leading-relaxed">
                     {d.rotationLocalSim}
                   </p>
                 )}
@@ -955,22 +944,53 @@ export default function BlinkFarmsApp() {
           </div>
         )}
 
-        <footer className="mt-10 pt-5 border-t border-[rgba(56,69,54,0.12)] flex items-start gap-2">
+        <footer className="mt-10 pt-5 border-t border-[#384536]/10 flex items-start gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" className="w-5 h-5 shrink-0 mt-0.5" />
-          <p className="text-[11px] text-[var(--bf-text-3)] leading-relaxed">{d.disclaimer}</p>
+          <p className="text-[11px] text-[#7E907C] leading-relaxed">{d.disclaimer}</p>
         </footer>
       </main>
 
-      <MobileNav
-        active={activeTab === 'rotation' ? 'rotation' : 'dashboard'}
-        lang={lang}
-        onSection={(s) => {
-          setActiveTab(s === 'rotation' ? 'rotation' : 'radar');
-          return true;
-        }}
-      />
+      {/* Mobile Bottom Navigation Bar (original: Radar, Rotation, BlinkAI) */}
+      <nav
+        aria-label={d.mainNav}
+        className="md:hidden fixed bottom-0 inset-x-0 z-[2000] bg-[#FAF7F2]/95 backdrop-blur-2xl border-t border-[#384536]/10 px-6 py-2 pb-5 flex items-center justify-around shadow-2xl max-w-full overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('radar')}
+          aria-current={activeTab === 'radar' ? 'page' : undefined}
+          className={`flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-4 rounded-2xl transition-all active:scale-95 ${
+            activeTab === 'radar' ? 'text-[#384536] bg-[#384536]/10' : 'text-[#576855]'
+          }`}
+        >
+          <LightningIcon className="w-5 h-5" />
+          <span>{d.tabRadar}</span>
+        </button>
 
+        <button
+          type="button"
+          onClick={() => setActiveTab('rotation')}
+          aria-current={activeTab === 'rotation' ? 'page' : undefined}
+          className={`flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-4 rounded-2xl transition-all active:scale-95 ${
+            activeTab === 'rotation' ? 'text-[#384536] bg-[#384536]/10' : 'text-[#576855]'
+          }`}
+        >
+          <RefreshIcon className="w-5 h-5" />
+          <span>{d.tabRotation}</span>
+        </button>
+
+        <Link
+          href="/chat"
+          className="flex flex-col items-center gap-1 text-[11px] font-bold py-1.5 px-3 rounded-2xl transition-all active:scale-95 text-[#576855] hover:text-[#384536]"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/blink-ai-logo.png" alt="" className="w-5 h-5 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
+          <span>BlinkAI</span>
+        </Link>
+      </nav>
+
+      {/* Full-Screen NASA Science Lab & Diagnostic Modal */}
       <NasaScienceLabModal
         isOpen={scienceModalConfig.isOpen}
         onClose={() => setScienceModalConfig((prev) => ({ ...prev, isOpen: false }))}

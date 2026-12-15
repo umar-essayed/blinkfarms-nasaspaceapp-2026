@@ -40,14 +40,14 @@ export default function TelemetryPipelineHUD({
       <div
         role="status"
         aria-live="polite"
-        className="bf-card p-4 space-y-3"
+        className="rounded-3xl bg-white border border-[#384536]/10 shadow-[0_4px_24px_rgba(56,69,54,0.04)] p-4 space-y-3"
       >
         <div className="flex items-center justify-between gap-2">
-          <h4 className="text-[13px] font-bold text-ink">
+          <h4 className="text-[13px] font-bold text-[#243023]">
             {error ? d.statusError : d.statusLoading}
           </h4>
           <span className="flex items-center gap-2">
-            <span className="text-[11px] text-muted bf-num">
+            <span className="text-[11px] text-[#576855] [direction:ltr] [unicode-bidi:isolate] tabular-nums">
               {ar ? `خطوة ${phase} من ${phases.length}` : `Step ${phase} of ${phases.length}`}
             </span>
             {onDismiss && (
@@ -55,7 +55,7 @@ export default function TelemetryPipelineHUD({
                 type="button"
                 onClick={onDismiss}
                 aria-label={ar ? 'إخفاء' : 'Dismiss'}
-                className="w-7 h-7 rounded-lg bg-paper-2 border border-ink/15 flex items-center justify-center text-ink"
+                className="w-7 h-7 rounded-lg bg-[#F6F2EA] border border-[#384536]/15 flex items-center justify-center text-[#243023]"
               >
                 <XIcon className="w-4 h-4" />
               </button>
@@ -64,7 +64,7 @@ export default function TelemetryPipelineHUD({
         </div>
 
         {error ? (
-          <p className="text-[12px] text-clay font-bold leading-relaxed">{error}</p>
+          <p className="text-[12px] text-[#A8382B] font-bold leading-relaxed">{error}</p>
         ) : (
           <ol className="space-y-1.5">
             {phases.map((label, i) => {
@@ -76,17 +76,17 @@ export default function TelemetryPipelineHUD({
                   key={label}
                   aria-current={state === 'current' ? 'step' : undefined}
                   className={`flex items-center gap-2 text-[12px] ${
-                    state === 'pending' ? 'text-muted/70' : 'text-ink-2'
+                    state === 'pending' ? 'text-[#576855]/70' : 'text-[#243023]'
                   } ${state === 'current' ? 'font-bold' : 'font-medium'}`}
                 >
                   <span
                     aria-hidden="true"
                     className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center text-[10px] font-bold ${
                       state === 'done'
-                        ? 'bg-leaf text-white border-leaf'
+                        ? 'bg-[#2F6E3E] text-white border-[#2F6E3E]'
                         : state === 'current'
-                          ? 'bg-canal text-white border-canal'
-                          : 'bg-paper-2 text-muted border-ink/20'
+                          ? 'bg-[#384536] text-white border-[#384536]'
+                          : 'bg-[#F6F2EA] text-[#576855] border-[#384536]/20'
                     }`}
                   >
                     {state === 'done' ? '✓' : step}
