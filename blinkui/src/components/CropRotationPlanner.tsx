@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RotationStrategy, RotationSeason, Language } from '@/lib/types';
 import {
@@ -64,11 +64,33 @@ export default function CropRotationPlanner({
   const areaUnit = useAreaUnit();
   const ar = lang === 'ar';
   const [selectedSeasonIdx, setSelectedSeasonIdx] = useState<number>(0);
-  // User-entered economics (r11): session-only, never prefilled from the
-  // catalog. Empty = profit stays unavailable.
+  // User-entered economics (r11/r12): never prefilled from the catalog.
+  // Empty = profit stays unavailable. The user's own three numbers are
+  // kept on this device per field so navigating away does not erase
+  // them; they are labelled as device-saved and clearable.
   const [econPrice, setEconPrice] = useState('');
   const [econCost, setEconCost] = useState('');
   const [econYield, setEconYield] = useState('');
+  const [econOpen, setEconOpen] = useState(false);
+  const econKey = `blinkfarms_econ:${fieldName}`;
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(econKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { price?: string; cost?: string; yield?: string };
+      if (typeof saved.price === 'string') setEconPrice(saved.price);
+      if (typeof saved.cost === 'string') setEconCost(saved.cost);
+      if (typeof saved.yield === 'string') setEconYield(saved.yield);
+      if (saved.price || saved.cost || saved.yield) setEconOpen(true);
+    } catch { /* corrupt device copy: start empty, never invent */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [econKey]);
+  const saveEcon = (price: string, cost: string, yld: string) => {
+    try {
+      if (!price && !cost && !yld) localStorage.removeItem(econKey);
+      else localStorage.setItem(econKey, JSON.stringify({ price, cost, yield: yld }));
+    } catch { /* storage unavailable: inputs still work this session */ }
+  };
 
   const activeStrategy =
     strategies.find((s) => s.id === selectedStrategyId) || strategies[0];
@@ -88,7 +110,7 @@ export default function CropRotationPlanner({
   // Honest empty/error state: no invented crop, profit or soil score.
   if (!activeStrategy || allSeasons.length === 0) {
     return (
-      <section aria-label="Crop Rotation" className="w-full font-sans pb-12">
+      <section aria-label={lang === 'ar' ? 'الدورة الزراعية' : 'Crop rotation'} className="w-full font-sans pb-12">
         <div className="rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 text-center space-y-2 shadow-[0_4px_24px_rgba(56,69,54,0.04)]">
           <h2 className="text-base font-black text-[#243023]">
             {lang === 'ar' ? 'نتائج الدورة الزراعية غير متاحة حاليًا' : 'Crop rotation results are currently unavailable'}
@@ -195,7 +217,7 @@ export default function CropRotationPlanner({
   };
 
   return (
-    <section aria-label="Crop Rotation" className="w-full space-y-6 font-sans select-none pb-12">
+    <section aria-label={lang === 'ar' ? 'الدورة الزراعية' : 'Crop rotation'} className="w-full space-y-6 font-sans select-none pb-12">
 
       {/* =========================================================================
           1. CLEAN TOP STRIP: STRATEGY SWITCHER (AIRY & SIMPLE)
@@ -321,7 +343,7 @@ export default function CropRotationPlanner({
         <div className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 p-3.5 text-xs leading-relaxed text-[#576855] space-y-1 [unicode-bidi:isolate]">
           <p className="font-black text-[#243023]">
             {isLocalFallback
-              ? (lang === 'ar' ? 'تنبيه مصدر النتائج: محاكاة محلية تقريبية، ليست مخرجات محرك Python.' : 'Source notice: approximate local simulation, not Python engine output.')
+              ? (lang === 'ar' ? 'تنبيه مصدر النتائج: محاكاة محلية تقريبية، ليست مخرجات المحرك.' : 'Source notice: approximate local simulation, not engine output.')
               : (lang === 'ar' ? 'حدود النتيجة وافتراضاتها:' : 'Result limits and assumptions:')}
           </p>
           {(strategyMeta.assumptions || []).slice(0, 3).map((a) => (
@@ -438,16 +460,29 @@ export default function CropRotationPlanner({
               )}
               {lang === 'ar' ? ' · الترتيب بمياه/تربة/مخاطر فقط' : ' · ranked on water/soil/risk only'}
             </p>
-            <details className="pt-1">
-              <summary className="cursor-pointer text-[11px] lg:text-xs font-bold text-[#2F6E3E]">
-                {ar ? 'احسب من سعرك وتكلفتك ومحصولك' : 'Compute from your price, cost, yield'}
-              </summary>
-              <div className="grid grid-cols-1 gap-2 pt-2">
+            <button
+              type="button"
+              aria-expanded={econOpen}
+              onClick={() => setEconOpen((v) => !v)}
+              className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-[#384536] px-4 text-xs font-black text-[#FAF7F2] shadow-sm transition-all active:scale-95 hover:bg-[#253024]"
+            >
+              <GaugeIcon className="w-4 h-4 shrink-0" size={16} />
+              {econOpen
+                ? (ar ? 'اخفي حساب الربح' : 'Hide profit inputs')
+                : userEcon
+                  ? (ar ? 'عدّل سعرك وتكلفتك ومحصولك' : 'Edit your price, cost, yield')
+                  : (ar ? 'احسب ربحك من أرقامك' : 'Compute your profit from your numbers')}
+            </button>
+            {econOpen && (
+              <div className="grid grid-cols-1 gap-2 pt-3">
                 {([
-                  [econPrice, setEconPrice, ar ? 'السعر (جنيه/طن)' : 'Price (EGP/ton)'],
-                  [econCost, setEconCost, ar ? 'التكلفة (جنيه/فدان)' : 'Cost (EGP/feddan)'],
-                  [econYield, setEconYield, ar ? 'المحصول المتوقع (طن/فدان)' : 'Expected yield (ton/feddan)'],
-                ] as const).map(([value, setter, label]) => (
+                  [econPrice, (v: string) => { setEconPrice(v); saveEcon(v, econCost, econYield); },
+                    ar ? 'السعر (جنيه/طن)' : 'Price (EGP/ton)', ar ? 'مثال: 12000' : 'e.g. 12000'],
+                  [econCost, (v: string) => { setEconCost(v); saveEcon(econPrice, v, econYield); },
+                    ar ? 'التكلفة (جنيه/فدان)' : 'Cost (EGP/feddan)', ar ? 'مثال: 30000' : 'e.g. 30000'],
+                  [econYield, (v: string) => { setEconYield(v); saveEcon(econPrice, econCost, v); },
+                    ar ? 'المحصول المتوقع (طن/فدان)' : 'Expected yield (ton/feddan)', ar ? 'مثال: 3.5' : 'e.g. 3.5'],
+                ] as const).map(([value, setter, label, placeholder]) => (
                   <label key={label} className="block text-[11px] font-bold text-[#576855]">
                     {label}
                     <input
@@ -455,19 +490,43 @@ export default function CropRotationPlanner({
                       inputMode="decimal"
                       min="0"
                       value={value}
+                      placeholder={placeholder}
                       onChange={(e) => setter(e.target.value)}
-                      className="mt-0.5 w-full min-w-0 rounded-xl border border-[#384536]/15 bg-white px-2.5 py-1.5 text-sm font-bold text-[#243023]"
+                      className="mt-0.5 min-h-[44px] w-full min-w-0 rounded-xl border border-[#384536]/15 bg-white px-3 text-sm font-bold text-[#243023] placeholder:font-medium placeholder:text-[#576855] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E]"
                       dir="ltr"
                     />
                   </label>
                 ))}
-                <p className="text-[10px] text-[#576855]">
+                {!userEcon && (econPrice || econCost || econYield) && (
+                  <p className="text-[11px] font-bold text-[#8A5A10]" role="status">
+                    {ar ? 'لسه ناقص: ' : 'Still missing: '}
+                    {[
+                      !econPrice && (ar ? 'السعر' : 'price'),
+                      !econCost && (ar ? 'التكلفة' : 'cost'),
+                      !econYield && (ar ? 'المحصول المتوقع' : 'expected yield'),
+                    ].filter(Boolean).join(ar ? '، ' : ', ')}
+                    {ar ? ' — الربح يظهر لما التلاتة يكملوا.' : ' — profit appears when all three are in.'}
+                  </p>
+                )}
+                <p className="text-[10px] leading-relaxed text-[#576855]">
                   {ar
-                    ? 'الثلاثة لازمين؛ الناقص أو المستحيل = غير متاح. لا يُحفظ ولا يدخل الترتيب.'
-                    : 'All three required; missing or impossible = unavailable. Not saved, not ranked.'}
+                    ? 'أرقامك بس، محفوظة على الجهاز ده للحقل ده، ولا تدخل ترتيب البدائل.'
+                    : 'Your numbers only, saved on this device for this field, never in the ranking.'}
                 </p>
+                {(econPrice || econCost || econYield) && (
+                  <button
+                    type="button"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-2xl bg-[#EDE6D9] px-4 text-xs font-bold text-[#243023] transition-all active:scale-95 hover:bg-[#E4DBCB]"
+                    onClick={() => {
+                      setEconPrice(''); setEconCost(''); setEconYield('');
+                      saveEcon('', '', '');
+                    }}
+                  >
+                    {ar ? 'امسح أرقامي' : 'Clear my numbers'}
+                  </button>
+                )}
               </div>
-            </details>
+            )}
           </div>
 
           <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">
@@ -534,10 +593,10 @@ export default function CropRotationPlanner({
             <button
               onClick={() => onOpenScienceModal('topsis')}
               className="min-h-[48px] py-3 px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] border border-[#384536]/10 shadow-sm text-xs font-bold transition-all flex items-center justify-center gap-1.5 active:scale-95"
-              title={lang === 'ar' ? 'ترتيب TOPSIS للبدائل المقيمة' : 'TOPSIS ranking of evaluated alternatives'}
+              title={lang === 'ar' ? 'ترتيب البدائل المقيمة' : 'Ranking of evaluated alternatives'}
             >
               <GaugeIcon className="w-4 h-4 shrink-0" size={16} />
-              <span>{lang === 'ar' ? 'ترتيب TOPSIS' : 'TOPSIS rank'}</span>
+              <span>{lang === 'ar' ? 'ترتيب البدائل' : 'Alternatives rank'}</span>
             </button>
           )}
         </div>
@@ -567,16 +626,16 @@ export default function CropRotationPlanner({
           <span className="text-[11px] lg:text-xs font-bold text-[#384536] bg-[#EDE6D9] px-2.5 py-0.5 rounded-full self-start sm:self-auto [unicode-bidi:isolate]">
             {strategyMeta.topsisRank && strategyMeta.alternativesEvaluated ? (
               <>
-                {lang === 'ar' ? 'ترتيب TOPSIS: ' : 'TOPSIS rank '}
+                {lang === 'ar' ? 'ترتيب البدائل: ' : 'Alternatives rank '}
                 <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{strategyMeta.topsisRank}</span>
                 {lang === 'ar' ? ' من ' : ' of '}
                 <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{strategyMeta.alternativesEvaluated}</span>
                 {lang === 'ar' ? ' بديلًا مقيّمًا' : ' evaluated alternatives'}
               </>
             ) : lang === 'ar' ? (
-              'ترتيب TOPSIS للبدائل المقيمة'
+              'ترتيب البدائل المقيمة'
             ) : (
-              'TOPSIS ranking of evaluated alternatives'
+              'Ranking of evaluated alternatives'
             )}
           </span>
         </div>
