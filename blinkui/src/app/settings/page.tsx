@@ -38,21 +38,22 @@ export default function SettingsPage() {
   const ar = lang === 'ar';
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const [engine, setEngine] = useState<EngineState>({ kind: 'checking' });
-  const [counts, setCounts] = useState({ chats: 0, notes: 0, hasField: false });
+  const [counts, setCounts] = useState<{ chats: number | null; notes: number | null; hasField: boolean }>({ chats: null, notes: null, hasField: false });
   const [confirmClear, setConfirmClear] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const refreshCounts = useCallback(() => {
-    let chats = 0;
-    let notes = 0;
+    // Corrupt storage is "unknown", never a confident zero.
+    let chats: number | null = null;
+    let notes: number | null = null;
     try {
       const s = JSON.parse(localStorage.getItem('blinkfarms_chat_sessions_v2') || '[]');
       if (Array.isArray(s)) chats = s.length;
+    } catch { /* stays null */ }
+    try {
       const n = JSON.parse(localStorage.getItem('blinkfarms_central_memory') || '[]');
       if (Array.isArray(n)) notes = n.length;
-    } catch {
-      /* corrupt counts read as zero; clearing below still works */
-    }
+    } catch { /* stays null */ }
     setCounts({ chats, notes, hasField: readCustomField().kind === 'ok' });
   }, []);
 
@@ -297,8 +298,8 @@ export default function SettingsPage() {
           {(
             [
               ['field', ar ? 'حدود الحقل' : 'Field boundary', counts.hasField ? (ar ? 'محفوظة' : 'Saved') : ar ? 'مفيش' : 'None', counts.hasField],
-              ['chats', ar ? 'المحادثات' : 'Chats', `${counts.chats}`, counts.chats > 0],
-              ['notes', ar ? 'الملاحظات' : 'Notes', `${counts.notes}`, counts.notes > 0],
+              ['chats', ar ? 'المحادثات' : 'Chats', counts.chats === null ? (ar ? 'غير متاح' : 'Unavailable') : `${counts.chats}`, (counts.chats ?? 0) > 0],
+              ['notes', ar ? 'الملاحظات' : 'Notes', counts.notes === null ? (ar ? 'غير متاح' : 'Unavailable') : `${counts.notes}`, (counts.notes ?? 0) > 0],
             ] as [string, string, string, boolean][]
           ).map(([id, label, value, has]) => (
             <div key={id} className="flex items-center justify-between gap-3 flex-wrap border-b border-[#384536]/10 pb-4 last:border-0 last:pb-0">

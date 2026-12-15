@@ -66,7 +66,7 @@ export function sanitizeCentralMemory(raw: unknown): string[] {
 export function extractNumbers(text: string): number[] {
   const cleaned = normalizeDigits(text || '').replace(/\[MEMORY:[^\]]+\]/g, ' ');
   const out: number[] = [];
-  const re = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
+  const re = /-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(cleaned)) !== null) {
     const v = Number(m[0].replace(/,/g, ''));

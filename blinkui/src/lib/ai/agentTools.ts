@@ -544,7 +544,8 @@ export async function executeAgentTool(
             'مستوى ملوحة التربة غير معروف (غير ممرر من حالة الحقل ولا من السؤال)، والمحاكاة بدونه تخمين.',
             'Soil salinity level is unknown (not in field state or the question); simulating without it would be a guess.');
         }
-        const waterAvail = num(a.water_availability_percent) ?? 100;
+        const waterAvailRaw = num(a.water_availability_percent) ?? 100;
+        const waterAvail = Math.min(100, Math.max(0, waterAvailRaw));
         const matchedCrop = found?.crop;
         // Maas-Hoffman salinity penalty + Stewart FAO-56 water-deficit penalty.
         // EC per level is a modeling assumption, disclosed in the output.
@@ -558,7 +559,7 @@ export async function executeAgentTool(
         const totalPenaltyPct = Math.min(92, salinityPenaltyPct + waterPenaltyPct);
         const expectedYieldRatio = Math.max(0.08, (100 - totalPenaltyPct) / 100);
         const waterDemandM3Feddan = isRice ? 3400 : isPotato ? 2200
-          : Math.round((matchedCrop?.waterRequirementMm ?? 450) * 4.2);
+          : Math.round((matchedCrop?.waterRequirementMm ?? 450) * 4.20083);
         const nameAr = isRice ? 'أرز' : isPotato ? 'بطاطس' : matchedCrop!.nameAr;
         const nameEn = isRice ? 'Rice' : isPotato ? 'Potatoes' : matchedCrop!.nameEn;
         return {
@@ -580,8 +581,8 @@ export async function executeAgentTool(
             salinityThresholdDsM: ecThreshold,
             isSalinityCompatible: salinityPenaltyPct < 25,
           },
-          summaryAr: `تقدير محلي لمحصول ${nameAr}: عائد متوقع ${Math.round(expectedYieldRatio * 100)}% بافتراض ملوحة «${salinity}» وماء متاح ${waterAvail}%، واحتياج مائي تقديري ${fmtDisplayNum(waterDemandM3Feddan)} م³/فدان.`,
-          summaryEn: `Local estimate for ${nameEn}: ${(expectedYieldRatio * 100).toFixed(0)}% expected yield assuming "${salinity}" salinity and ${waterAvail}% water, ~${fmtDisplayNum(waterDemandM3Feddan)} m³/fed.`,
+          summaryAr: `تقدير محلي لمحصول ${nameAr}: عائد متوقع ${Math.round(expectedYieldRatio * 100)}% بافتراض ملوحة «${salinity}» (EC مفترضة ${fmtDisplayNum(ecField)} dS/m، ليست قياسًا) وماء متاح ${waterAvail}%، واحتياج مائي تقديري ${fmtDisplayNum(waterDemandM3Feddan)} م³/فدان.`,
+          summaryEn: `Local estimate for ${nameEn}: ${(expectedYieldRatio * 100).toFixed(0)}% expected yield assuming "${salinity}" salinity (assumed EC ${fmtDisplayNum(ecField)} dS/m, not measured) and ${waterAvail}% water, ~${fmtDisplayNum(waterDemandM3Feddan)} m³/fed.`,
         };
       }
 
@@ -625,10 +626,23 @@ export async function executeAgentTool(
               ureaBagsSavedPerFeddan: chosen.totalUreaBagsSavedPerFeddan,
               fertilizerSavingsEgp: chosen.totalFertilizerSavingsEgp,
               sixSeasonSequenceAr: sequenceAr,
-              topsisScore: Number(chosen.topsisCloseness?.toFixed(2)),
+              topsisScore:
+                num(chosen.topsisCloseness) !== null
+                  ? Number(chosen.topsisCloseness.toFixed(2))
+                  : null,
             },
-            summaryAr: `حسب محرك الدورة (تقدير): ${sequenceAr} — توفير مياه تقديري ${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
-            summaryEn: `Rotation engine estimate: water saving ~${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
+            summaryAr:
+              num(chosen.totalWaterSavedPercent) === null
+                ? `حسب محرك الدورة (تقدير): ${sequenceAr} — توفير المياه غير متاح في النتيجة.`
+                : chosen.totalWaterSavedPercent < 0
+                  ? `حسب محرك الدورة (تقدير): ${sequenceAr} — مياه أعلى من خط الأساس ${fmtDisplayNum(Math.abs(chosen.totalWaterSavedPercent))}%.`
+                  : `حسب محرك الدورة (تقدير): ${sequenceAr} — توفير مياه تقديري ${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
+            summaryEn:
+              num(chosen.totalWaterSavedPercent) === null
+                ? 'Rotation engine estimate: water saving unavailable in the result.'
+                : chosen.totalWaterSavedPercent < 0
+                  ? `Rotation engine estimate: ${fmtDisplayNum(Math.abs(chosen.totalWaterSavedPercent))}% more water than baseline.`
+                  : `Rotation engine estimate: water saving ~${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -662,11 +676,19 @@ export async function executeAgentTool(
               isFlashDroughtAlert: typeof t.isFlashDroughtAlert === 'boolean' ? t.isFlashDroughtAlert : null,
               rootZoneMoistureMm: num(t.rootZoneMoistureMm),
               prescribedIrrigationMmToday: num(t.prescribedIrrigationMm),
+              irrigationDepthDegraded:
+                num(t.prescribedIrrigationMm) !== null && t.prescribedIrrigationMm > 100,
               evaporativeStressIndex: num(t.currentESI),
               currentNDVI: num(t.currentNDVI),
             },
-            summaryAr: 'وصلت بيانات الحقل من محرك Python؛ تُعرض القيم مع مصدرها وتاريخها كما رجعت، وأي قيمة غائبة تعني غير متاح.',
-            summaryEn: 'Telemetry returned by the Python engine; values are shown with their source/date, missing values mean unavailable.',
+            summaryAr:
+              num(t.prescribedIrrigationMm) !== null && t.prescribedIrrigationMm > 100
+                ? 'وصلت بيانات الحقل من محرك Python؛ عمق الري تقدير متدهور (أكبر من 100 مم، غالبًا اختلاف بين النماذج) — اتأكد من رطوبة الأرض قبل الري، وأي قيمة غائبة تعني غير متاح.'
+                : 'وصلت بيانات الحقل من محرك Python؛ تُعرض القيم مع مصدرها وتاريخها كما رجعت، وأي قيمة غائبة تعني غير متاح.',
+            summaryEn:
+              num(t.prescribedIrrigationMm) !== null && t.prescribedIrrigationMm > 100
+                ? 'Telemetry returned by the Python engine; the irrigation depth is a degraded estimate (>100 mm, likely cross-model disagreement) — check soil moisture before irrigating. Missing values mean unavailable.'
+                : 'Telemetry returned by the Python engine; values are shown with their source/date, missing values mean unavailable.',
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -820,9 +842,39 @@ export async function executeAgentTool(
           if (!res?.prescription) throw new Error('Python engine returned no prescription');
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
-            output: { provenance: 'python_engine_estimate', inputs: { thetaFc, thetaCurrent, thetaWp, zrM, areaFeddan: area }, ...res.prescription },
-            summaryAr: 'حسب محرك Python جرعة الري من قياسات الرطوبة الممررة (تقدير).',
-            summaryEn: 'Python engine computed the irrigation dose from the provided moisture inputs (estimate).',
+            output: {
+              provenance: 'python_engine_estimate',
+              inputs: { thetaFc, thetaCurrent, thetaWp, zrM, areaFeddan: area },
+              ...res.prescription,
+              irrigationDepthDegraded: (() => {
+                const d =
+                  num(res.prescription.prescribed_depth_mm) ??
+                  num(res.prescription.gross_depth_mm) ??
+                  num(res.prescription.net_depth_mm) ??
+                  num(res.prescription.depthMm);
+                return d !== null && d > 100;
+              })(),
+            },
+            summaryAr: (() => {
+              const d =
+                num(res.prescription.prescribed_depth_mm) ??
+                num(res.prescription.gross_depth_mm) ??
+                num(res.prescription.net_depth_mm) ??
+                num(res.prescription.depthMm);
+              return d !== null && d > 100
+                ? 'حسب محرك Python جرعة الري من قياسات الرطوبة الممررة، لكن العمق تقدير متدهور (أكبر من 100 مم) — اتأكد من رطوبة الأرض قبل الري.'
+                : 'حسب محرك Python جرعة الري من قياسات الرطوبة الممررة (تقدير).';
+            })(),
+            summaryEn: (() => {
+              const d =
+                num(res.prescription.prescribed_depth_mm) ??
+                num(res.prescription.gross_depth_mm) ??
+                num(res.prescription.net_depth_mm) ??
+                num(res.prescription.depthMm);
+              return d !== null && d > 100
+                ? 'Python engine computed the dose from the provided moisture inputs, but the depth is a degraded estimate (>100 mm) — check soil moisture before irrigating.'
+                : 'Python engine computed the irrigation dose from the provided moisture inputs (estimate).';
+            })(),
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);

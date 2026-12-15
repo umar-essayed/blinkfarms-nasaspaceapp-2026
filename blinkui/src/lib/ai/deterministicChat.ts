@@ -210,7 +210,7 @@ const PROVENANCE_LABEL: Record<string, [string, string]> = {
 };
 
 const FIELD_LABEL: Record<string, [string, string]> = {
-  expectedYieldRatio: ['نسبة العائد المتوقع', 'expected yield ratio'],
+  expectedYieldRatio: ['العائد المتوقع', 'expected yield'],
   totalYieldPenaltyPercent: ['إجمالي خصم العائد', 'total yield penalty'],
   salinityPenaltyPercent: ['خصم الملوحة', 'salinity penalty'],
   waterDeficitPenaltyPercent: ['خصم نقص المياه', 'water-deficit penalty'],
@@ -227,8 +227,12 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   observationDate: ['تاريخ الرصد', 'observation date'],
   canopyTempAnomalyC: ['فرق حرارة الغطاء (°C)', 'canopy temp anomaly (°C)'],
   isFlashDroughtAlert: ['تنبيه جفاف مفاجئ', 'flash-drought alert'],
-  rootZoneMoistureMm: ['رطوبة منطقة الجذور (ملم)', 'root-zone moisture (mm)'],
-  prescribedIrrigationMmToday: ['جرعة ري اليوم المحسوبة (ملم)', 'computed irrigation dose today (mm)'],
+  rootZoneMoistureMm: ['رطوبة منطقة الجذور (مم)', 'root-zone moisture (mm)'],
+  prescribedIrrigationMmToday: ['عمق الري المحسوب (مم)', 'computed irrigation depth (mm)'],
+  irrigationDepthDegraded: ['عمق الري تقدير متدهور (>100 مم)', 'irrigation depth is a degraded estimate (>100 mm)'],
+  salinityLevel: ['مستوى الملوحة المفترض', 'assumed salinity level'],
+  assumedEcDsM: ['EC مفترضة (dS/m) — ليست قياسًا', 'assumed EC (dS/m) — not measured'],
+  waterAvailabilityPercent: ['الماء المتاح المفترض', 'assumed water availability'],
   evaporativeStressIndex: ['مؤشر الإجهاد التبخيري ESI', 'evaporative stress index'],
   currentNDVI: ['NDVI الحالي', 'current NDVI'],
   plantingWindowAr: ['ميعاد الزراعة', 'planting window'],
@@ -243,7 +247,9 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   disclaimerEn: ['تنبيه المصدر', 'source note'],
 };
 
-const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', 'topicRequested', 'cropName', 'cropNameAr']);
+const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', 'topicRequested', 'cropName', 'cropNameAr', 'note']);
+// Disclaimer is shown once, in the reply language (both keys exist in output).
+const DISCLAIMER_KEYS = new Set(['disclaimerAr', 'disclaimerEn']);
 
 /** Format a tool result: summary first, then its actual numbers/fields + source. */
 export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
@@ -256,12 +262,19 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
   const walk = (obj: Record<string, any>, depth: number) => {
     for (const [k, v] of Object.entries(obj)) {
       if (rows.length >= 14 || SKIP_KEYS.has(k)) continue;
+      if (DISCLAIMER_KEYS.has(k) && k !== (ar ? 'disclaimerAr' : 'disclaimerEn')) continue;
       if (v === null || v === undefined) {
         if (depth === 0) unavailableKeys.push(FIELD_LABEL[k]?.[ar ? 0 : 1] || k);
         continue;
       }
-      if (typeof v === 'number' && Number.isFinite(v)) {
-        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${fmtDisplayNum(v)}${/Percent$/.test(k) ? '%' : ''}**`);
+      if (typeof v === 'number' && !Number.isFinite(v)) {
+        if (depth === 0) unavailableKeys.push(FIELD_LABEL[k]?.[ar ? 0 : 1] || k);
+      } else if (typeof v === 'number') {
+        const shown =
+          k === 'expectedYieldRatio'
+            ? `${fmtDisplayNum(Math.round(v * 100))}%`
+            : `${fmtDisplayNum(v)}${/Percent$/.test(k) ? '%' : ''}`;
+        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${shown}**`);
       } else if (typeof v === 'boolean') {
         rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${v ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no'}**`);
       } else if (typeof v === 'string' && v.trim() && v.length <= 600) {
@@ -295,7 +308,8 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
   const lat = num(ctx.lat);
   const lon = num(ctx.lon);
   add('اسم الحقل', 'Field name', str(ctx.fieldName));
-  add('المساحة (فدان)', 'Area (feddans)', num(ctx.areaFeddan) !== null ? fmtDisplayNum(ctx.areaFeddan) : null);
+  add('المساحة (فدان)', 'Area (feddans)',
+    num(ctx.areaFeddan) !== null && ctx.areaFeddan > 0 ? fmtDisplayNum(ctx.areaFeddan) : null);
   add('إحداثيات الحقل', 'Field coordinates',
     lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
       ? ar ? 'متاحة' : 'available'
@@ -303,16 +317,24 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
   add('المحصول السابق', 'Previous crop', str(ctx.previousCrop));
   add('نوع التربة', 'Soil type', str(ctx.soilType));
   add('مستوى الملوحة المسجل', 'Recorded salinity level', str(ctx.salinityRiskLevel));
-  add('الملوحة المقاسة EC (dS/m)', 'Measured salinity EC (dS/m)', num(ctx.ecSalinity) !== null ? fmtDisplayNum(ctx.ecSalinity) : null);
+  add('الملوحة المقاسة EC (dS/m)', 'Measured salinity EC (dS/m)',
+    num(ctx.ecSalinity) !== null && ctx.ecSalinity >= 0 && ctx.ecSalinity <= 30
+      ? fmtDisplayNum(ctx.ecSalinity) : null);
   add('نظام الري', 'Irrigation system', str(ctx.irrigationType));
   add('طبقة صماء (من إجاباتك)', 'Hardpan (your answers)',
     typeof ctx.hardpanDetected === 'boolean'
       ? ctx.hardpanDetected ? (ar ? 'مشتبه بها' : 'suspected') : ar ? 'غير مشتبه بها' : 'not suspected'
       : null);
   add('ملخص الطقس', 'Weather summary', str(ctx.weatherSummary) ? cleanVisible(str(ctx.weatherSummary)!, lang) : null);
-  add('رطوبة التربة الحالية (θ)', 'Current soil moisture (θ)', num(ctx.thetaCurrent) !== null ? fmtDisplayNum(ctx.thetaCurrent) : null);
-  add('NDVI الحالي', 'Current NDVI', num(ctx.currentNDVI) !== null ? fmtDisplayNum(ctx.currentNDVI) : null);
-  add('مؤشر الإجهاد ESI', 'Stress index ESI', num(ctx.currentESI) !== null ? fmtDisplayNum(ctx.currentESI) : null);
+  add('رطوبة التربة الحالية (θ)', 'Current soil moisture (θ)',
+    num(ctx.thetaCurrent) !== null && ctx.thetaCurrent >= 0 && ctx.thetaCurrent <= 0.8
+      ? fmtDisplayNum(ctx.thetaCurrent) : null);
+  add('NDVI الحالي', 'Current NDVI',
+    num(ctx.currentNDVI) !== null && ctx.currentNDVI >= -1 && ctx.currentNDVI <= 1
+      ? fmtDisplayNum(ctx.currentNDVI) : null);
+  add('مؤشر ESI (الأعلى = إجهاد أقل)', 'ESI (higher = less stress)',
+    num(ctx.currentESI) !== null && ctx.currentESI >= 0 && ctx.currentESI <= 1
+      ? fmtDisplayNum(ctx.currentESI) : null);
   add('فرق حرارة الغطاء (°C)', 'Canopy temp anomaly (°C)', num(ctx.canopyTempAnomalyC) !== null ? fmtDisplayNum(ctx.canopyTempAnomalyC) : null);
   return { available, unavailable };
 }

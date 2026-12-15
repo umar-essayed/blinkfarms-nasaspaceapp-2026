@@ -58,9 +58,9 @@ const ORDER = [
 const NAMES: Record<string, { ar: string; en: string }> = {
   open_meteo: { ar: 'الطقس', en: 'Weather' },
   nasa_power: { ar: 'طقس تاريخي', en: 'Historical weather' },
-  sentinel2: { ar: 'خضرة المحصول', en: 'Crop greenness' },
-  landsat: { ar: 'خضرة المحصول', en: 'Crop greenness' },
-  modis_ndvi: { ar: 'خضرة المحصول', en: 'Crop greenness' },
+  sentinel2: { ar: 'خضرة المحصول — مصدر 1', en: 'Crop greenness — source 1' },
+  landsat: { ar: 'خضرة المحصول — مصدر 2', en: 'Crop greenness — source 2' },
+  modis_ndvi: { ar: 'خضرة المحصول — مصدر 3', en: 'Crop greenness — source 3' },
   soilgrids: { ar: 'التربة', en: 'Soil' },
   earthdata: { ar: 'رطوبة تربة', en: 'Soil moisture' },
 };
@@ -100,15 +100,17 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
       const temp = num(current.temperature_2m);
       if (temp === null) return null;
       const soil = (data.soil_moisture_now_m3_m3 ?? {}) as Record<string, unknown>;
-      const moisture = num(soil['soil_moisture_9_to_27cm']);
+      const rawMoisture = num(soil['soil_moisture_9_to_27cm']);
+      const moisture =
+        rawMoisture !== null && rawMoisture >= 0 && rawMoisture <= 1 ? rawMoisture : null;
       return moisture === null ? (
-        <N>{fmt(temp)}°C</N>
+        <N>{fmt(temp, 1)}°C</N>
       ) : (
         <>
-          <N>{fmt(temp)}°C</N>
+          <N>{fmt(temp, 1)}°C</N>
           <span className="text-[11px] font-bold text-[#7E907C]">
             {' · '}
-            {ar ? 'رطوبة' : 'moisture'} <N>{fmt(moisture * 100)}%</N>
+            {ar ? 'رطوبة حجمية' : 'vol. moisture'} <N>{fmt(moisture * 100)}%</N>
           </span>
         </>
       );
@@ -117,26 +119,28 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
       const tMax = num(data.t_max);
       const tMin = num(data.t_min);
       if (tMax === null || tMin === null) return null;
-      const precip = num(data.precip_mm);
+      const rawPrecip = num(data.precip_mm);
+      const precip = rawPrecip !== null && rawPrecip >= 0 ? rawPrecip : null;
       return precip === null ? (
         <N>
-          {fmt(tMax)}°C / {fmt(tMin)}°C
+          {fmt(tMax, 1)}°C / {fmt(tMin, 1)}°C
         </N>
       ) : (
         <>
           <N>
-            {fmt(tMax)}°C / {fmt(tMin)}°C
+            {fmt(tMax, 1)}°C / {fmt(tMin, 1)}°C
           </N>
           <span className="text-[11px] font-bold text-[#7E907C]">
             {' · '}
-            {ar ? 'مطر' : 'rain'} <N>{fmt(precip, 1)}</N> {ar ? 'مم' : 'mm'}
+            {ar ? 'مطر يوم الرصد' : 'rain that day'} <N>{fmt(precip, 1)}</N> {ar ? 'مم' : 'mm'}
           </span>
         </>
       );
     }
     case 'sentinel2':
     case 'landsat': {
-      const ndvi = num(data.ndvi);
+      const rawNdvi = num(data.ndvi);
+      const ndvi = rawNdvi !== null && rawNdvi >= -1 && rawNdvi <= 1 ? rawNdvi : null;
       return ndvi === null ? null : (
         <span dir="ltr" className="[unicode-bidi:isolate]">
           <span className="text-[11px] font-bold text-[#7E907C]">NDVI </span>
@@ -146,7 +150,8 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
     }
     case 'modis_ndvi': {
       const latest = (data.latest ?? null) as Record<string, unknown> | null;
-      const ndvi = latest ? num(latest.ndvi) : null;
+      const rawNdvi = latest ? num(latest.ndvi) : null;
+      const ndvi = rawNdvi !== null && rawNdvi >= -1 && rawNdvi <= 1 ? rawNdvi : null;
       return ndvi === null ? null : (
         <span dir="ltr" className="[unicode-bidi:isolate]">
           <span className="text-[11px] font-bold text-[#7E907C]">NDVI </span>
@@ -157,8 +162,18 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
     case 'soilgrids': {
       const props = (data.properties ?? {}) as Record<string, Record<string, unknown>>;
       const clay = props.clay?.depths as Record<string, Record<string, unknown>> | undefined;
-      const mean = clay ? num(clay['0-5cm']?.mean) : null;
-      return mean === null ? null : (
+      const cell = clay?.['0-5cm'];
+      const rawMean = cell ? num(cell.mean) : null;
+      const unit = typeof cell?.unit === 'string' ? cell.unit : '';
+      const mean =
+        rawMean === null
+          ? null
+          : /g\/kg/i.test(unit)
+            ? rawMean / 10
+            : unit === '' || unit.includes('%')
+              ? rawMean
+              : null;
+      return mean === null || mean < 0 || mean > 100 ? null : (
         <>
           <span className="text-[11px] font-bold text-[#7E907C]">{ar ? 'طين' : 'clay'} </span>
           <N>{fmt(mean)}%</N>
@@ -173,8 +188,11 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
 /** Short data age: «النهاردة» / «منذ 3 أيام» (Western digits), or nothing known. */
 function ageText(env: SourceEnvelope, ar: boolean): React.ReactNode {
   if (env.source === 'soilgrids') return ar ? 'خريطة ثابتة' : 'Static map';
-  const age = env.provenance?.observation_age_days;
-  if (age === null || age === undefined) return ar ? 'بدون تاريخ' : 'No date';
+  const rawAge = env.provenance?.observation_age_days;
+  if (rawAge === null || rawAge === undefined || !Number.isFinite(rawAge))
+    return ar ? 'بدون تاريخ' : 'No date';
+  if (rawAge < -1) return ar ? 'تاريخ مستقبلي — غير موثوق' : 'Future date — untrusted';
+  const age = Math.floor(rawAge);
   if (age <= 0) return ar ? 'النهاردة' : 'Today';
   if (!ar) return age === 1 ? '1 day ago' : <><N>{age}</N> days ago</>;
   if (age === 1) return 'منذ يوم';
@@ -266,7 +284,12 @@ export default function LiveDataList({
               <RefreshIcon className="h-4 w-4 animate-spin" />
             ) : okCount !== null ? (
               <N>
-                {okCount}/{(state as { sources: SourceEnvelope[] }).sources.length}
+                {okCount}/
+                {
+                  (state as { sources: SourceEnvelope[] }).sources.filter(
+                    (src) => src.source !== 'earthdata'
+                  ).length
+                }
               </N>
             ) : (
               ar ? 'غير متاح' : 'Unavailable'

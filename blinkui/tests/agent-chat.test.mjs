@@ -100,7 +100,9 @@ test('deterministic: crop trial needs salinity; Arabic digits/percent parsed', a
   assert.equal(noSal.calls[0].args.water_availability_percent, 80);
   const ok = await det('لو زرعت قمح في ملوحة متوسطة؟');
   assert.equal(ok.calls[0].args.salinity_level, 'moderate');
-  assert.match(ok.reply, /0\.82/);
+  // r8: yield ratio is shown as a percent (82%), matching the summary.
+  assert.match(ok.reply, /82%/);
+  assert.doesNotMatch(ok.reply, /0\.82/);
   assert.match(ok.reply, /2,100/);
 });
 
@@ -293,4 +295,41 @@ test('cleanVisible: idempotent and markdown links/code untouched', () => {
 test('deterministic replies carry no emoji', async () => {
   const r = await det('سلام');
   assert.doesNotMatch(r.reply, /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF]/);
+});
+
+// --- r8 number-consistency regressions ---
+import { formatToolResult, fieldFacts } from '../.test-dist/deterministicChat.js';
+import { extractNumbers } from '../.test-dist/chatOrchestrator.js';
+
+test('formatToolResult: yield ratio shown as percent, NaN listed unavailable', () => {
+  const out = formatToolResult({
+    name: 'simulate_crop_scenario', labelAr: 'x', labelEn: 'x', status: 'success', input: {},
+    output: { provenance: 'local_model_estimate', expectedYieldRatio: 0.85, topsisScore: NaN },
+    summaryAr: 'تقدير محلي.', summaryEn: 'Local estimate.',
+  }, 'ar');
+  assert.match(out, /85%/);
+  assert.doesNotMatch(out, /0\.85/);
+  assert.match(out, /غير متاح من الأداة/);
+  assert.doesNotMatch(out, /NaN/);
+});
+
+test('formatToolResult: degraded irrigation depth is labelled', () => {
+  const out = formatToolResult({
+    name: 'fetch_nasa_drought_telemetry', labelAr: 'x', labelEn: 'x', status: 'success', input: {},
+    output: { provenance: 'python_engine', prescribedIrrigationMmToday: 128.6, irrigationDepthDegraded: true },
+    summaryAr: 'عمق الري تقدير متدهور.', summaryEn: 'Degraded.',
+  }, 'ar');
+  assert.match(out, /تقدير متدهور/);
+  assert.match(out, /128\.6/);
+});
+
+test('fieldFacts: out-of-range values are unavailable, not facts', () => {
+  const { available, unavailable } = fieldFacts(
+    { areaFeddan: -5, ecSalinity: -1, thetaCurrent: 2, currentNDVI: 7, currentESI: 1.4 }, 'ar');
+  assert.equal(available.length, 0);
+  assert.ok(unavailable.length >= 5);
+});
+
+test('extractNumbers: sign is part of the number', () => {
+  assert.deepEqual(extractNumbers('خسارة -450 جنيه وربح 450'), [-450, 450]);
 });

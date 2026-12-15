@@ -48,14 +48,17 @@ export default function FieldsPage() {
 
   // Numeric date only, rendered inside a dir=ltr span — a locale month
   // name inside RTL text is what scrambled dates in r3.
-  const fmtDate = (iso: string | null) =>
-    iso
-      ? new Date(iso).toLocaleDateString('en-GB', {
+  const fmtDate = (iso: string | null) => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime())
+      ? null
+      : d.toLocaleDateString('en-GB', {
           year: 'numeric',
           month: '2-digit',
           day: '2-digit',
-        })
-      : null;
+        });
+  };
 
   const openSample = (id: string) => {
     selectSampleField(id);
@@ -216,7 +219,7 @@ export default function FieldsPage() {
                   </p>
                   <p className="mt-1 inline-flex items-baseline gap-1.5">
                     <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-2xl font-black text-[#2F6E3E]">
-                      {calculatePolygonAreaFeddan(f.polygonBoundary).toFixed(1)}
+                      {calculatePolygonAreaFeddan(f.polygonBoundary).toFixed(2)}
                     </span>
                     <span className="text-sm font-bold text-[#576855]">{ar ? 'فدان' : 'feddan'}</span>
                   </p>

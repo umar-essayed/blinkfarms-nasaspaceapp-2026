@@ -186,7 +186,7 @@ export async function fetchTelemetryFromPython(
     field_name_ar: params.fieldNameAr,
     field_name_en: params.fieldNameEn,
     area_feddan: params.areaFeddan,
-    area_ha: params.areaHa || (params.areaFeddan ? params.areaFeddan / 2.38095 : 25.0),
+    area_ha: params.areaHa || (params.areaFeddan ? params.areaFeddan / 2.38095 : undefined),
     polygon_boundary: params.polygonBoundary,
     sub_parcels: params.subParcels,
     lang: params.lang || 'ar',
