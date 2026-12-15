@@ -15,6 +15,15 @@ import {
   Language,
 } from './types';
 import { DEFAULT_PRIORITIES } from './fieldPresets';
+import {
+  DECISION_CACHE_TTL_SEC,
+  DECISION_UNAVAILABLE_CACHE_TTL_SEC,
+  TtlDedupeCache,
+  decisionCacheKey,
+  type DecisionCacheMeta,
+} from './decisionCache';
+
+export type { DecisionCacheMeta };
 
 export const PYTHON_ENGINE_URL =
   process.env.NEXT_PUBLIC_PYTHON_ENGINE_URL ||
@@ -433,11 +442,23 @@ export interface LiveRecommendation {
   [key: string]: unknown;
 }
 
+export interface LiveDecisionSourceStatus {
+  status: string;
+  from_cache?: boolean;
+  cache_age_sec?: number | null;
+  cache_ttl_sec?: number | null;
+  stale?: boolean;
+  elapsed_ms?: number;
+  error?: string | null;
+}
+
 export interface LiveDecisionResponse {
   success: boolean;
   generated_at_utc?: string;
   coordinates?: [number, number];
-  source_status?: Record<string, { status: string }>;
+  /** Declared cache state of this copy (age + TTL); hit=false when fresh. */
+  cache?: DecisionCacheMeta;
+  source_status?: Record<string, LiveDecisionSourceStatus>;
   inputs?: Record<string, { value: number | null; observation_time?: string | null }>;
   recommendations?: {
     et0: LiveRecommendation;
@@ -464,6 +485,19 @@ export interface LiveDecisionResponse {
   error?: string;
 }
 
+// One cache per realm: in the browser it survives dashboard remounts and
+// field switches back to a seen field; on the server it is shared by
+// /api/decision requests. The payload is point model/map data with no
+// user identity (see decisionCache.ts), and the key carries the
+// coordinates/crop/area, so a field change can never serve the previous
+// field's decision.
+const liveDecisionCache = new TtlDedupeCache<LiveDecisionResponse>();
+
+/** Drop cached decisions (explicit user retry must really refetch). */
+export function clearLiveDecisionCache(): void {
+  liveDecisionCache.clear();
+}
+
 export async function fetchLiveDecisionFromPython(params: {
   lat: number;
   lon: number;
@@ -471,42 +505,81 @@ export async function fetchLiveDecisionFromPython(params: {
   areaFeddan?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  forceRefresh?: boolean;
 }): Promise<LiveDecisionResponse> {
-  // First (uncached) live call fetches three upstreams and took ~8s locally;
-  // the old 5s telemetry timeout would abort it. Cached calls are ~ms.
-  const timeoutMs = params.timeoutMs ?? 25_000;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  if (params.signal) params.signal.addEventListener('abort', () => controller.abort());
-  try {
-    const endpoint =
-      typeof window !== 'undefined'
-        ? '/api/decision'
-        : `${PYTHON_ENGINE_URL}/api/v1/telemetry/live`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...engineHeaders(),
-      },
-      body: JSON.stringify({
-        lat: params.lat,
-        lon: params.lon,
-        crop_id: params.cropId || 'wheat_giza171',
-        area_feddan: params.areaFeddan,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!res.ok) throw new Error(`Engine returned status ${res.status}`);
-    return (await res.json()) as LiveDecisionResponse;
-  } catch (err: any) {
-    clearTimeout(timer);
-    throw new Error(
-      `[PythonBridge] Failed to fetch live decision: ${
-        err.name === 'AbortError' ? 'Request timed out after ' + timeoutMs + 'ms' : err.message
-      }`
-    );
-  }
+  // Cold call waits on the engine's parallel upstream fetches; the slowest
+  // declared source timeout is 12 s (SoilGrids), so 20 s bounds the whole
+  // call with headroom instead of the old 25 s UI timeout that fired
+  // while a sequential engine (52 s worst case) was still working.
+  const timeoutMs = params.timeoutMs ?? 20_000;
+  const key = decisionCacheKey(params);
+
+  const producer = async (): Promise<LiveDecisionResponse> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const endpoint =
+        typeof window !== 'undefined'
+          ? '/api/decision'
+          : `${PYTHON_ENGINE_URL}/api/v1/telemetry/live`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...engineHeaders(),
+        },
+        body: JSON.stringify({
+          lat: params.lat,
+          lon: params.lon,
+          crop_id: params.cropId || 'wheat_giza171',
+          area_feddan: params.areaFeddan,
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`Engine returned status ${res.status}`);
+      return (await res.json()) as LiveDecisionResponse;
+    } catch (err: any) {
+      throw new Error(
+        `[PythonBridge] Failed to fetch live decision: ${
+          err.name === 'AbortError' ? 'Request timed out after ' + timeoutMs + 'ms' : err.message
+        }`
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  // A caller aborting (field switch) must not kill the shared fetch other
+  // callers joined; it only stops this caller from waiting on it.
+  const fetchPromise = liveDecisionCache.getOrFetch(
+    key,
+    producer,
+    (value) =>
+      value.success && value.recommendations?.irrigation?.value != null
+        ? DECISION_CACHE_TTL_SEC
+        : DECISION_UNAVAILABLE_CACHE_TTL_SEC,
+    { forceRefresh: params.forceRefresh }
+  );
+  const { value, meta } = params.signal
+    ? await Promise.race([
+        fetchPromise,
+        new Promise<never>((_resolve, reject) => {
+          if (params.signal!.aborted) reject(new Error('Aborted'));
+          else
+            params.signal!.addEventListener(
+              'abort',
+              () => reject(new Error('Aborted')),
+              { once: true }
+            );
+        }),
+      ])
+    : await fetchPromise;
+  // Shallow copy so attaching this call's cache meta never mutates the
+  // stored copy other callers will read. If the inner layer (server route)
+  // served its own cached copy, keep that older age: a fresh trip to a
+  // cached copy must not reset the declared age to zero.
+  const effectiveMeta =
+    !meta.hit && value.cache?.hit ? value.cache : meta;
+  return { ...value, cache: effectiveMeta };
 }

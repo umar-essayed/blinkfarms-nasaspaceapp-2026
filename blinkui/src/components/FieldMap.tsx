@@ -41,26 +41,34 @@ interface FieldMapProps {
 
 type MapMode = 'satellite' | 'street' | 'topo';
 
-/** Short, quiet attribution — one small line, never crossing the edge. */
+/**
+ * Short, quiet attribution — one small line, never crossing the edge.
+ * maxNativeZoom caps tile requests at the zoom the provider actually
+ * serves for rural areas; past it Leaflet upscales the last real tile
+ * instead of requesting z19 tiles that 404 into blank grey.
+ */
 function layerFor(mode: MapMode, ar: boolean) {
   switch (mode) {
     case 'street':
       return {
         url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
         maxZoom: 19,
-        attribution: '© OpenStreetMap',
+        maxNativeZoom: 19,
+        attribution: '© OpenStreetMap contributors',
       };
     case 'topo':
       return {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
         maxZoom: 19,
-        attribution: 'Esri',
+        maxNativeZoom: 18,
+        attribution: 'Esri, HERE, Garmin',
       };
     default:
       return {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         maxZoom: 19,
-        attribution: 'Esri · Maxar',
+        maxNativeZoom: 18,
+        attribution: 'Esri, Maxar, Earthstar Geographics',
       };
   }
 }
@@ -100,6 +108,7 @@ export default function FieldMap({
   const boundaryLayerRef = useRef<any>(null);
   const draftLayerRef = useRef<any>(null);
   const baseLayerRef = useRef<any>(null);
+  const tileErrorShownRef = useRef(false);
 
   const [mapMode, setMapMode] = useState<MapMode>('satellite');
   const [isLocating, setIsLocating] = useState(false);
@@ -116,6 +125,23 @@ export default function FieldMap({
   isDrawingRef.current = isDrawing;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+
+  // Tile failure must be visible, and recovery must clear it. Attached to
+  // every base layer (initial and after a layer switch — previously the
+  // switch dropped the handler, so a dead layer failed silently), and
+  // tileload clears only the tile-error notice, not unrelated notices.
+  const attachTileFailureNotice = (layer: any) => {
+    layer?.on?.('tileerror', () => {
+      tileErrorShownRef.current = true;
+      setNotice(langRef.current === 'ar' ? 'صور الخريطة مش بتحمّل' : 'Map imagery failed to load');
+    });
+    layer?.on?.('tileload', () => {
+      if (tileErrorShownRef.current) {
+        tileErrorShownRef.current = false;
+        setNotice(null);
+      }
+    });
+  };
 
   const boundary = useMemo(
     () => normalizePolygonBoundary(polygonBoundary),
@@ -217,8 +243,11 @@ export default function FieldMap({
       const layer = layerFor('satellite', langRef.current === 'ar');
       baseLayerRef.current = L.tileLayer(layer.url, {
         maxZoom: layer.maxZoom,
+        maxNativeZoom: layer.maxNativeZoom,
         attribution: layer.attribution,
+        keepBuffer: 2,
       }).addTo(map);
+      attachTileFailureNotice(baseLayerRef.current);
       boundaryLayerRef.current = L.layerGroup().addTo(map);
       draftLayerRef.current = L.layerGroup().addTo(map);
 
@@ -270,10 +299,6 @@ export default function FieldMap({
         ro.observe(mapContainerRef.current);
         map.on('unload', () => ro.disconnect());
       }
-      baseLayerRef.current?.on?.('tileerror', () => {
-        setNotice(langRef.current === 'ar' ? 'صور الخريطة مش بتحمّل' : 'Map imagery failed to load');
-      });
-      baseLayerRef.current?.once?.('tileload', () => setNotice(null));
       drawBoundary(L, boundary, subParcels);
       if (boundary.length >= 3) {
         try {
@@ -310,8 +335,11 @@ export default function FieldMap({
     const layer = layerFor(mode, ar);
     baseLayerRef.current = L.tileLayer(layer.url, {
       maxZoom: layer.maxZoom,
+      maxNativeZoom: layer.maxNativeZoom,
       attribution: layer.attribution,
+      keepBuffer: 2,
     }).addTo(map);
+    attachTileFailureNotice(baseLayerRef.current);
     baseLayerRef.current.bringToBack();
   };
 

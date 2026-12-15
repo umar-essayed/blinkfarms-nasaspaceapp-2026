@@ -21,6 +21,7 @@ import {
 } from '@/lib/fieldPresets';
 import { simulateRotationStrategies } from '@/lib/fieldShiftEngine';
 import {
+  clearLiveDecisionCache,
   fetchLiveDecisionFromPython,
   fetchSimulationFromPython,
   type LiveUrgency,
@@ -134,6 +135,10 @@ export default function BlinkFarmsApp() {
   const [decisionMeta, setDecisionMeta] = useState<{
     urgency: LiveUrgency | null;
     depthWarning: boolean;
+    generatedAtUtc: string | null;
+    cacheHit: boolean;
+    cacheAgeSec: number;
+    anySourceStale: boolean;
   } | null>(null);
 
   /** Changing field wipes every trace of the previous field's data. */
@@ -148,6 +153,8 @@ export default function BlinkFarmsApp() {
   }, []);
 
   const retryTelemetry = useCallback(() => {
+    // Explicit retry must really refetch, not re-serve the cached copy.
+    clearLiveDecisionCache();
     setTelemetryStatus('loading');
     setRetryNonce((n) => n + 1);
   }, []);
@@ -293,7 +300,14 @@ export default function BlinkFarmsApp() {
         }
         setLiveTelemetry(mapped.telemetry);
         setServerVitals(mapped.vitals);
-        setDecisionMeta({ urgency: mapped.urgency, depthWarning: mapped.depthWarning });
+        setDecisionMeta({
+          urgency: mapped.urgency,
+          depthWarning: mapped.depthWarning,
+          generatedAtUtc: mapped.generatedAtUtc,
+          cacheHit: mapped.cacheHit,
+          cacheAgeSec: mapped.cacheAgeSec,
+          anySourceStale: mapped.anySourceStale,
+        });
         setTelemetryStatus('ready');
       } catch {
         if (cancelled) return;
@@ -808,6 +822,41 @@ export default function BlinkFarmsApp() {
                 onOpenScienceModal={openScience}
                 onRetry={retryTelemetry}
               />
+
+              {/* Data age, declared: a cached or stale copy says so with
+                  its age instead of reading as a fresh live fetch. */}
+              {telemetryStatus === 'ready' && decisionMeta?.generatedAtUtc && (
+                <p className="text-[11px] font-bold text-[#7E907C]" dir={ar ? 'rtl' : 'ltr'}>
+                  {(() => {
+                    const ageSec = Math.max(
+                      decisionMeta.cacheAgeSec,
+                      Math.round(
+                        (Date.now() - Date.parse(decisionMeta.generatedAtUtc)) / 1000
+                      )
+                    );
+                    const ageText =
+                      ageSec < 90
+                        ? ar
+                          ? 'من أقل من دقيقة'
+                          : 'under a minute old'
+                        : ar
+                          ? `من ${Math.round(ageSec / 60)} دقيقة`
+                          : `${Math.round(ageSec / 60)} min old`;
+                    const parts = [
+                      ar ? `القرار اتحسب ${ageText}` : `Decision computed ${ageText}`,
+                    ];
+                    if (decisionMeta.cacheHit)
+                      parts.push(ar ? 'نسخة محفوظة معلنة' : 'declared cached copy');
+                    if (decisionMeta.anySourceStale)
+                      parts.push(
+                        ar
+                          ? 'وفيه مصدر اتقدم بنسخة قديمة عشان المصدر واقع'
+                          : 'one source served stale while down'
+                      );
+                    return parts.join(' · ');
+                  })()}
+                </p>
+              )}
 
               <LiveDataList lat={currentLat} lon={currentLon} lang={lang} />
 

@@ -16,6 +16,14 @@ export interface LiveDecision {
   depthWarning: boolean;
   /** Irrigation estimate exists but rests on degraded/model inputs. */
   estimateDegraded: boolean;
+  /** When the engine generated this decision (ISO), for the age line. */
+  generatedAtUtc: string | null;
+  /** Declared cache state: hit + age/TTL, so old data never reads as live. */
+  cacheHit: boolean;
+  cacheAgeSec: number;
+  cacheTtlSec: number | null;
+  /** A source copy was served stale past its fresh TTL (engine-declared). */
+  anySourceStale: boolean;
 }
 
 const num = (v: unknown): number | null =>
@@ -141,5 +149,10 @@ export function mapLiveDecision(
     urgency: irr.urgency ?? null,
     depthWarning: (irr.limitations ?? []).some((l) => l.includes('>100')),
     estimateDegraded: irr.status !== 'ok',
+    generatedAtUtc: res.generated_at_utc ?? null,
+    cacheHit: Boolean(res.cache?.hit),
+    cacheAgeSec: res.cache?.age_sec ?? 0,
+    cacheTtlSec: res.cache?.ttl_sec ?? null,
+    anySourceStale: Object.values(res.source_status ?? {}).some((s) => s.stale),
   };
 }

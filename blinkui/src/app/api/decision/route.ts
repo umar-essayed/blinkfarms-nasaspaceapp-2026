@@ -13,8 +13,12 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const MAX_BODY_BYTES = 16 * 1024;
-// First uncached live call fetches three upstreams (~8s locally); cached ~ms.
-const ENGINE_TIMEOUT_MS = 25_000;
+// Cold call: engine fetches its three sources in parallel, slowest
+// declared source timeout 12 s (SoilGrids). 18 s bounds the route with
+// headroom; repeat calls for the same point are served from the declared
+// TTL cache in the bridge client (age/TTL in the body's `cache` meta and
+// the X-Decision-Cache/Age headers), so they return in ~ms.
+const ENGINE_TIMEOUT_MS = 18_000;
 const RATE_LIMIT_PER_MINUTE = 60;
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -101,7 +105,15 @@ export async function POST(request: Request) {
       timeoutMs: ENGINE_TIMEOUT_MS,
       signal: request.signal,
     });
-    return NextResponse.json(data);
+    return NextResponse.json(data, {
+      headers: {
+        'X-Decision-Cache': data.cache?.hit ? 'hit' : 'miss',
+        Age: String(Math.floor(data.cache?.age_sec ?? 0)),
+        // Browsers/proxies must not keep their own silent copy; the only
+        // cache is the declared one above.
+        'Cache-Control': 'no-store',
+      },
+    });
   } catch (error) {
     console.warn(
       'Live decision engine request failed:',

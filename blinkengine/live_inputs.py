@@ -20,12 +20,15 @@
 #   contract tests run on mock payloads with no network.
 # ==============================================================================
 
+import copy
 import json
 import math
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -88,12 +91,116 @@ SOILGRIDS_DEPTHS = ["0-5cm", "5-15cm", "15-30cm", "30-60cm"]
 SOILGRIDS_PROPERTIES = ["clay", "sand", "silt", "soc", "phh2o", "bdod", "wv0033", "wv1500"]
 
 _CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+# Failures are cached briefly too: measured 2026-12-15, SoilGrids regularly
+# hangs past 25 s, and without a negative cache every repeat request paid
+# the full timeout again (warm repeat measured 25.15 s). 60 s bounds the
+# damage while still letting a retry recover quickly; the cached failure
+# and its age are declared in the missing_reason, never hidden.
+_FAILURE_CACHE: Dict[str, Tuple[float, str]] = {}
+_CACHE_LOCK = threading.Lock()
 OPEN_METEO_CACHE_TTL_SEC = 600.0
 SOILGRIDS_CACHE_TTL_SEC = 86400.0
+FAILURE_CACHE_TTL_SEC = 60.0
+# Stale-if-error caps: past the fresh TTL a cached copy may still be served
+# when the source is down, but only within these caps and always marked
+# stale with its age. SoilGrids is a static map, so its cap is long;
+# Open-Meteo is weather, so its cap is hours, not days.
+OPEN_METEO_STALE_MAX_SEC = 6 * 3600.0
+SOILGRIDS_STALE_MAX_SEC = 30 * 86400.0
+# Per-source fetch timeouts. Sources run in parallel (collect_live_inputs),
+# so the worst case is the slowest single timeout (~12 s), not the sum
+# (previously sequential 15 + 25 + 12 = 52 s worst case, and the UI gave
+# up at 25 s while the engine kept working). SoilGrids gets the longest
+# budget because it is genuinely slow (10-40 s observed) and its values
+# gate the irrigation depth; past 12 s the decision degrades honestly
+# instead of hanging.
+OPEN_METEO_TIMEOUT_SEC = 8.0
+SOILGRIDS_TIMEOUT_SEC = 12.0
+NASA_POWER_TIMEOUT_SEC = 8.0
 
 
 def clear_caches() -> None:
-    _CACHE.clear()
+    with _CACHE_LOCK:
+        _CACHE.clear()
+        _FAILURE_CACHE.clear()
+
+
+def _cached_result(key: str, ttl_sec: float) -> Optional[Dict[str, Any]]:
+    """Fresh cache hit as an isolated copy carrying its declared age."""
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+    if not hit:
+        return None
+    age = time.monotonic() - hit[0]
+    if age >= ttl_sec:
+        return None
+    cached = copy.deepcopy(hit[1])
+    cached["from_cache"] = True
+    cached["cache_age_sec"] = round(age, 1)
+    cached["cache_ttl_sec"] = ttl_sec
+    cached["stale"] = False
+    return cached
+
+
+def _stale_result(key: str, ttl_sec: float, stale_max_sec: float,
+                  error: Exception) -> Optional[Dict[str, Any]]:
+    """Expired-but-usable copy served only when the source just failed.
+
+    Every input record gains a degraded reason naming the outage and the
+    copy's age, so stale data can never pass as fresh downstream.
+    """
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+    if not hit:
+        return None
+    age = time.monotonic() - hit[0]
+    if age >= stale_max_sec:
+        return None
+    cached = copy.deepcopy(hit[1])
+    reason = (
+        f"source fetch failed ({type(error).__name__}: {error}); "
+        f"serving cached copy aged {age:.0f}s (fresh TTL {ttl_sec:.0f}s, "
+        f"stale cap {stale_max_sec:.0f}s)"
+    )
+    for rec in cached.get("inputs", {}).values():
+        if rec.get("value") is not None:
+            rec["is_degraded"] = True
+            rec["degraded_reasons"] = list(rec.get("degraded_reasons") or []) + [reason]
+    cached["from_cache"] = True
+    cached["cache_age_sec"] = round(age, 1)
+    cached["cache_ttl_sec"] = ttl_sec
+    cached["stale"] = True
+    return cached
+
+
+def _raise_if_failure_cached(key: str) -> None:
+    with _CACHE_LOCK:
+        hit = _FAILURE_CACHE.get(key)
+    if not hit:
+        return
+    age = time.monotonic() - hit[0]
+    if age < FAILURE_CACHE_TTL_SEC:
+        raise RuntimeError(
+            f"{hit[1]} (failure cached {age:.0f}s ago; "
+            f"next retry in {FAILURE_CACHE_TTL_SEC - age:.0f}s)"
+        )
+
+
+def _store_result(key: str, result: Dict[str, Any], ttl_sec: float) -> Dict[str, Any]:
+    result["from_cache"] = False
+    result["cache_age_sec"] = 0.0
+    result["cache_ttl_sec"] = ttl_sec
+    result["stale"] = False
+    with _CACHE_LOCK:
+        _CACHE[key] = (time.monotonic(), copy.deepcopy(result))
+        _FAILURE_CACHE.pop(key, None)
+    return result
+
+
+def _store_failure(key: str, error: Exception) -> None:
+    with _CACHE_LOCK:
+        _FAILURE_CACHE[key] = (
+            time.monotonic(), f"{type(error).__name__}: {error}")
 
 
 def _now_iso(now: Optional[datetime] = None) -> str:
@@ -368,25 +475,34 @@ def parse_open_meteo(
 
 
 def fetch_open_meteo(lat, lon, fetch_json: Optional[FetchJson] = None,
-                     now: Optional[datetime] = None, timeout_sec: float = 15.0) -> Dict[str, Any]:
+                     now: Optional[datetime] = None,
+                     timeout_sec: float = OPEN_METEO_TIMEOUT_SEC) -> Dict[str, Any]:
     lat, lon = validate_coordinates(lat, lon)
     now = now or datetime.now(timezone.utc)
     url = open_meteo_url(lat, lon)
     if fetch_json is None:
         key = f"om:{lat:.3f}:{lon:.3f}"
-        hit = _CACHE.get(key)
-        if hit and time.monotonic() - hit[0] < OPEN_METEO_CACHE_TTL_SEC:
-            cached = dict(hit[1])
-            cached["from_cache"] = True
-            return cached
-        payload = _default_fetch_json(url, timeout_sec)
+        hit = _cached_result(key, OPEN_METEO_CACHE_TTL_SEC)
+        if hit is not None:
+            return hit
+        _raise_if_failure_cached(key)
+        try:
+            payload = _default_fetch_json(url, timeout_sec)
+        except Exception as e:
+            stale = _stale_result(key, OPEN_METEO_CACHE_TTL_SEC,
+                                   OPEN_METEO_STALE_MAX_SEC, e)
+            if stale is not None:
+                return stale
+            _store_failure(key, e)
+            raise
         result = parse_open_meteo(payload, _now_iso(now), now=now)
-        result["from_cache"] = False
-        _CACHE[key] = (time.monotonic(), result)
-        return result
+        return _store_result(key, result, OPEN_METEO_CACHE_TTL_SEC)
     payload = fetch_json(url, timeout_sec)
     result = parse_open_meteo(payload, _now_iso(now), now=now)
     result["from_cache"] = False
+    result["cache_age_sec"] = 0.0
+    result["cache_ttl_sec"] = OPEN_METEO_CACHE_TTL_SEC
+    result["stale"] = False
     return result
 
 
@@ -470,25 +586,34 @@ def parse_soilgrids(payload: Dict[str, Any], retrieved_at: str) -> Dict[str, Any
 
 
 def fetch_soilgrids(lat, lon, fetch_json: Optional[FetchJson] = None,
-                    now: Optional[datetime] = None, timeout_sec: float = 25.0) -> Dict[str, Any]:
+                    now: Optional[datetime] = None,
+                    timeout_sec: float = SOILGRIDS_TIMEOUT_SEC) -> Dict[str, Any]:
     lat, lon = validate_coordinates(lat, lon)
     now = now or datetime.now(timezone.utc)
     url = soilgrids_url(lat, lon)
     if fetch_json is None:
         key = f"sg:{lat:.3f}:{lon:.3f}"
-        hit = _CACHE.get(key)
-        if hit and time.monotonic() - hit[0] < SOILGRIDS_CACHE_TTL_SEC:
-            cached = dict(hit[1])
-            cached["from_cache"] = True
-            return cached
-        payload = _default_fetch_json(url, timeout_sec)
+        hit = _cached_result(key, SOILGRIDS_CACHE_TTL_SEC)
+        if hit is not None:
+            return hit
+        _raise_if_failure_cached(key)
+        try:
+            payload = _default_fetch_json(url, timeout_sec)
+        except Exception as e:
+            stale = _stale_result(key, SOILGRIDS_CACHE_TTL_SEC,
+                                   SOILGRIDS_STALE_MAX_SEC, e)
+            if stale is not None:
+                return stale
+            _store_failure(key, e)
+            raise
         result = parse_soilgrids(payload, _now_iso(now))
-        result["from_cache"] = False
-        _CACHE[key] = (time.monotonic(), result)
-        return result
+        return _store_result(key, result, SOILGRIDS_CACHE_TTL_SEC)
     payload = fetch_json(url, timeout_sec)
     result = parse_soilgrids(payload, _now_iso(now))
     result["from_cache"] = False
+    result["cache_age_sec"] = 0.0
+    result["cache_ttl_sec"] = SOILGRIDS_CACHE_TTL_SEC
+    result["stale"] = False
     return result
 
 
@@ -497,12 +622,17 @@ def fetch_soilgrids(lat, lon, fetch_json: Optional[FetchJson] = None,
 # ------------------------------------------------------------------------------
 
 def fetch_nasa_power_inputs(lat, lon, nasa_fetcher=None,
-                            now: Optional[datetime] = None) -> Dict[str, Any]:
+                            now: Optional[datetime] = None,
+                            timeout_sec: float = NASA_POWER_TIMEOUT_SEC) -> Dict[str, Any]:
     lat, lon = validate_coordinates(lat, lon)
     now = now or datetime.now(timezone.utc)
     retrieved = _now_iso(now)
-    fetcher = nasa_fetcher or fetch_nasa_power_live
-    obs = fetcher(lat, lon)  # may raise; caller converts to unavailable
+    if nasa_fetcher is None:
+        # Default path carries the declared per-source timeout; injected
+        # fetchers (tests) keep the plain (lat, lon) signature.
+        obs = fetch_nasa_power_live(lat, lon, timeout_sec=timeout_sec)
+    else:
+        obs = nasa_fetcher(lat, lon)  # may raise; caller converts to unavailable
     atmo = compute_live_biophysical_atmosphere(obs)
     obs_iso = obs.get("observation_date_iso")
     degraded = list(obs.get("degraded_reasons") or [])
@@ -528,11 +658,24 @@ def fetch_nasa_power_inputs(lat, lon, nasa_fetcher=None,
             missing_reason=None if value is not None else "NASA POWER observation lacks this field",
             processing_method=method,
         )
+    # Propagate the NASA client's own cache state: previously source_status
+    # always claimed from_cache=false for NASA even on a cache hit.
+    retrieved_dt = _parse_time(obs.get("retrieved_at"))
+    cache_age = (
+        max(0.0, (now - retrieved_dt).total_seconds())
+        if retrieved_dt is not None and obs.get("from_cache") else 0.0
+    )
     return {
         "inputs": inputs,
         "observation_date": obs_iso,
         "observation_age_days": obs.get("observation_age_days"),
         "substituted_fields": obs.get("substituted_fields") or [],
+        "from_cache": bool(obs.get("from_cache")),
+        "cache_age_sec": round(cache_age, 1),
+        # NASA client cache is keyed by the requested date window, so it
+        # rolls over daily rather than expiring on a TTL.
+        "cache_ttl_sec": None,
+        "stale": False,
     }
 
 
@@ -587,9 +730,12 @@ def collect_live_inputs(
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """
-    Fetch all keyless sources for a point. Never raises for a source outage
-    (only for impossible coordinates); a dead source becomes null inputs
-    with the failure as missing_reason and source_status='unavailable'.
+    Fetch all keyless sources for a point, in parallel. Never raises for a
+    source outage (only for impossible coordinates); a dead source becomes
+    null inputs with the failure as missing_reason and
+    source_status='unavailable'. Each source_status entry declares
+    elapsed_ms, from_cache, cache_age_sec, cache_ttl_sec and stale, so a
+    cached or stale copy can never pass as a fresh live fetch.
     """
     lat, lon = validate_coordinates(lat, lon)
     now = now or datetime.now(timezone.utc)
@@ -606,13 +752,29 @@ def collect_live_inputs(
         "source_status": {},
     }
 
-    def run(key, fn, merge):
+    def run(key, fn):
+        """Fetch one source; returns (key, result_or_None, error, elapsed_ms).
+
+        Runs on a worker thread and touches no shared bundle state; merging
+        happens on the caller thread in a fixed order.
+        """
+        t0 = time.monotonic()
         try:
             result = fn()
         except Exception as e:  # noqa: BLE001 - source outage => honest nulls
-            reason = f"{key} fetch failed: {type(e).__name__}: {e}"
+            return key, None, e, round((time.monotonic() - t0) * 1000)
+        return key, result, None, round((time.monotonic() - t0) * 1000)
+
+    def apply(key, result, error, elapsed_ms, merge):
+        if error is not None:
+            reason = f"{key} fetch failed: {type(error).__name__}: {error}"
             bundle["inputs"].update(_unavailable_inputs(key, reason, retrieved))
-            bundle["source_status"][key] = {"status": "unavailable", "error": reason}
+            bundle["source_status"][key] = {
+                "status": "unavailable", "error": reason,
+                "from_cache": False, "cache_age_sec": None,
+                "cache_ttl_sec": None, "stale": False,
+                "elapsed_ms": elapsed_ms,
+            }
             return
         merge(result)
         degraded = any(
@@ -621,6 +783,10 @@ def collect_live_inputs(
         bundle["source_status"][key] = {
             "status": "degraded" if degraded else "ok",
             "from_cache": bool(result.get("from_cache")),
+            "cache_age_sec": result.get("cache_age_sec"),
+            "cache_ttl_sec": result.get("cache_ttl_sec"),
+            "stale": bool(result.get("stale")),
+            "elapsed_ms": elapsed_ms,
             "error": None,
         }
 
@@ -642,14 +808,32 @@ def collect_live_inputs(
             "substituted_fields": r["substituted_fields"],
         }
 
-    run("open_meteo", lambda: fetch_open_meteo(lat, lon, fetch_json=fetch_json, now=now), merge_om)
-    run("soilgrids", lambda: fetch_soilgrids(lat, lon, fetch_json=fetch_json, now=now), merge_sg)
+    jobs = [
+        ("open_meteo",
+         lambda: fetch_open_meteo(lat, lon, fetch_json=fetch_json, now=now), merge_om),
+        ("soilgrids",
+         lambda: fetch_soilgrids(lat, lon, fetch_json=fetch_json, now=now), merge_sg),
+    ]
     if include_nasa_power:
-        run("nasa_power",
+        jobs.append((
+            "nasa_power",
             lambda: fetch_nasa_power_inputs(lat, lon, nasa_fetcher=nasa_fetcher, now=now),
-            merge_nasa)
-    else:
+            merge_nasa,
+        ))
+    # Parallel: total time is the slowest source, not the sum. Measured
+    # before this change: 13.9 s cold when SoilGrids answered (~10 s) and
+    # 27-28.6 s when it hung to its old 25 s timeout, sequentially.
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        futures = [pool.submit(run, key, fn) for key, fn, _ in jobs]
+        outcomes = [f.result() for f in futures]
+    for (key, _fn, merge), (_k, result, error, elapsed_ms) in zip(jobs, outcomes):
+        apply(key, result, error, elapsed_ms, merge)
+    if not include_nasa_power:
         bundle["inputs"].update(_unavailable_inputs(
             "nasa_power", "NASA POWER not requested (include_nasa_power=false)", retrieved))
-        bundle["source_status"]["nasa_power"] = {"status": "not_requested", "error": None}
+        bundle["source_status"]["nasa_power"] = {
+            "status": "not_requested", "error": None, "from_cache": False,
+            "cache_age_sec": None, "cache_ttl_sec": None, "stale": False,
+            "elapsed_ms": 0,
+        }
     return bundle

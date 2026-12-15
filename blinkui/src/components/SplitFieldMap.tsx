@@ -35,7 +35,7 @@ interface SplitFieldMapProps {
 }
 
 const ESRI_ATTRIBUTION =
-  'Esri · Maxar';
+  'Esri, Maxar, Earthstar Geographics';
 
 function escapeHtml(value: string): string {
   return value
@@ -214,15 +214,26 @@ export default function SplitFieldMap({
         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         {
           maxZoom: 19,
+          // Upscale past the provider's rural native zoom instead of
+          // requesting z19 tiles that 404 into blank grey.
+          maxNativeZoom: 18,
+          keepBuffer: 2,
           attribution: `${ESRI_ATTRIBUTION} · ${
             langRef.current === 'ar' ? 'تاريخ غير معروف' : 'date unknown'
           }`,
         },
       ).addTo(map);
+      let tileErrorShown = false;
       baseLayer.on('tileerror', () => {
+        tileErrorShown = true;
         setNotice(langRef.current === 'ar' ? 'صور الخريطة مش بتحمّل' : 'Map imagery failed to load');
       });
-      baseLayer.once('tileload', () => setNotice(null));
+      baseLayer.on('tileload', () => {
+        if (tileErrorShown) {
+          tileErrorShown = false;
+          setNotice(null);
+        }
+      });
 
       parcelLayerGroupRef.current = L.layerGroup().addTo(map);
       editLayerGroupRef.current = L.layerGroup().addTo(map);

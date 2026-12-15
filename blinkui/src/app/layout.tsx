@@ -45,6 +45,12 @@ export default function RootLayout({
       dir="rtl"
       className={`${cairo.variable} scroll-smooth w-full overflow-x-hidden bg-[#F8F5EE]`}
     >
+      <head>
+        {/* Tile hosts: warm DNS/TLS before the map mounts so first tiles
+            do not pay connection setup. No data is prefetched. */}
+        <link rel="preconnect" href="https://server.arcgisonline.com" />
+        <link rel="preconnect" href="https://tile.openstreetmap.org" />
+      </head>
       <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden font-sans bg-[#F8F5EE] text-[#243023]">
         {children}
         <script
