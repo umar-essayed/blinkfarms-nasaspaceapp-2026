@@ -15,9 +15,10 @@ export const dynamic = 'force-dynamic';
 const MAX_BODY_BYTES = 16 * 1024;
 // Cold call: engine fetches its three sources in parallel, slowest
 // declared source timeout 12 s (SoilGrids). 18 s bounds the route with
-// headroom; repeat calls for the same point are served from the declared
-// TTL cache in the bridge client (age/TTL in the body's `cache` meta and
-// the X-Decision-Cache/Age headers), so they return in ~ms.
+// headroom (pre-parallelism the honest partial answer took ~25 s and a
+// 25 s proxy raced it into a 502 — measured r8 E2E). Repeat calls for the
+// same point are served from the declared TTL cache in the bridge client
+// (age/TTL in the body's `cache` meta and X-Decision-Cache/Age headers).
 const ENGINE_TIMEOUT_MS = 18_000;
 const RATE_LIMIT_PER_MINUTE = 60;
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;

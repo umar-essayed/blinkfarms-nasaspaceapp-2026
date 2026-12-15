@@ -2,6 +2,7 @@
 // guessed id from another account behaves exactly like a missing row (404).
 import { getDb, type Row } from './db';
 import { newId, nowIso, rowToUser, type AuthUser } from './auth';
+import { calculatePolygonAreaFeddan, type LatLon } from '../fieldPresets';
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const parseJson = (v: unknown) => {
@@ -84,6 +85,14 @@ export function parseFieldInput(body: Record<string, unknown> | null, partial: b
         Number.isFinite(pt[0]) && Math.abs(pt[0]) <= 90 &&
         Number.isFinite(pt[1]) && Math.abs(pt[1]) <= 180);
     if (!valid) return { ok: false, error: 'invalid_polygon' };
+    // Area is derived from the boundary, never trusted from the client:
+    // a polygon with a lying areaFeddan (r8 E2E: 9999 feddan stored for a
+    // ~5 feddan ring) would poison every per-feddan number downstream.
+    if (out.polygon.length >= 3) {
+      const computed = calculatePolygonAreaFeddan(out.polygon as LatLon[]);
+      if (!(computed > 0)) return { ok: false, error: 'invalid_polygon' };
+      out.areaFeddan = Number(computed.toFixed(2));
+    }
   }
   return { ok: true, value: out };
 }

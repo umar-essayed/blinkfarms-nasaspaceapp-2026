@@ -9,8 +9,9 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
+import { calculatePolygonAreaFeddan, polygonCentroid, type LatLon } from '@/lib/fieldPresets';
 import { goalRoute, readOnboarding, saveCustomField } from '@/lib/flow';
+import { accountApi } from '@/lib/accountClient';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { CheckIcon, MapIcon, MapPinIcon } from '@/components/Icons';
 
@@ -36,23 +37,44 @@ export default function NewFieldPage() {
   const [name, setName] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   if (!ready) return <PageLoading lang={lang} />;
 
   const area = polygon ? calculatePolygonAreaFeddan(polygon) : null;
   const canSave = Boolean(polygon && polygon.length >= 3 && area && area > 0);
 
-  const save = () => {
-    if (!canSave || !polygon || !area) {
-      setSaveError(ar ? 'ارسم الحدود الأول.' : 'Draw the boundary first.');
+  const save = async () => {
+    if (!canSave || !polygon || !area || saving) {
+      if (!canSave) setSaveError(ar ? 'ارسم الحدود الأول.' : 'Draw the boundary first.');
       return;
     }
     setSaveError(null);
-    saveCustomField({
-      name: name.trim() || (ar ? 'حقلّي' : 'My field'),
-      polygon,
-      areaFeddan: Number(area.toFixed(2)),
-    });
+    setSaving(true);
+    const fieldName = name.trim() || (ar ? 'حقلّي' : 'My field');
+    const areaFeddan = Number(area.toFixed(2));
+    // Device copy first (dashboard/chat read it), then the account copy so
+    // the field survives this device and a second field does not erase it.
+    saveCustomField({ name: fieldName, polygon, areaFeddan });
+    const centre = polygonCentroid(polygon);
+    try {
+      const { status } = await accountApi.createField({
+        name: fieldName,
+        latitude: centre ? centre[0] : polygon[0][0],
+        longitude: centre ? centre[1] : polygon[0][1],
+        areaFeddan,
+        polygon,
+      });
+      if (status !== 201) throw new Error(`save failed: ${status}`);
+    } catch {
+      setSaving(false);
+      setSaveError(
+        ar
+          ? 'اتحفظ على الجهاز ده بس — حفظ الحساب فشل. جرّب تاني أو افتح من «حقولي».'
+          : 'Saved on this device only — account save failed. Retry, or open it from My fields.',
+      );
+      return;
+    }
     router.push(goalRoute(readOnboarding().goal));
   };
 
@@ -145,7 +167,7 @@ export default function NewFieldPage() {
             <button
               type="button"
               className="bf-btn bf-btn-primary bf-btn-block min-h-[56px] text-base hidden md:flex"
-              disabled={!canSave}
+              disabled={!canSave || saving}
               onClick={save}
             >
               <CheckIcon className="w-5 h-5" size={20} />
@@ -199,7 +221,7 @@ export default function NewFieldPage() {
         <button
           type="button"
           className="bf-btn bf-btn-primary shrink-0 min-h-[52px] px-6 text-base"
-          disabled={!canSave}
+          disabled={!canSave || saving}
           onClick={save}
         >
           <CheckIcon className="w-5 h-5" size={20} />

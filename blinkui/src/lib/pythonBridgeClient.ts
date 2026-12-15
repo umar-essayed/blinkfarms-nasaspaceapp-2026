@@ -142,7 +142,13 @@ export async function checkPythonEngineHealth(timeoutMs: number = 2000): Promise
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/health`, {
+    // Browser: go through the UI server proxy (engine CORS does not allow
+    // the UI origin, so a direct call reports a healthy engine as down).
+    const endpoint =
+      typeof window !== 'undefined'
+        ? '/api/engine-health'
+        : `${PYTHON_ENGINE_URL}/api/v1/health`;
+    const res = await fetch(endpoint, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal: controller.signal,
