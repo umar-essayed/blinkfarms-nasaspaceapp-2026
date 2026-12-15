@@ -59,3 +59,32 @@ test('/settings is gone: no page, no links, permanent redirect to /profile', () 
   assert.match(config, /source: '\/settings', destination: '\/profile', permanent: true/);
   assert.throws(() => read('src/app/settings/page.tsx'));
 });
+
+test('one shared mobile bottom nav on every app page (عمور 2026-12-15)', () => {
+  // Dashboard used to hand-roll a 3-item bar (Field/Rotation/BlinkAI)
+  // and chat had none; every app page now renders the same MobileNav.
+  const pages = {
+    'src/app/dashboard/page.tsx': /<MobileNav\s+active=\{activeTab === 'rotation' \? 'rotation' : 'dashboard'\}/,
+    'src/app/chat/page.tsx': /<MobileNav active="chat" lang=\{lang\} \/>/,
+    'src/app/fields/page.tsx': /<MobileNav active="fields" lang=\{lang\} \/>/,
+    'src/app/fields/new/page.tsx': /<MobileNav active="fields" lang=\{lang\} \/>/,
+    'src/app/map/page.tsx': /<MobileNav active="fields" lang=\{lang\} \/>/,
+    'src/app/profile/page.tsx': /<MobileNav active="profile" lang=\{lang\} \/>/,
+  };
+  for (const [f, re] of Object.entries(pages)) {
+    const s = read(f);
+    assert.match(s, re, `${f} renders the shared MobileNav`);
+    assert.equal((s.match(/<MobileNav/g) || []).length, 1, `${f} renders it once`);
+    assert.ok(!s.includes('bf-bottomnav'), `${f} does not hand-roll the bar`);
+  }
+  const dash = read('src/app/dashboard/page.tsx');
+  assert.ok(!dash.includes('Mobile Bottom Navigation Bar (original'),
+    'dashboard custom 3-item bar is gone');
+  // Chat reserves mobile space so the fixed bar never covers the composer.
+  assert.match(read('src/app/chat/page.tsx'), /max-md:pb-24/);
+  // Pre-account screens stay without a bottom nav.
+  for (const f of ['src/app/page.tsx', 'src/app/login/page.tsx', 'src/app/onboarding/page.tsx',
+    'src/app/forgot-password/page.tsx', 'src/app/reset-password/page.tsx']) {
+    assert.ok(!read(f).includes('MobileNav'), `${f} has no bottom nav`);
+  }
+});

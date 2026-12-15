@@ -34,7 +34,7 @@ import {
   selectSampleField,
   writeLang,
 } from '@/lib/flow';
-import { PageLoading } from '@/components/AppNav';
+import { MobileNav, PageLoading } from '@/components/AppNav';
 import { Alert } from '@/components/ui';
 import { fmtDisplayDate } from '@/lib/i18n';
 import { accountApi, csrfHeaders, type AccountField } from '@/lib/accountClient';
@@ -1123,7 +1123,7 @@ export default function DedicatedChatPage() {
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="fixed inset-0 w-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-[#F8F5EE] text-[#243023] font-sans select-none flex"
+      className="fixed inset-0 w-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-[#F8F5EE] text-[#243023] font-sans select-none flex max-md:pb-24"
     >
       {/* =========================================================================
           1. CHATGPT-LIKE COLLAPSIBLE SIDEBAR
@@ -1139,7 +1139,7 @@ export default function DedicatedChatPage() {
       <aside
         className={`fixed md:relative inset-y-0 ${
           lang === 'ar' ? 'right-0' : 'left-0'
-        } z-50 flex flex-col justify-between bg-[#FAF7F2] border-x border-[#384536]/10 transition-all duration-300 ease-in-out shrink-0 overflow-hidden ${
+        } z-[2100] md:z-50 flex flex-col justify-between bg-[#FAF7F2] border-x border-[#384536]/10 transition-all duration-300 ease-in-out shrink-0 overflow-hidden ${
           isSidebarOpen
             ? 'w-72 translate-x-0'
             : lang === 'ar'
@@ -1898,6 +1898,10 @@ export default function DedicatedChatPage() {
           </form>
         </div>
       </main>
+
+      {/* Same shared mobile bottom nav as every app page; the root
+          reserves pb-24 on mobile so it never covers the composer. */}
+      <MobileNav active="chat" lang={lang} />
 
       {/* Push-to-talk voice overlay (batch recording, not live streaming) */}
       <LiveVoiceOverlay

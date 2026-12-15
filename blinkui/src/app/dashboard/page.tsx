@@ -66,7 +66,7 @@ import {
   readDeviceFieldState,
   saveBoundaryToAccount,
 } from '@/lib/fieldSync';
-import { PageLoading } from '@/components/AppNav';
+import { MobileNav, PageLoading } from '@/components/AppNav';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
 import { UserProfile } from '@/components/AuthGateway';
@@ -1750,44 +1750,18 @@ export default function BlinkFarmsApp() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar (original: Radar, Rotation, BlinkAI) */}
-      <nav
-        aria-label={d.mainNav}
-        className="md:hidden fixed bottom-0 inset-x-0 z-[2000] bg-[#FAF7F2]/95 backdrop-blur-2xl border-t border-[#384536]/10 px-3 py-2 pb-5 flex items-stretch gap-1 shadow-2xl max-w-full overflow-hidden"
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTab('radar')}
-          aria-current={activeTab === 'radar' ? 'page' : undefined}
-          className={`flex flex-1 min-w-0 min-h-11 flex-col items-center justify-center gap-1 text-[11px] font-bold py-1.5 px-2 rounded-2xl transition-all active:scale-95 ${
-            activeTab === 'radar' ? 'text-[#384536] bg-[#384536]/10' : 'text-[#576855]'
-          }`}
-        >
-          <LightningIcon className="w-5 h-5" />
-          <span>{d.tabRadar}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('rotation')}
-          aria-current={activeTab === 'rotation' ? 'page' : undefined}
-          className={`flex flex-1 min-w-0 min-h-11 flex-col items-center justify-center gap-1 text-[11px] font-bold py-1.5 px-2 rounded-2xl transition-all active:scale-95 ${
-            activeTab === 'rotation' ? 'text-[#384536] bg-[#384536]/10' : 'text-[#576855]'
-          }`}
-        >
-          <RefreshIcon className="w-5 h-5" />
-          <span>{d.tabRotation}</span>
-        </button>
-
-        <Link
-          href="/chat"
-          className="flex flex-1 min-w-0 min-h-11 flex-col items-center justify-center gap-1 text-[11px] font-bold py-1.5 px-2 rounded-2xl transition-all active:scale-95 text-[#576855] hover:text-[#384536]"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/blink-ai-logo.png" alt="" className="w-5 h-5 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
-          <span dir="ltr" className="[unicode-bidi:isolate]">BlinkAI</span>
-        </Link>
-      </nav>
+      {/* One shared mobile bottom nav on every app page (عمور
+          2026-12-15): dashboard/rotation switch tabs in-page, fields
+          and chat are links — same items/order/icons/labels as
+          fields/profile/map/chat. */}
+      <MobileNav
+        active={activeTab === 'rotation' ? 'rotation' : 'dashboard'}
+        lang={lang}
+        onSection={(section) => {
+          setActiveTab(section === 'rotation' ? 'rotation' : 'radar');
+          return true;
+        }}
+      />
 
       {/* Details inspector (values, sources, equations) */}
       <NasaScienceLabModal
