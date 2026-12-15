@@ -1,8 +1,10 @@
 'use client';
 
-// Shared app chrome for the pages/flow slice: one header + one mobile bottom
-// nav so dashboard/fields/map/settings/chat feel like one product.
-// Active state is passed explicitly by each page (no route guessing).
+// Shared app chrome, restored to the original d8cfd16 composition:
+// a sticky cream top bar (logo + name, segmented pill nav on md+,
+// forest language pill) and a mobile bottom nav. No sidebar — the
+// original never had one. Active state is passed explicitly by each
+// page (no route guessing).
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -27,7 +29,17 @@ const LABELS: Record<AppSection, { ar: string; en: string; href: string }> = {
   settings: { ar: 'الإعدادات', en: 'Settings', href: '/settings' },
 };
 
+/* Pill-nav icons are w-4 like the original header tabs; the mobile
+   bottom nav keeps w-5 like the original bottom bar. */
 const ICONS: Record<AppSection, React.ReactNode> = {
+  dashboard: <LightningIcon className="w-4 h-4" size={16} />,
+  fields: <LayersIcon className="w-4 h-4" size={16} />,
+  rotation: <RefreshIcon className="w-4 h-4" size={16} />,
+  chat: <MessageCircleIcon className="w-4 h-4" size={16} />,
+  settings: <SlidersIcon className="w-4 h-4" size={16} />,
+};
+
+const BOTTOM_ICONS: Record<AppSection, React.ReactNode> = {
   dashboard: <LightningIcon className="w-5 h-5" size={20} />,
   fields: <LayersIcon className="w-5 h-5" size={20} />,
   rotation: <RefreshIcon className="w-5 h-5" size={20} />,
@@ -51,12 +63,6 @@ export function MobileNav({
     <nav
       aria-label={lang === 'ar' ? 'التنقل الرئيسي' : 'Main navigation'}
       className="bf-bottomnav"
-      style={{
-        background: 'rgba(248, 245, 238, 0.9)',
-        backdropFilter: 'blur(20px)',
-        WebkitBackdropFilter: 'blur(20px)',
-        borderTop: '1px solid rgba(56, 69, 54, 0.12)',
-      }}
     >
       {ORDER.map((s) =>
         onSection && (s === 'dashboard' || s === 'rotation') ? (
@@ -67,7 +73,7 @@ export function MobileNav({
             aria-current={active === s ? 'page' : undefined}
             className="bf-bottom-nav-item"
           >
-            {ICONS[s]}
+            {BOTTOM_ICONS[s]}
             <span>{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
           </button>
         ) : (
@@ -77,7 +83,7 @@ export function MobileNav({
             aria-current={active === s ? 'page' : undefined}
             className="bf-bottom-nav-item"
           >
-            {ICONS[s]}
+            {BOTTOM_ICONS[s]}
             <span>{lang === 'ar' ? LABELS[s].ar : LABELS[s].en}</span>
           </Link>
         )
@@ -96,44 +102,18 @@ export function AppHeader({
   onToggleLang: () => void;
 }) {
   const ar = lang === 'ar';
-  const brand = (
-    <Link href="/dashboard" className="bf-brand" aria-label="BlinkFarms">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/logo.png" alt="" width={32} height={32} />
-      <span className="bf-brand-name">BlinkFarms</span>
-    </Link>
-  );
-  const langButton = (
-    <button type="button" onClick={onToggleLang} className="bf-btn bf-btn-secondary shrink-0">
-      {ar ? 'English' : 'عربي'}
-    </button>
-  );
-  const chromeStyle: React.CSSProperties = {
-    background: 'rgba(248, 245, 238, 0.88)',
-    backdropFilter: 'blur(20px)',
-    WebkitBackdropFilter: 'blur(20px)',
-  };
   return (
-    <>
-      {/* Mobile: logo + name + one button, nothing else. */}
-      <header
-        className="bf-mobile-header"
-        style={{ ...chromeStyle, borderBottom: '1px solid rgba(56, 69, 54, 0.12)' }}
-      >
-        <div className="bf-mobile-header-inner min-w-0 overflow-hidden">
-          {brand}
-          <span className="ms-auto shrink-0">{langButton}</span>
-        </div>
-      </header>
-      {/* Desktop: cream translucent sidebar, active item in forest. */}
-      <aside
-        className="bf-sidebar"
-        style={{ ...chromeStyle, borderInlineEnd: '1px solid rgba(56, 69, 54, 0.12)' }}
-      >
-        {brand}
+    <header className="bf-header">
+      <div className="bf-header-inner">
+        <Link href="/dashboard" className="bf-brand" aria-label="BlinkFarms">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="" width={36} height={36} />
+          <span className="bf-brand-name">BlinkFarms</span>
+        </Link>
+        {/* Desktop/tablet segmented pill nav, as in the original header */}
         <nav
           aria-label={ar ? 'التنقل الرئيسي' : 'Main navigation'}
-          className="bf-sidebar-nav"
+          className="bf-nav-pill"
         >
           {ORDER.map((s) => (
             <Link
@@ -147,9 +127,11 @@ export function AppHeader({
             </Link>
           ))}
         </nav>
-        <div className="bf-sidebar-footer">{langButton}</div>
-      </aside>
-    </>
+        <button type="button" onClick={onToggleLang} className="bf-lang-btn">
+          {ar ? 'English' : 'عربي'}
+        </button>
+      </div>
+    </header>
   );
 }
 
@@ -200,7 +182,7 @@ export function PageLoading({ lang }: { lang: Language }) {
       role="status"
       aria-busy="true"
     >
-      <div className="bf-card w-full max-w-sm p-6 space-y-3" style={{ borderRadius: 24 }}>
+      <div className="bf-card w-full max-w-sm p-6 space-y-3">
         <div className="bf-skeleton h-6 w-2/3" />
         <div className="bf-skeleton h-4 w-full" />
         <div className="bf-skeleton h-4 w-4/5" />

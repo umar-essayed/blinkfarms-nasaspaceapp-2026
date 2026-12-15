@@ -40,8 +40,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ar" dir="rtl" className={`${cairo.variable} w-full overflow-x-hidden`}>
-      <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden">
+    <html
+      lang="ar"
+      dir="rtl"
+      className={`${cairo.variable} scroll-smooth w-full overflow-x-hidden bg-[#F8F5EE]`}
+    >
+      <body className="antialiased min-h-screen w-full max-w-full overflow-x-hidden font-sans bg-[#F8F5EE] text-[#243023]">
         {children}
         <script
           dangerouslySetInnerHTML={{

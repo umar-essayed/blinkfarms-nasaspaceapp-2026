@@ -1,10 +1,13 @@
 import type { Config } from 'tailwindcss';
 
 /**
- * BlinkFarms design system — round 4: Omar's original identity (d8cfd16)
- * restored. Forest ruin + cream frosting, organic translucent cards,
- * soft large radii, Cairo 400..900 as the only font. Mirrors the
- * --bf-* tokens in globals.css (the single source of truth).
+ * BlinkFarms design system — round 5: Omar's original design (d8cfd16)
+ * restored as composition. Forest ruin + cream frosting, organic
+ * translucent cards, Cairo 400..900 as the only font, and — crucially —
+ * Tailwind's DEFAULT radii/shadows/type scale, exactly as the original
+ * rendered them (rounded-xl=12, 2xl=16, 3xl=24). Round 4 remapped
+ * those scales bigger, which distorted every original class name.
+ * Mirrors the --bf-* tokens in globals.css (single source of truth).
  *
  * The forest/cream scales below are copied verbatim from d8cfd16.
  * Semantic names (bg/surface/text/primary/…) and legacy aliases
@@ -29,23 +32,8 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: [
-          "'Cairo'",
-          '-apple-system',
-          'BlinkMacSystemFont',
-          "'Segoe UI'",
-          'Roboto',
-          'sans-serif',
-        ],
-      },
-      fontSize: {
-        caption: ['0.75rem', { lineHeight: '1.125rem' }],
-        sm: ['0.875rem', { lineHeight: '1.375rem' }],
-        base: ['1rem', { lineHeight: '1.625rem' }],
-        lg: ['1.125rem', { lineHeight: '1.75rem' }],
-        xl: ['1.25rem', { lineHeight: '1.875rem' }],
-        '2xl': ['1.5rem', { lineHeight: '2.125rem' }],
-        '3xl': ['2rem', { lineHeight: '2.625rem' }],
+        /* Verbatim from d8cfd16 */
+        sans: ['Cairo', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
       },
       colors: {
         bg: '#F8F5EE',
@@ -82,6 +70,7 @@ const config: Config = {
         muted: '#576855',
         // Omar's original scales, verbatim from d8cfd16
         forest: {
+          DEFAULT: '#384536',
           50: '#F3F6F3',
           100: '#E3E9E2',
           200: '#C7D3C5',
@@ -95,6 +84,10 @@ const config: Config = {
           950: '#172016',
         },
         cream: {
+          DEFAULT: '#EFDFC8',
+          track: '#EDE6D9', // original segmented/pill fill
+          'track-hover': '#E3D9C9',
+          input: '#FAF7F2', // original input/inset fill
           50: '#FAF8F4',
           100: '#F6F2EA',
           200: '#EFDFC8', // Cream Frosting
@@ -108,21 +101,16 @@ const config: Config = {
           950: '#271B0F',
         },
       },
-      borderRadius: {
-        sm: '10px', DEFAULT: '16px', md: '16px', lg: '24px',
-        xl: '24px', '2xl': '24px', '3xl': '32px',
-      },
+      /* No borderRadius/fontSize overrides: the original used Tailwind
+         defaults, and page classes (rounded-2xl, text-3xl…) must render
+         at their original sizes. Only additions the pages already use: */
       boxShadow: {
-        sm: '0 4px 20px -2px rgba(56, 69, 54, 0.05)',
-        DEFAULT: '0 4px 20px -2px rgba(56, 69, 54, 0.05)',
-        md: '0 12px 32px -4px rgba(56, 69, 54, 0.09)',
-        lg: '0 16px 40px -6px rgba(56, 69, 54, 0.14)',
+        xs: '0 1px 2px 0 rgba(56, 69, 54, 0.05)',
         stamp: '0 4px 20px -2px rgba(56, 69, 54, 0.05)',
         'stamp-sm': '0 4px 20px -2px rgba(56, 69, 54, 0.05)',
       },
       minHeight: { touch: '44px' },
       minWidth: { touch: '44px' },
-      width: { sidebar: '248px' },
     },
   },
   plugins: [],
