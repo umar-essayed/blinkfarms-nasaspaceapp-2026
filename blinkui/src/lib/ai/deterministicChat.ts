@@ -31,12 +31,19 @@ export type ExecuteToolFn = (
   context: Record<string, any>
 ) => Promise<ToolResultLike>;
 
-export type DeterministicDisclosure = 'not_configured' | 'groq_unreachable' | 'groq_rejected';
+export type DeterministicDisclosure = 'not_configured' | 'groq_unreachable' | 'groq_rejected' | 'none';
 
 export interface DeterministicReply {
   reply: string;
+  /** First intent kind (back-compat); `intents` carries the full plan. */
   intent: string;
+  intents: string[];
   invokedTools: ToolResultLike[];
+}
+
+export interface HistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
 }
 
 /**
@@ -116,6 +123,7 @@ const str = (v: unknown): string | null =>
 /** Arabic-Indic digits + Arabic percent sign -> ASCII, for parsing only. */
 export function normalizeDigits(s: string): string {
   return (s || '')
+    .replace(/[\u2066-\u2069]/g, '')
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
     .replace(/٫/g, '.')
     .replace(/٪/g, '%');
@@ -339,7 +347,8 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
   return { available, unavailable };
 }
 
-function disclosureFooter(lang: ChatLang, disclosure: DeterministicDisclosure): string {
+export function disclosureFooter(lang: ChatLang, disclosure: DeterministicDisclosure): string {
+  if (disclosure === 'none') return '';
   if (lang === 'ar') {
     const why =
       disclosure === 'not_configured'
@@ -363,203 +372,505 @@ const CAPABILITIES_AR =
 const CAPABILITIES_EN =
   'Ask me:\nirrigation · thirst/moisture · rotation · crop trial · planting/fertilizer/pests · field score · field history\nMissing = "unavailable", never guessed.';
 
+// ==============================================================================
+// Deterministic intent routing — the programmatic brain.
+//
+// The model never chooses tools. This router classifies the message (multi-
+// intent, follow-ups from history, cancellation, confirmation, ambiguity)
+// and decides exactly which documented tools run, with which arguments.
+// Precedence that matters, learned from a real defect: an irrigation
+// question containing «امتى/ميعاد» («أروي القمح امتى؟») used to match the
+// planting-window topic first and answer with a planting date. Irrigation
+// signals therefore outrank generic time words, and a bare «امتى؟» is a
+// clarification, never a guessed topic.
+// ==============================================================================
+
+export type IntentKind =
+  | 'greeting' | 'help' | 'cancel' | 'confirm_none' | 'update_confirm_request'
+  | 'update_field' | 'what_if' | 'what_if_clarify' | 'rotation' | 'irrigation'
+  | 'guidance' | 'guidance_clarify' | 'explain_crop' | 'crop_trial'
+  | 'field_score' | 'field_history' | 'weather' | 'telemetry' | 'field_status'
+  | 'soil' | 'concept' | 'clarify' | 'unknown';
+
+export interface PlannedIntent {
+  kind: IntentKind;
+  /** Documented tool this intent runs, if any. Absent = answered/clarified
+   *  deterministically with no tool call (no excess invocation). */
+  tool?: string;
+  args?: Record<string, any>;
+  crop?: string | null;
+  topic?: string;
+  concept?: string;
+  /** Position of the signal in the message, for multi-intent ordering. */
+  at: number;
+}
+
+const MAX_INTENTS = 3;
+
+/** Normalize client history ({sender|role, text|content}) to bounded turns. */
+export function normalizeHistory(raw: unknown): HistoryTurn[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HistoryTurn[] = [];
+  for (const h of raw.slice(-12)) {
+    const content =
+      typeof h?.content === 'string' ? h.content : typeof h?.text === 'string' ? h.text : '';
+    if (!content.trim()) continue;
+    out.push({
+      role: h?.sender === 'assistant' || h?.role === 'assistant' ? 'assistant' : 'user',
+      content: content.slice(0, 4000),
+    });
+  }
+  return out;
+}
+
+function lastUserCrop(history: HistoryTurn[]): string | null {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role !== 'user') continue;
+    const crop = extractCrop(history[i].content);
+    if (crop) return crop;
+  }
+  return null;
+}
+
+/** Topic of the most recent user turn, so «وامتى؟» can follow up on it. */
+function lastUserTopic(history: HistoryTurn[]): 'irrigation' | 'planting_window' | null {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role !== 'user') continue;
+    const q = normalizeDigits(history[i].content).toLowerCase();
+    if (IRRIGATION_RE.test(q)) return 'irrigation';
+    if (PLANTING_RE.test(q)) return 'planting_window';
+    return null;
+  }
+  return null;
+}
+
+// Signal patterns. Irrigation is checked before generic time words on purpose.
+const IRRIGATION_RE =
+  /أروي|اروي|أسقي|اسقي|سقي|ميعاد الري|موعد الري|جرعة (ال)?ري|الري(?=\s|$|؟|\?)|(^|\s)ري(?=\s|$|؟|\?)|أدي مي[هة]|ادي مي[هة]|مي[هة] قد ايه|irrigat|watering|how much water/;
+const PLANTING_RE =
+  /ميعاد الزراعة|موعد زراعة|ميعاد زراعة|امتى أزرع|امتى ازرع|إمتى أزرع|أزرع امتى|ازرع امتى|زراعة .* امتى|planting window|when (to|should i) plant|sowing (date|window)/;
+const FERTILIZER_RE = /تسميد|سماد|يوريا|fertiliz/;
+const PESTS_RE = /آفات|افات|أمراض|امراض|دودة|حشرة|pest|disease/;
+const ECONOMICS_RE = /ربح|تكلفة|تكاليف|عائد|اقتصاد|سعر|profit|cost|revenue|roi/;
+const CANCEL_RE =
+  /بلاش|الغي|إلغاء|الغاء|متعملش|متغيرش|متعدلش|لا تغي|لا تعد|^\s*(لأ|لا|no|nope)\s*[.!؟?]*$|^\s*وقف\s*(كده|خلاص)?\s*[.!؟?]*$|cancel|never mind|forget it/;
+const CONFIRM_RE =
+  /^\s*(أكد|اكد|تأكيد|تمام أكد|ايوه أكد|أيوه أكد|confirm)(?=\s|$|[.!؟?،:])|^\s*(أيوه|ايوه|تمام|موافق|yes|ok|okay)\s*[.!؟?]*$/;
+const CONCEPT_ASK_RE = /يعني ايه|يعني إيه|ايه هو|ايه هي|ما هو|ما هي|اشرح|explain|what is|what does .* mean/;
+
+const CONCEPTS: Array<[string, RegExp, string, string]> = [
+  ['ndvi', /ndvi|مؤشر الخضرة|خضرة النبات/i,
+    'NDVI مؤشر خضرة: بيقارن انعكاس النبات للأشعة، وكل ما الرقم يعلى النبات أخضر وأنشط غالبًا. ده مؤشر من صورة/نموذج، مش قياس مباشر لصحة كل نبات في الحقل.',
+    'NDVI is a greenness index from reflected light: higher usually means greener, more active plants. It is an image/model indicator, not a direct measurement of every plant.'],
+  ['esi', /esi|إجهاد العطش|اجهاد العطش/i,
+    'ESI مؤشر إجهاد عطش: كل ما الرقم يقل، النبات عطشان أكثر غالبًا. ده تقدير نموذج من بيانات مناخية، مش قياس رطوبة من التربة نفسها.',
+    'ESI is a thirst-stress index: lower usually means thirstier plants. It is a model estimate from climate data, not a soil-moisture measurement.'],
+  ['ec', /\bec\b|ملوحة|الملوحة/i,
+    'الملوحة يعني أملاح ذائبة في التربة أو مياه الري، وبتتقاس بـ EC (dS/m). كل ما الرقم يعلى الأملاح أكثر والنبات يتعب أكثر. الرقم الموثوق قياس من عينة، مش تخمين.',
+    'Salinity is dissolved salts in soil or irrigation water, measured as EC (dS/m). Higher means more salt and more plant stress. A trustworthy value is a sample measurement, not a guess.'],
+  ['hardpan', /hardpan|طبقة صماء|الانضغاط|انضغاط/i,
+    'الطبقة الصماء طبقة تربة مضغوطة تحت السطح بتصعّب نزول الجذور والمياه. وجودها من إجاباتك اشتباه، وعمقها الحقيقي محتاج فحص في الأرض.',
+    'A hardpan is a compacted layer below the surface that blocks roots and water. From your answers it is only suspected; its real depth needs a field check.'],
+  ['theta', /theta|رطوبة التربة|θ/i,
+    'رطوبة التربة (θ) يعني نسبة المياه الموجودة في التربة دلوقتي. جرعة ري صادقة محتاجة قياس رطوبة فعلي، ومن غيره الرقم غير متاح.',
+    'Soil moisture (θ) is how much water the soil holds right now. An honest irrigation dose needs a real moisture measurement; without one it is unavailable.'],
+  ['feddan', /فدان|feddan/i,
+    'الفدان وحدة مساحة مصرية معروفة في التعامل الزراعي اليومي، وكل حسابات الحقل هنا بالفدان عشان تقارن بسهولة.',
+    'The feddan is the everyday Egyptian land-area unit; field calculations here use it so comparisons stay familiar.'],
+  ['drip', /تنقيط|drip/i,
+    'الري بالتنقيط بيوصل المياه نقطة نقطة جنب النبات بدل غمر الأرض كلها، فبيقلل الهدر غالبًا لكنه محتاج شبكة وصيانة.',
+    'Drip irrigation delivers water drop by drop beside the plant instead of flooding the whole field, usually wasting less but needing a network and upkeep.'],
+  ['topsis', /topsis|دورة زراعية/i,
+    'الدورة الزراعية ترتيب محاصيل على مواسم متتالية عشان التربة والمياه والربح يتوازنوا. ترتيب التطبيق تقدير نموذج من مدخلاتك، مش وعد بنتيجة.',
+    'A crop rotation sequences crops across seasons to balance soil, water, and profit. The app ordering is a model estimate from your inputs, not a promised outcome.'],
+];
+
+/** Parse a proposed field update out of a message (or our confirm prompt). */
+export function parseFieldUpdate(q: string): Record<string, any> {
+  const args: Record<string, any> = {};
+  const areaMatch = q.match(/(\d+(?:\.\d+)?)\s*(?:فدان|feddan)/);
+  if (areaMatch) args.area_feddan = Number(areaMatch[1]);
+  const irr = q.match(/(تنقيط|غمر|رش|بيفوت|drip|flood|sprinkler|center pivot)/);
+  if (irr) args.irrigation_type = irr[1];
+  const crop = extractCrop(q);
+  if (/محصول سابق|previous crop/.test(q) && crop) args.previous_crop = crop;
+  const soil = q.match(/(طينية|رملية|صفراء|clay|sandy|loam)/);
+  if (soil) args.soil_type = soil[1];
+  return args;
+}
+
+function describeUpdate(args: Record<string, any>, lang: ChatLang): string {
+  const ar = lang === 'ar';
+  const parts: string[] = [];
+  if (args.area_feddan !== undefined) parts.push(ar ? `مساحة ${args.area_feddan} فدان` : `area ${args.area_feddan} feddans`);
+  if (args.irrigation_type) parts.push(ar ? `ري ${args.irrigation_type}` : `irrigation ${args.irrigation_type}`);
+  if (args.previous_crop) parts.push(ar ? `محصول سابق ${args.previous_crop}` : `previous crop ${args.previous_crop}`);
+  if (args.soil_type) parts.push(ar ? `تربة ${args.soil_type}` : `soil ${args.soil_type}`);
+  return parts.join(ar ? '، ' : ', ');
+}
+
+/**
+ * Pending confirmation = our own last assistant turn asked for it. The
+ * proposal is re-parsed from that visible line, so state lives in the
+ * conversation the user can see — never in hidden model memory.
+ */
+function pendingUpdate(history: HistoryTurn[]): Record<string, any> | null {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role !== 'assistant') continue;
+    const content = normalizeDigits(history[i].content);
+    if (/للتأكيد اكتب|reply "confirm"/i.test(content)) {
+      const args = parseFieldUpdate(content.toLowerCase());
+      return Object.keys(args).length ? args : null;
+    }
+    return null; // only the latest assistant turn can be pending
+  }
+  return null;
+}
+
+/**
+ * Classify a message into a deterministic plan. Pure and exported so tests
+ * (and any future caller) can assert routing without executing tools.
+ */
+export function classifyIntents(
+  message: string,
+  history: HistoryTurn[] = [],
+  context: Record<string, any> = {}
+): PlannedIntent[] {
+  const raw = message || '';
+  const q = normalizeDigits(raw).toLowerCase();
+  const cropNow = extractCrop(raw);
+  const crop = cropNow ?? lastUserCrop(history);
+  const pending = pendingUpdate(history);
+  const at = (re: RegExp): number => {
+    const m = q.match(re);
+    return m && m.index !== undefined ? m.index : -1;
+  };
+
+  // 1) Cancellation beats everything: a negated action must never execute.
+  //    («لأ بلاش تغير المساحة» previously ran the update tool.)
+  if (CANCEL_RE.test(q)) {
+    const otherQuestion =
+      /[؟?]/.test(q) && (IRRIGATION_RE.test(q) || FERTILIZER_RE.test(q) || PLANTING_RE.test(q)) &&
+      !/تغير|تعدل|مساحة|update|change/.test(q);
+    if (!otherQuestion) return [{ kind: 'cancel', at: 0 }];
+  }
+
+  // 2) Confirmation of a pending, user-visible proposal — or an explicit
+  //    «أكد تحديث …» carrying its own values. Bare «تمام» with nothing
+  //    pending clarifies instead of inventing an action.
+  if (CONFIRM_RE.test(q)) {
+    if (pending) {
+      return [{ kind: 'update_field', tool: 'update_field_parameters', args: pending, at: 0 }];
+    }
+    const args = parseFieldUpdate(q);
+    if (Object.keys(args).length && /تحديث|غير|عدل|مساحة|update|change/.test(q)) {
+      return [{ kind: 'update_field', tool: 'update_field_parameters', args, at: 0 }];
+    }
+    if (q.length <= 30) return [{ kind: 'confirm_none', at: 0 }];
+  }
+
+  const intents: PlannedIntent[] = [];
+  const push = (p: PlannedIntent) => {
+    if (p.at < 0) p.at = q.length;
+    if (!intents.some((i) => i.kind === p.kind && i.topic === p.topic && i.concept === p.concept)) {
+      intents.push(p);
+    }
+  };
+
+  // 3) Effectful field update: ask first, execute only after confirmation.
+  const updateAt = at(/(غيّر|غير|عدّل|عدل|حدّث|حدث|سجّل|سجل|update|change|set)(?=\s|$)/);
+  if (
+    updateAt >= 0 &&
+    /(مساحة|فدان|ري|تربة|محصول سابق|area|feddan|irrigation|soil|previous crop)/.test(q) &&
+    !/ماذا لو|what if/.test(q)
+  ) {
+    push({ kind: 'update_confirm_request', args: parseFieldUpdate(q), at: updateAt });
+  }
+
+  // 4) Concept explanation — no tool, no field numbers. («يعني ايه NDVI؟»
+  //    previously fetched telemetry instead of explaining.)
+  if (CONCEPT_ASK_RE.test(q)) {
+    const concept = CONCEPTS.find(([, re]) => re.test(q));
+    if (concept) push({ kind: 'concept', concept: concept[0], at: at(CONCEPT_ASK_RE) });
+    else if (!cropNow) push({ kind: 'clarify', topic: 'concept', at: at(CONCEPT_ASK_RE) });
+  }
+
+  // 5) What-if needs an explicit lever; otherwise clarify, never simulate 0.
+  const whatIfAt = at(/ماذا لو|what if|لو (قللت|قللنا|نقصت|خفضت|زادت الحرارة|ارتفعت الحرارة)|نقص المياه|عجز مياه|موجة حر|heatwave|water cut/);
+  if (whatIfAt >= 0) {
+    const pct = parsePercentNear(q);
+    const heat = parseHeatwaveC(q);
+    if (pct === null && heat === null && !cropNow) {
+      push({ kind: 'what_if_clarify', at: whatIfAt });
+    } else {
+      push({
+        kind: 'what_if', tool: 'simulate_what_if_scenario', at: whatIfAt,
+        args: { water_cut_percent: pct ?? 0, heatwave_c: heat ?? 0, ...(cropNow ? { alternate_crop: cropNow } : {}) },
+      });
+    }
+  }
+
+  // 6) Rotation plan.
+  const rotationAt = at(/دورة زراعية|خطة زراعية|rotation|أزرع ايه|ازرع ايه|أزرع إيه/);
+  if (rotationAt >= 0 && !CONCEPT_ASK_RE.test(q)) {
+    const goal = /توفير (مياه|ماء)|water saving|save water/.test(q)
+      ? 'water_saving'
+      : /ربح|profit/.test(q) ? 'profit'
+      : /تربة|soil health/.test(q) ? 'soil_health' : 'balanced';
+    push({
+      kind: 'rotation', tool: 'run_topsis_rotation_optimizer', at: rotationAt,
+      args: { primary_goal: goal, water_cut_percent: parsePercentNear(q) ?? 0, heatwave_c: parseHeatwaveC(q) ?? 0 },
+    });
+  }
+
+  // 7) Irrigation BEFORE any generic «امتى/ميعاد» reading (the defect).
+  const irrigationAt = at(IRRIGATION_RE);
+  const followUpWhen = /^\s*(طب\s*)?(و)?(امتى|إمتى|متى)\s*[؟?]?\s*$/.test(q);
+  if (irrigationAt >= 0 && !intents.some((i) => i.kind === 'update_confirm_request' && /ري/.test(q) && irrigationAt > updateAt && !/[؟?]/.test(q))) {
+    push({
+      kind: 'irrigation', tool: 'get_smart_irrigation_prescription', crop, at: irrigationAt,
+      args: { ...(str(context.irrigationType) ? { irrigation_type: context.irrigationType } : {}) },
+    });
+  } else if (followUpWhen && lastUserTopic(history) === 'irrigation') {
+    push({ kind: 'irrigation', tool: 'get_smart_irrigation_prescription', crop, at: 0, args: {} });
+  }
+
+  // 8) Per-crop guidance topics. Planting requires an explicit planting
+  //    signal; a bare «امتى» next to a crop is ambiguous (زراعة؟ ري؟ حصاد؟).
+  const guidanceTopics: Array<[string, RegExp]> = [
+    ['planting_window', PLANTING_RE],
+    ['fertilization_schedule', FERTILIZER_RE],
+    ['pests_and_diseases', PESTS_RE],
+    ['economic_roi', ECONOMICS_RE],
+  ];
+  for (const [topic, re] of guidanceTopics) {
+    const topicAt = at(re);
+    if (topicAt < 0) continue;
+    if (topic === 'economic_roi' && intents.some((i) => i.kind === 'rotation')) continue;
+    if (crop) {
+      push({ kind: 'guidance', tool: 'query_ithmar_knowledge_base', topic, crop, at: topicAt, args: { crop_name: crop, topic } });
+    } else {
+      push({ kind: 'guidance_clarify', topic, at: topicAt });
+    }
+  }
+  if (followUpWhen && lastUserTopic(history) === 'planting_window' && crop) {
+    push({ kind: 'guidance', tool: 'query_ithmar_knowledge_base', topic: 'planting_window', crop, at: 0, args: { crop_name: crop, topic: 'planting_window' } });
+  }
+
+  // 9) Why this crop / crop trial (incl. elliptical follow-ups).
+  const whyAt = at(/ليه|لماذا|سبب اختيار|why/);
+  if (whyAt >= 0 && crop && !CONCEPT_ASK_RE.test(q)) {
+    push({ kind: 'explain_crop', tool: 'explain_crop_decision_xai', crop, at: whyAt, args: { crop_name: crop } });
+  }
+  const trialAt = at(/لو زرعت|ينفع|تجربة|محاكاة|simulate/);
+  const salinityFollowUp = parseSalinity(q) !== null && !cropNow && !!crop && q.length <= 60;
+  if ((trialAt >= 0 && crop) || salinityFollowUp) {
+    const pct = parsePercentNear(q);
+    const cut = /نقص|قلل|خفض|عجز|deficit|cut/.test(q);
+    const salinity = parseSalinity(q);
+    push({
+      kind: 'crop_trial', tool: 'simulate_crop_scenario', crop, at: trialAt >= 0 ? trialAt : 0,
+      args: {
+        crop_name: crop,
+        ...(salinity ? { salinity_level: salinity } : {}),
+        water_availability_percent: pct === null ? 100 : cut ? 100 - pct : pct,
+      },
+    });
+  } else if (trialAt >= 0 && !crop) {
+    push({ kind: 'clarify', topic: 'crop_trial', at: trialAt });
+  }
+
+  // 10) Field score / history / weather / telemetry / status / soil.
+  const scoreAt = at(/درجة (صحة )?الحقل|مؤشر صحة|field (health )?score/);
+  if (scoreAt >= 0) push({ kind: 'field_score', tool: 'compute_field_intelligence_score', args: {}, at: scoreAt });
+  const historyAt = at(/تاريخ الحقل|السنوات الماضية|field history/);
+  if (historyAt >= 0) push({ kind: 'field_history', tool: 'fetch_5year_field_history', args: {}, at: historyAt });
+  const weatherAt = at(/طقس|weather|مطر|rain/);
+  if (weatherAt >= 0) push({ kind: 'weather', at: weatherAt });
+  const telemetryAt = at(/عطش|حرارة الغطاء|قمر|بيانات الحقل الحالية|telemetry|drought|thirst/);
+  const moistureAt = at(/رطوبة/);
+  if ((telemetryAt >= 0 || (moistureAt >= 0 && !CONCEPT_ASK_RE.test(q))) && !intents.some((i) => i.kind === 'irrigation')) {
+    push({ kind: 'telemetry', tool: 'fetch_nasa_drought_telemetry', args: { include_14day_forecast: false }, at: telemetryAt >= 0 ? telemetryAt : moistureAt });
+  }
+  const statusAt = at(/حالة الحقل|بيانات الحقل|ملخص الحقل|field status|field data|summary/);
+  if (statusAt >= 0) push({ kind: 'field_status', at: statusAt });
+  const soilAt = at(/تربة|ملوحة|صماء|انضغاط|soil|salinity|hardpan/);
+  if (soilAt >= 0 && !CONCEPT_ASK_RE.test(q) && !intents.some((i) => i.kind === 'crop_trial' || i.kind === 'update_confirm_request')) {
+    push({ kind: 'soil', at: soilAt });
+  }
+
+  if (intents.length) {
+    return intents.sort((a, b) => a.at - b.at).slice(0, MAX_INTENTS);
+  }
+
+  // 11) Nothing matched: greeting/help only when they stand alone; a bare
+  //     crop or bare «امتى؟» clarifies (no excess guidance_all tool call);
+  //     anything else is an honest unknown.
+  if (/^\s*(السلام عليكم|سلام|أهلا|اهلا|مرحبا|صباح الخير|مساء الخير|hi|hello|hey)(?=\s|$|[!،.؟?])/.test(q) && q.length <= 40) {
+    return [{ kind: 'greeting', at: 0 }];
+  }
+  if (/تقدر تعمل|بتعمل ايه|بتعمل إيه|مساعدة|help|what can you do/.test(q)) {
+    return [{ kind: 'help', at: 0 }];
+  }
+  if (cropNow || followUpWhen || /امتى|إمتى|متى/.test(q)) {
+    return [{ kind: 'clarify', crop: cropNow, topic: followUpWhen ? 'when' : undefined, at: 0 }];
+  }
+  return [{ kind: 'unknown', at: 0 }];
+}
+
+const TOPIC_LABEL: Record<string, [string, string]> = {
+  planting_window: ['ميعاد الزراعة', 'planting window'],
+  fertilization_schedule: ['التسميد', 'fertilization'],
+  pests_and_diseases: ['الآفات والأمراض', 'pests & diseases'],
+  economic_roi: ['التكلفة والعائد التقديري', 'estimated cost & return'],
+};
+
 export async function deterministicReply(opts: {
   message: string;
   lang: ChatLang;
   context: Record<string, any>;
   executeTool: ExecuteToolFn;
   disclosure: DeterministicDisclosure;
+  history?: unknown;
 }): Promise<DeterministicReply> {
   const { lang, context: ctx, executeTool, disclosure } = opts;
   const ar = lang === 'ar';
-  const raw = opts.message || '';
-  const q = normalizeDigits(raw).toLowerCase();
-  const crop = extractCrop(raw);
+  const history = normalizeHistory(opts.history);
+  const plan = classifyIntents(opts.message || '', history, ctx);
   const invokedTools: ToolResultLike[] = [];
+  const seenToolCalls = new Set<string>();
+  const sections: string[] = [];
 
-  const runTool = async (intent: string, toolName: string, args: Record<string, any>): Promise<DeterministicReply> => {
-    const tool = await executeTool(toolName, args, ctx);
+  const runTool = async (intent: PlannedIntent): Promise<string> => {
+    const key = `${intent.tool}:${JSON.stringify(intent.args || {})}`;
+    if (seenToolCalls.has(key)) {
+      return ar ? 'نفس الطلب اتنفذ في الرد ده، مش هكرره.' : 'Same request already run in this reply; not repeating it.';
+    }
+    seenToolCalls.add(key);
+    const tool = await executeTool(intent.tool!, intent.args || {}, ctx);
     invokedTools.push(tool);
-    return { reply: formatToolResult(tool, lang) + disclosureFooter(lang, disclosure), intent, invokedTools };
+    return formatToolResult(tool, lang);
   };
-  const plain = (intent: string, text: string): DeterministicReply => ({
-    reply: cleanVisible(text, lang) + disclosureFooter(lang, disclosure),
-    intent,
+
+  for (const intent of plan) {
+    switch (intent.kind) {
+      case 'greeting':
+        sections.push(ar ? `أهلاً\n${CAPABILITIES_AR}` : `Hello\n${CAPABILITIES_EN}`);
+        break;
+      case 'help':
+        sections.push(ar ? CAPABILITIES_AR : CAPABILITIES_EN);
+        break;
+      case 'cancel':
+        sections.push(ar
+          ? 'تمام، لغيت. ما نفذتش حاجة وما اتحفظش حاجة.'
+          : 'Cancelled. Nothing was executed and nothing was saved.');
+        break;
+      case 'confirm_none':
+        sections.push(ar
+          ? 'مفيش حاجة مستنية تأكيد دلوقتي. قولي عايز تغير ايه بالظبط وأنا أعرضه عليك قبل أي تنفيذ.'
+          : 'Nothing is awaiting confirmation. Tell me exactly what to change and I will show it before anything runs.');
+        break;
+      case 'update_confirm_request': {
+        const args = intent.args || {};
+        if (!Object.keys(args).length) {
+          sections.push(ar
+            ? 'غير متاح: مش واضح ايه اللي يتغير وقيمته كام. مثال: «غير المساحة إلى 20 فدان».'
+            : 'Unavailable: what changes, and to what value, is unclear. E.g. "change area to 20 feddans".');
+        } else {
+          sections.push(ar
+            ? `قبل ما أنفذ: المقترح ${describeUpdate(args, lang)}. لسه ما اتحفظش حاجة.\nللتأكيد اكتب «أكد» — المقترح: ${describeUpdate(args, lang)}\nللإلغاء اكتب «بلاش».`
+            : `Before anything runs: proposed ${describeUpdate(args, lang)}. Nothing is saved yet.\nReply "confirm" — proposed: ${describeUpdate(args, lang)}\nReply "cancel" to drop it.`);
+        }
+        break;
+      }
+      case 'concept': {
+        const concept = CONCEPTS.find(([id]) => id === intent.concept);
+        sections.push(concept ? (ar ? concept[2] : concept[3]) : ar ? 'غير متاح.' : 'Unavailable.');
+        break;
+      }
+      case 'what_if_clarify':
+        sections.push(ar
+          ? 'حدّد السيناريو: نقص مياه بالنسبة (مثال 20%)، أو حرارة أعلى بدرجات، أو محصول بديل.'
+          : 'Name the scenario: water cut % (e.g. 20%), +degrees of heat, or an alternate crop.');
+        break;
+      case 'guidance_clarify': {
+        const label = TOPIC_LABEL[intent.topic || '']?.[ar ? 0 : 1] || (ar ? 'الإرشادات' : 'guidance');
+        sections.push(ar
+          ? `${label}: غير متاح بلا محصول. اذكره بالاسم — مثال: «تسميد القمح؟» (إرشادات داخلية تقديرية، ليست رسمية).`
+          : `${label}: unavailable without a crop. Name it — e.g. "wheat fertilization?" (internal estimate, not official).`);
+        break;
+      }
+      case 'clarify':
+        if (intent.crop) {
+          sections.push(ar
+            ? `تقصد ايه عن ${intent.crop}: ميعاد الزراعة، ولا الري، ولا التسميد، ولا تجربة زراعته؟ حدّد وأنا أجاوب من الأدوات.`
+            : `What about ${intent.crop}: planting window, irrigation, fertilization, or a planting trial? Name one and I will answer from the tools.`);
+        } else if (intent.topic === 'crop_trial') {
+          sections.push(ar
+            ? 'ينفع ايه بالظبط؟ اذكر المحصول — مثال: «ينفع أزرع قمح في ملوحة متوسطة؟»'
+            : 'Plant what exactly? Name the crop — e.g. "can I plant wheat in moderate salinity?"');
+        } else {
+          sections.push(ar
+            ? 'امتى ايه بالظبط: الزراعة، ولا الري، ولا التسميد؟ والمحصول ايه؟'
+            : 'When for what exactly: planting, irrigation, or fertilization? And which crop?');
+        }
+        break;
+      case 'weather': {
+        const summary = str(ctx.weatherSummary);
+        sections.push(summary
+          ? ar
+            ? `${cleanVisible(summary, lang)}\nالمصدر: بيانات التطبيق · التاريخ: غير متاح`
+            : `${cleanVisible(summary, lang)}\nSource: app data · date: unavailable`
+          : ar
+            ? 'الطقس غير متاح هنا — افتح بطاقة الطقس في التطبيق.'
+            : 'Weather unavailable here — open the weather card in the app.');
+        break;
+      }
+      case 'field_status': {
+        const { available, unavailable } = fieldFacts(ctx, lang);
+        const parts = [ar ? 'بيانات الحقل:' : 'Field data:'];
+        parts.push(available.length ? available.join('\n') : ar ? '• لا بيانات بعد.' : '• No data yet.');
+        if (unavailable.length) {
+          parts.push(ar ? `غير متاح: ${unavailable.join('، ')}.` : `Unavailable: ${unavailable.join(', ')}.`);
+        }
+        sections.push(parts.join('\n'));
+        break;
+      }
+      case 'soil': {
+        const soilType = str(ctx.soilType);
+        const salinity = str(ctx.salinityRiskLevel);
+        const ec = num(ctx.ecSalinity);
+        sections.push([
+          ar ? `• التربة: ${soilType ? `**${soilType}**` : 'غير متاح'}` : `• Soil: ${soilType ? `**${soilType}**` : 'unavailable'}`,
+          ar
+            ? `• الملوحة: ${salinity ? `**${salinity}**` : 'غير متاح'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'غير متاح (محتاج قياس عينة)'}`
+            : `• Salinity: ${salinity ? `**${salinity}**` : 'unavailable'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'unavailable (needs a sample measurement)'}`,
+          ar
+            ? `• الطبقة الصماء: ${typeof ctx.hardpanDetected === 'boolean' ? (ctx.hardpanDetected ? 'مشتبه بها (إجاباتك) — بلا عمق مقاس' : 'غير مشتبه بها (إجاباتك)') : 'غير متاح'}`
+            : `• Hardpan: ${typeof ctx.hardpanDetected === 'boolean' ? (ctx.hardpanDetected ? 'suspected (your answers) — no measured depth' : 'not suspected (your answers)') : 'unavailable'}`,
+        ].join('\n'));
+        break;
+      }
+      case 'unknown': {
+        const { unavailable } = fieldFacts(ctx, lang);
+        sections.push(ar
+          ? `غير متاح — لن أخمن.\n${CAPABILITIES_AR}${unavailable.length ? `\nناقص: ${unavailable.join('، ')}.` : ''}`
+          : `Unavailable — no guessing.\n${CAPABILITIES_EN}${unavailable.length ? `\nMissing: ${unavailable.join(', ')}.` : ''}`);
+        break;
+      }
+      default:
+        // Tool-backed intents: what_if, rotation, irrigation, guidance,
+        // explain_crop, crop_trial, field_score, field_history, telemetry,
+        // update_field (confirmed only — classifyIntents guarantees it).
+        sections.push(await runTool(intent));
+        break;
+    }
+  }
+
+  return {
+    reply: cleanVisible(sections.join('\n\n'), lang) + disclosureFooter(lang, disclosure),
+    intent: plan[0]?.kind || 'unknown',
+    intents: plan.map((p) => p.kind),
     invokedTools,
-  });
-
-  // Greeting / help — short, no field recitation.
-  if (/^\s*(السلام عليكم|سلام|أهلا|اهلا|مرحبا|صباح الخير|مساء الخير|hi|hello|hey)(?=\s|$|[!،.؟?])/.test(q) && q.length <= 40) {
-    return plain('greeting', ar ? `أهلاً\n${CAPABILITIES_AR}` : `Hello\n${CAPABILITIES_EN}`);
-  }
-  if (/تقدر تعمل|بتعمل ايه|بتعمل إيه|مساعدة|help|what can you do/.test(q)) {
-    return plain('help', ar ? CAPABILITIES_AR : CAPABILITIES_EN);
-  }
-
-  // Proposed field update — tool records a proposal only, never a save.
-  if (/(غيّر|غير|عدّل|عدل|حدّث|حدث|سجّل|سجل|update|change|set)(?=\s|$)/.test(q) &&
-      /(مساحة|فدان|ري|تربة|محصول سابق|area|feddan|irrigation|soil|previous crop)/.test(q) &&
-      !/ماذا لو|what if/.test(q)) {
-    const args: Record<string, any> = {};
-    const areaMatch = q.match(/(\d+(?:\.\d+)?)\s*(?:فدان|feddan)/);
-    if (areaMatch) args.area_feddan = Number(areaMatch[1]);
-    const irr = q.match(/(تنقيط|غمر|رش|بيفوت|drip|flood|sprinkler|center pivot)/);
-    if (irr) args.irrigation_type = irr[1];
-    if (/محصول سابق|previous crop/.test(q) && crop) args.previous_crop = crop;
-    const soil = q.match(/(طينية|رملية|صفراء|clay|sandy|loam)/);
-    if (soil) args.soil_type = soil[1];
-    return runTool('update_field', 'update_field_parameters', args);
-  }
-
-  // What-if scenario — needs at least one explicit lever.
-  if (/ماذا لو|what if|لو (قللت|قللنا|نقصت|خفضت|زادت الحرارة|ارتفعت الحرارة)|نقص المياه|عجز مياه|موجة حر|heatwave|water cut/.test(q)) {
-    const pct = parsePercentNear(q);
-    const heat = parseHeatwaveC(q);
-    if (pct === null && heat === null && !crop) {
-      return plain('what_if_clarify', ar
-        ? 'حدّد السيناريو: نقص مياه بالنسبة (مثال 20%)، أو حرارة أعلى بدرجات، أو محصول بديل.'
-        : 'Name the scenario: water cut % (e.g. 20%), +degrees of heat, or an alternate crop.');
-    }
-    return runTool('what_if', 'simulate_what_if_scenario', {
-      water_cut_percent: pct ?? 0,
-      heatwave_c: heat ?? 0,
-      ...(crop ? { alternate_crop: crop } : {}),
-    });
-  }
-
-  // Rotation plan.
-  if (/دورة زراعية|دورة|خطة زراعية|rotation|أزرع ايه السنة|ازرع ايه/.test(q)) {
-    const goal = /توفير (مياه|ماء)|water saving|save water/.test(q)
-      ? 'water_saving'
-      : /ربح|profit/.test(q)
-        ? 'profit'
-        : /تربة|soil health/.test(q)
-          ? 'soil_health'
-          : 'balanced';
-    const pct = parsePercentNear(q);
-    const heat = parseHeatwaveC(q);
-    return runTool('rotation', 'run_topsis_rotation_optimizer', {
-      primary_goal: goal,
-      water_cut_percent: pct ?? 0,
-      heatwave_c: heat ?? 0,
-    });
-  }
-
-  // Per-crop guidance (internal estimate table via tool).
-  const topic = /ميعاد|امتى|إمتى|موعد زراعة|planting|when.*plant/.test(q)
-    ? 'planting_window'
-    : /تسميد|سماد|يوريا|fertiliz/.test(q)
-      ? 'fertilization_schedule'
-      : /آفات|افات|أمراض|امراض|دودة|حشرة|pest|disease/.test(q)
-        ? 'pests_and_diseases'
-        : /ربح|تكلفة|تكاليف|عائد|اقتصاد|سعر|profit|cost|revenue|roi/.test(q)
-          ? 'economic_roi'
-          : null;
-  if (topic) {
-    if (!crop) {
-      return plain('guidance_no_crop', ar
-        ? 'غير متاح بلا محصول. اذكره بالاسم — مثال: «تسميد القمح؟» (إرشادات داخلية تقديرية، ليست رسمية).'
-        : 'Unavailable without a crop. Name it — e.g. "wheat fertilization?" (internal estimate, not official).');
-    }
-    return runTool('guidance', 'query_ithmar_knowledge_base', { crop_name: crop, topic });
-  }
-
-  // Why this crop (XAI rationale via engine).
-  if (crop && /ليه|لماذا|سبب اختيار|why/.test(q)) {
-    return runTool('explain_crop', 'explain_crop_decision_xai', { crop_name: crop });
-  }
-
-  // Crop trial under salinity/water.
-  if (crop && /لو زرعت|ازرع|أزرع|ينفع|تجربة|محاكاة|simulate|plant/.test(q)) {
-    const pct = parsePercentNear(q);
-    const cut = /نقص|قلل|خفض|عجز|deficit|cut/.test(q);
-    const salinity = parseSalinity(q);
-    return runTool('crop_trial', 'simulate_crop_scenario', {
-      crop_name: crop,
-      ...(salinity ? { salinity_level: salinity } : {}),
-      water_availability_percent: pct === null ? 100 : cut ? 100 - pct : pct,
-    });
-  }
-
-  // Field health score / history.
-  if (/درجة (صحة )?الحقل|مؤشر صحة|field (health )?score/.test(q)) {
-    return runTool('field_score', 'compute_field_intelligence_score', {});
-  }
-  if (/تاريخ الحقل|السنوات الماضية|field history/.test(q)) {
-    return runTool('field_history', 'fetch_5year_field_history', {});
-  }
-
-  // Irrigation dose — tool decides from real moisture inputs or not_available.
-  if (/أروي|اروي|جرعة ري|(^|\s)(الري|ري)(\s|$|؟|\?)|irrigat|watering/.test(q)) {
-    return runTool('irrigation', 'get_smart_irrigation_prescription', {
-      ...(str(ctx.irrigationType) ? { irrigation_type: ctx.irrigationType } : {}),
-    });
-  }
-
-  // Weather: only the summary actually provided, with its limits stated.
-  if (/طقس|weather|مطر|rain/.test(q)) {
-    const summary = str(ctx.weatherSummary);
-    if (summary) {
-      return plain('weather_provided', ar
-        ? `${cleanVisible(summary, lang)}\nالمصدر: بيانات التطبيق · التاريخ: غير متاح`
-        : `${cleanVisible(summary, lang)}\nSource: app data · date: unavailable`);
-    }
-    return plain('weather_unavailable', ar
-      ? 'الطقس غير متاح هنا — افتح بطاقة الطقس في التطبيق.'
-      : 'Weather unavailable here — open the weather card in the app.');
-  }
-
-  // Telemetry / thirst / vegetation.
-  if (/عطش|رطوبة|حرارة الغطاء|ndvi|esi|قمر|بيانات الحقل الحالية|telemetry|drought|thirst|moisture/.test(q)) {
-    return runTool('telemetry', 'fetch_nasa_drought_telemetry', { include_14day_forecast: false });
-  }
-
-  // Field status summary.
-  if (/حالة الحقل|بيانات الحقل|ملخص الحقل|field status|field data|summary/.test(q)) {
-    const { available, unavailable } = fieldFacts(ctx, lang);
-    const parts: string[] = [];
-    parts.push(ar ? 'بيانات الحقل:' : 'Field data:');
-    parts.push(available.length ? available.join('\n') : ar ? '• لا بيانات بعد.' : '• No data yet.');
-    if (unavailable.length) {
-      parts.push(ar ? `غير متاح: ${unavailable.join('، ')}.` : `Unavailable: ${unavailable.join(', ')}.`);
-    }
-    return plain('field_status', parts.join('\n'));
-  }
-
-  // Soil / salinity / hardpan from recorded context only.
-  if (/تربة|ملوحة|صماء|انضغاط|soil|salinity|hardpan/.test(q)) {
-    const lines: string[] = [];
-    const soilType = str(ctx.soilType);
-    const salinity = str(ctx.salinityRiskLevel);
-    const ec = num(ctx.ecSalinity);
-    lines.push(ar
-      ? `• التربة: ${soilType ? `**${soilType}**` : 'غير متاح'}`
-      : `• Soil: ${soilType ? `**${soilType}**` : 'unavailable'}`);
-    lines.push(ar
-      ? `• الملوحة: ${salinity ? `**${salinity}**` : 'غير متاح'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'غير متاح'}`
-      : `• Salinity: ${salinity ? `**${salinity}**` : 'unavailable'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'unavailable'}`);
-    lines.push(ar
-      ? `• الطبقة الصماء: ${typeof ctx.hardpanDetected === 'boolean'
-          ? ctx.hardpanDetected
-            ? 'مشتبه بها (إجاباتك) — بلا عمق مقاس'
-            : 'غير مشتبه بها (إجاباتك)'
-          : 'غير متاح'}`
-      : `• Hardpan: ${typeof ctx.hardpanDetected === 'boolean'
-          ? ctx.hardpanDetected
-            ? 'suspected (your answers) — no measured depth'
-            : 'not suspected (your answers)'
-          : 'unavailable'}`);
-    return plain('soil', lines.join('\n'));
-  }
-
-  // A named crop with no other intent: full internal guidance via tool.
-  if (crop) {
-    return runTool('guidance_all', 'query_ithmar_knowledge_base', { crop_name: crop, topic: 'all' });
-  }
-
-  // Unknown: honest scope, no invented answer.
-  const { unavailable } = fieldFacts(ctx, lang);
-  return plain('unknown', ar
-    ? `غير متاح — لن أخمن.\n${CAPABILITIES_AR}${unavailable.length ? `\nناقص: ${unavailable.join('، ')}.` : ''}`
-    : `Unavailable — no guessing.\n${CAPABILITIES_EN}${unavailable.length ? `\nMissing: ${unavailable.join(', ')}.` : ''}`);
+  };
 }
