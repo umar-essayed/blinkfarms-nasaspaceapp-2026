@@ -240,10 +240,10 @@ export default function AgronomicWizard({
             : `Unverified origin (${boundary.length})`;
 
   const optionClass = (selected: boolean) =>
-    `flex min-h-[64px] w-full items-center justify-between gap-3 rounded-[22px] px-5 py-4 text-start transition active:scale-[0.98] ${
+    `flex min-h-[56px] w-full items-center justify-between gap-3 rounded-full px-5 py-3 text-start transition active:scale-[0.98] ${
       selected
-        ? 'bg-[#384536] text-[#F8F5EE] shadow-[0_10px_28px_rgba(56,69,54,0.22)]'
-        : 'border border-[#384536]/10 bg-white/80 text-[#243023] shadow-[0_4px_18px_rgba(56,69,54,0.05)] backdrop-blur hover:bg-[#EFDFC8]/40'
+        ? 'bg-[#384536] text-[#F8F5EE]'
+        : 'bg-[#EFDFC8]/45 text-[#243023] hover:bg-[#EFDFC8]/80'
     }`;
 
   return (

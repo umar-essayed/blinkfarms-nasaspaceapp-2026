@@ -34,7 +34,7 @@ interface SplitFieldMapProps {
 }
 
 const ESRI_ATTRIBUTION =
-  'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+  'Esri · Maxar';
 
 function escapeHtml(value: string): string {
   return value
@@ -467,7 +467,7 @@ export default function SplitFieldMap({
             : '⚠️ Unverified origin — check first';
 
   return (
-    <div dir={ar ? 'rtl' : 'ltr'} className="relative h-[400px] w-full select-none overflow-hidden rounded-3xl border border-[#384536]/15 bg-[#243023] shadow-md sm:h-[440px] lg:h-[480px]">
+    <div dir={ar ? 'rtl' : 'ltr'} className="relative h-[52dvh] w-full select-none overflow-hidden bg-[#243023] sm:h-[440px] lg:h-[480px]">
       <div ref={mapContainerRef} className="absolute inset-0 z-0 cursor-grab active:cursor-grabbing" />
 
       {/* Top controls + drawing actions in one column: on mobile the
@@ -633,9 +633,6 @@ export default function SplitFieldMap({
             </button>
           </div>
         </div>
-        <p className="pointer-events-auto rounded-xl bg-black/55 px-2.5 py-1.5 text-[10px] font-semibold leading-relaxed text-white/95">
-          {ar ? '🛰️ Esri World Imagery · تاريخ الصورة غير معروف' : '🛰️ Esri World Imagery · capture date unknown'}
-        </p>
       </div>
     </div>
   );

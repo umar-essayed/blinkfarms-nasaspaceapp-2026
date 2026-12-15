@@ -341,7 +341,7 @@ export default function DedicatedChatPage() {
 
     const newSession: ChatSession = {
       id: newId,
-      title: currentLang === 'ar' ? 'محادثة إرشادية جديدة' : 'New Advisory Chat',
+      title: currentLang === 'ar' ? 'محادثة جديدة' : 'New chat',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       messages: [welcomeMsg],

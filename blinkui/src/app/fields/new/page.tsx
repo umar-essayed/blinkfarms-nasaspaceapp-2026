@@ -85,7 +85,7 @@ export default function NewFieldPage() {
         </div>
 
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <div className="lg:col-span-9 min-w-0 rounded-[24px] overflow-hidden border border-[rgba(56,69,54,0.12)] shadow-[0_4px_20px_-2px_rgba(56,69,54,0.08)]">
+          <div className="lg:col-span-9 min-w-0 -mx-3 sm:mx-0 overflow-hidden">
             <SplitFieldMap
               lat={center[0]}
               lon={center[1]}
