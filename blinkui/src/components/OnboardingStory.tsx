@@ -7,6 +7,7 @@
 
 import React from 'react';
 import type { Language } from '@/lib/types';
+import { XIcon } from '@/components/Icons';
 
 export interface OnboardingStoryProps {
   lang: Language;
@@ -75,9 +76,10 @@ export default function OnboardingStory({
           <button
             type="button"
             onClick={onSkip}
-            className="min-h-[44px] text-xs font-bold px-4 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] active:scale-95 transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EFDFC8]"
+            className="inline-flex items-center gap-1.5 min-h-[44px] text-xs font-bold px-4 rounded-full bg-white/10 hover:bg-white/20 text-[#EFDFC8] active:scale-95 transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EFDFC8]"
           >
-            {ar ? 'تخطي ✕' : 'Skip ✕'}
+            {ar ? 'تخطي' : 'Skip'}
+            <XIcon className="w-3.5 h-3.5" size={14} />
           </button>
         )}
       </div>
@@ -86,8 +88,8 @@ export default function OnboardingStory({
       <div className="max-w-md mx-auto w-full my-auto text-center py-6 shrink-0 relative z-10">
         <div className="flex items-center justify-center gap-2 mb-8">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="BlinkFarms" className="w-7 h-7 object-contain drop-shadow-md" />
-          <span className="text-sm font-black tracking-tight text-white">BlinkFarms</span>
+          <img src="/logo.svg" alt="BlinkFarms" className="w-7 h-7 object-contain drop-shadow-md" />
+          <span dir="ltr" className="text-sm font-black tracking-tight text-white [unicode-bidi:isolate]">BlinkFarms</span>
         </div>
 
         <div

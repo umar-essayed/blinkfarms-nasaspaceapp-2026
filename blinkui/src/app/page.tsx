@@ -79,8 +79,8 @@ export default function LandingPage() {
           <header className="h-14 sm:h-16 flex items-center justify-between gap-3 shrink-0">
             <span className="flex items-center gap-2 min-w-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo.png" alt="" className="w-8 h-8 sm:w-9 sm:h-9 object-contain" />
-              <span className="text-sm sm:text-base font-extrabold tracking-tight">BlinkFarms</span>
+              <img src="/logo.svg" alt="" className="w-8 h-8 sm:w-9 sm:h-9 object-contain" />
+              <span dir="ltr" className="text-sm sm:text-base font-extrabold tracking-tight [unicode-bidi:isolate]">BlinkFarms</span>
             </span>
             <nav className="flex items-center gap-2 shrink-0" aria-label={ar ? 'روابط البداية' : 'Start links'}>
               <button
@@ -103,8 +103,8 @@ export default function LandingPage() {
 
           <div className="flex-1 flex flex-col items-center justify-center text-center py-10">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="" className="w-16 h-16 sm:w-20 sm:h-20 object-contain drop-shadow-md" />
-            <span className="mt-5 px-3 py-1 rounded-full bg-[#EFDFC8]/15 text-[#EFDFC8] text-[10px] font-black tracking-[0.18em] uppercase">
+            <img src="/logo.svg" alt="" className="w-16 h-16 sm:w-20 sm:h-20 object-contain drop-shadow-md" />
+            <span className={`mt-5 px-3 py-1 rounded-full bg-[#EFDFC8]/15 text-[#EFDFC8] text-[11px] font-black ${ar ? '' : 'tracking-[0.18em] uppercase'}`}>
               {ar ? 'نموذج أولي' : 'Prototype'}
             </span>
             <h1 className="mt-4 text-3xl sm:text-5xl font-extrabold leading-tight max-w-2xl">
@@ -145,8 +145,8 @@ export default function LandingPage() {
               {sources.map((s) => (
                 <li key={s.name} className="py-3 flex items-center gap-3 min-w-0">
                   <span className="text-[#576855] shrink-0" aria-hidden="true">{s.icon}</span>
-                  <span className="text-sm font-black min-w-0">{s.name}</span>
-                  <span className="ms-auto text-xs font-bold text-[#7E907C] text-end shrink-0">{s.state}</span>
+                  <span className="text-sm font-black min-w-0 flex-1">{s.name}</span>
+                  <span className="ms-auto text-xs font-bold text-[#7E907C] text-end max-w-[45%]">{s.state}</span>
                 </li>
               ))}
             </ul>
@@ -169,7 +169,7 @@ export default function LandingPage() {
 
         <footer className="mt-10 pt-5 border-t border-[#384536]/10 flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="" className="w-5 h-5 shrink-0" />
+          <img src="/logo.svg" alt="" className="w-5 h-5 shrink-0" />
           <p className="text-[11px] text-[#7E907C]">
             {ar ? 'دعم قرار استرشادي — القرار للمزارع.' : 'Decision support — the call is the farmer’s.'}
           </p>

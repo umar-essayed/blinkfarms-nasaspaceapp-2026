@@ -165,7 +165,13 @@ export default function OnboardingPage() {
           </span>
           <span className={CHIP}>
             <LayersIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />
-            {ar ? 'خريطة Esri' : 'Esri map'}
+            {ar ? (
+              <>
+                خريطة <span dir="ltr" className="[unicode-bidi:isolate]">Esri</span>
+              </>
+            ) : (
+              'Esri map'
+            )}
           </span>
           <span className={CHIP}>
             <ShieldCheckIcon className="w-4 h-4 text-[#EFDFC8]" size={16} />
