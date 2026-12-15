@@ -36,7 +36,8 @@
     "test:e2e-scouting": "node scripts/e2e-scouting-pins.mjs",
     "test:ndvi-series": "tsc src/lib/ndviSeries.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/ndvi-series.test.mjs",
     "test:multifield": "tsc src/lib/multiField.ts src/lib/liveDecision.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/multi-field.test.mjs",
-    "test:e2e-multifield": "node scripts/e2e-multi-field.mjs"
+    "test:e2e-multifield": "node scripts/e2e-multi-field.mjs",
+    "test:io": "tsc src/lib/fieldIO.ts src/lib/decisionReport.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck --strict && node --test tests/field-io.test.mjs tests/decision-report.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

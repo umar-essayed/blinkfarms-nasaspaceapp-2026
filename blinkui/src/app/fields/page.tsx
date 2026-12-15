@@ -43,6 +43,7 @@ const MultiFieldOverview = dynamic(
   () => import('@/components/MultiFieldOverview'),
   { ssr: false }
 );
+import { ExportBoundaryButtons } from '@/components/BoundaryIO';
 
 // Sample labels in the data repeat «عينة / مفترض» in every field; the
 // section header + badge already say that once, so rows show only the
@@ -513,6 +514,7 @@ export default function FieldsPage() {
                   {ar ? 'افتح' : 'Open'}
                 </button>
                 <Link href="/map" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'عدّل' : 'Edit'}</Link>
+                <ExportBoundaryButtons compact ar={ar} ring={custom.field.polygon} fieldName={custom.field.name || (ar ? 'حقلّي' : 'My field')} />
                 {confirmDelete === 'device' ? (
                   <>
                     <button
@@ -669,7 +671,10 @@ export default function FieldsPage() {
                         </button>
                       </span>
                     ) : (
-                      <span className="shrink-0 flex gap-2">
+                      <span className="shrink-0 flex flex-wrap justify-end gap-2">
+                        {Array.isArray(f.polygon) && (f.polygon as LatLon[]).length >= 3 && (
+                          <ExportBoundaryButtons compact ar={ar} ring={f.polygon as LatLon[]} fieldName={f.name} />
+                        )}
                         <button
                           type="button"
                           className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"

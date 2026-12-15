@@ -15,9 +15,12 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import {
   calculatePolygonAreaFeddan,
+  polygonCentroid,
   validatePolygonBoundary,
   type LatLon,
 } from '@/lib/fieldPresets';
+import { ImportBoundaryButton } from '@/components/BoundaryIO';
+import type { BoundaryImportOk } from '@/lib/fieldIO';
 import { FIELD_CROPS, goalRoute, parsePlantingDate, readOnboarding } from '@/lib/flow';
 import {
   fieldSaveErrorMessage,
@@ -141,6 +144,23 @@ export default function NewFieldPage() {
     setResumed(false);
     setConfirmLeave(false);
     setMapKey((k) => k + 1); // remount map with a clean draft
+  };
+
+  // Imported boundary (r14): validated ring previews on the same map and
+  // flows into the same draft/save path as a hand-drawn one. Nothing is
+  // saved until the final save button.
+  const handleImported = (result: BoundaryImportOk) => {
+    setPolygon(result.ring);
+    setDraftPoints([]);
+    setInitialDraft(result.ring);
+    setSaveError(null);
+    if (result.name && !name.trim()) setName(result.name);
+    const centroid = polygonCentroid(result.ring);
+    if (centroid) {
+      setCenter(centroid);
+      setFocusPoint({ lat: centroid[0], lon: centroid[1], zoom: 15, nonce: Date.now() });
+    }
+    setMapKey((k) => k + 1); // remount so the ring is drawn as the draft
   };
 
   const goToPlace = (lat: number, lon: number, zoom = 15) => {
@@ -403,6 +423,10 @@ export default function NewFieldPage() {
         {locateError && (
           <Alert tone="danger" className="mt-2">{locateError}</Alert>
         )}
+
+        <div className="mt-3">
+          <ImportBoundaryButton ar={ar} onImported={handleImported} />
+        </div>
 
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           <div className="lg:col-span-9 min-w-0 -mx-3 sm:mx-0 scroll-mb-56">

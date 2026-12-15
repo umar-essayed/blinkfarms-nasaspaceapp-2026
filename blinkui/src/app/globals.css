@@ -1099,3 +1099,22 @@ textarea[class]::placeholder {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(0, 0, 0, 0.25);
 }
+
+/* Printable decision report (r14): print only the report card, one clean
+   page, cream/forest identity kept. Everything else (nav, map, buttons)
+   is hidden by visibility so layout never reflows into the printout. */
+@media print {
+  @page { margin: 14mm; }
+  body * { visibility: hidden; }
+  .bf-report, .bf-report * { visibility: visible; }
+  .bf-report {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    border: none !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

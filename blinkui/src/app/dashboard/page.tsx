@@ -85,6 +85,9 @@ import {
 import LiveDataList from '@/components/LiveDataList';
 import NdviSeriesSection from '@/components/NdviSeriesSection';
 import FarmerMorningVitals from '@/components/FarmerMorningVitals';
+import DecisionReport from '@/components/DecisionReport';
+import { ExportBoundaryButtons } from '@/components/BoundaryIO';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
 import {
   InfoIcon,
@@ -193,6 +196,7 @@ export default function BlinkFarmsApp() {
   }>({ isOpen: false, tab: 'diagnostic', targetMetric: 'health' });
 
   // ---- Field data state: null means unavailable, never a default number.
+  const areaUnit = useAreaUnit();
   const [liveTelemetry, setLiveTelemetry] = useState<FlashDroughtTelemetry | null>(null);
   const [serverVitals, setServerVitals] = useState<UnifiedFarmVitals | null>(null);
   const [liveStrategies, setLiveStrategies] = useState<RotationStrategy[] | null>(null);
@@ -238,6 +242,11 @@ export default function BlinkFarmsApp() {
       | 'field_measurement_applied'
       | 'field_measurement_stale';
     measurementAgeDays: number | null;
+    estimateDegraded: boolean;
+    volumePerFeddanM3: number | null;
+    volumeTotalM3: number | null;
+    sources: { id: string; status: string; stale: boolean; fromCache: boolean }[];
+    weatherObservedAt: string | null;
   } | null>(null);
   // R11 field measurement for the current field only (account record
   // when one matches, else owner-scoped device copy, labelled).
@@ -665,6 +674,11 @@ export default function BlinkFarmsApp() {
         saturationWarning: mapped.saturationWarning,
         calibration: mapped.calibration,
         measurementAgeDays: mapped.measurementAgeDays,
+        estimateDegraded: mapped.estimateDegraded,
+        volumePerFeddanM3: mapped.vitals.irrigationPrescription.volumePerFeddanM3,
+        volumeTotalM3: mapped.vitals.irrigationPrescription.volumeTotalFieldM3,
+        sources: mapped.sources,
+        weatherObservedAt: mapped.weatherObservedAt,
       });
       setTelemetryStatus('ready');
       return mapped;
@@ -1571,6 +1585,61 @@ export default function BlinkFarmsApp() {
                   fieldId={accountFieldId}
                   scout={scout}
                 />
+              )}
+
+              {/* r14: printable report of this same decision + boundary
+                  export, one quiet row. Report only once a decision
+                  exists; export only for a real drawn/imported ring. */}
+              {telemetryStatus === 'ready' && decisionMeta && (
+                <div className="flex flex-wrap items-start gap-2">
+                  <DecisionReport
+                    lang={lang}
+                    areaUnit={areaUnit}
+                    input={{
+                      fieldName: displayFieldName,
+                      areaFeddan: currentAreaFeddan,
+                      cropLabel:
+                        selectedPresetId === 'custom'
+                          ? fieldCropLabel(customCrop.cropId, ar)
+                          : activePreset
+                            ? `${fieldCropLabel(activePreset.assumedCropId, ar) ?? ''} · ${ar ? 'افتراض عينة' : 'sample assumption'}`
+                            : null,
+                      plantingDate:
+                        selectedPresetId === 'custom' ? customCrop.plantingDate : null,
+                      reportDateIso: new Date().toISOString(),
+                      decisionGeneratedAtIso: decisionMeta.generatedAtUtc,
+                      weatherObservedAtIso: decisionMeta.weatherObservedAt,
+                      depthMm: decisionMeta.depthMm,
+                      depthRangeMm: decisionMeta.depthRangeMm,
+                      volumePerFeddanM3: decisionMeta.volumePerFeddanM3,
+                      volumeTotalM3: decisionMeta.volumeTotalM3,
+                      volumeRangePerFeddanM3: decisionMeta.volumeRangePerFeddanM3,
+                      urgency: decisionMeta.urgency,
+                      depthWarning: decisionMeta.depthWarning,
+                      estimateDegraded: decisionMeta.estimateDegraded,
+                      netOnly: decisionMeta.netOnly,
+                      splitRemainderMm: decisionMeta.splitRemainderMm,
+                      saturationWarning: decisionMeta.saturationWarning,
+                      calibration: decisionMeta.calibration,
+                      measurementAgeDays: decisionMeta.measurementAgeDays,
+                      et0MmDay: decisionMeta.et0MmDay,
+                      etcMmDay: decisionMeta.etcMmDay,
+                      kc: decisionMeta.kc,
+                      ndvi: decisionMeta.ndvi,
+                      depthUnavailable: decisionMeta.depthUnavailable,
+                      sources: decisionMeta.sources,
+                      anySourceStale: decisionMeta.anySourceStale,
+                      cacheStale: decisionMeta.cacheStale,
+                    }}
+                  />
+                  {selectedPresetId === 'custom' && activePolygonBoundary && (
+                    <ExportBoundaryButtons
+                      ar={ar}
+                      ring={activePolygonBoundary}
+                      fieldName={displayFieldName}
+                    />
+                  )}
+                </div>
               )}
 
               {selectedPresetId === 'custom' && !customCrop.cropId && telemetryStatus === 'ready' && (
