@@ -1,0 +1,55 @@
+# BlinkFarms engine (blinkengine, FastAPI) on Render — Blueprint.
+# Verified against Render's current Blueprint spec on 2026-12-15:
+# https://render.com/docs/blueprint-spec (runtime, not the deprecated env;
+# autoDeployTrigger, not the deprecated autoDeploy).
+#
+# No secret values in this file, ever. `sync: false` means Render prompts
+# for the value in the dashboard when the Blueprint is first created.
+# Full procedure: docs/DEPLOYMENT.md.
+services:
+  - type: web
+    name: blinkfarms-engine
+    runtime: python
+    # Free = 0.1 CPU / 512 MB, sleeps after 15 min idle, ~1 min cold start,
+    # ephemeral filesystem. Declared explicitly: omitting plan defaults a
+    # new web service to a PAID instance.
+    plan: free
+    # Closest Render region to Egypt; cannot be changed after creation.
+    region: frankfurt
+    rootDir: blinkengine
+    buildCommand: pip install -r requirements.txt
+    # run_engine.py reads HOST/PORT and refuses a non-localhost bind
+    # without ENGINE_API_KEY + ALLOW_ANONYMOUS=false. Render injects PORT
+    # itself — do not set PORT here or in the dashboard.
+    startCommand: python run_engine.py
+    healthCheckPath: /api/v1/health
+    # First deploys are manual on purpose: verify env + health by hand,
+    # then flip to `commit` in the dashboard if auto-deploy is wanted.
+    autoDeployTrigger: 'off'
+    envVars:
+      # Full major.minor.patch required by Render. 3.12.3 is the version
+      # the engine suite is verified on locally; requirements bound
+      # Python 3.11-3.12.
+      - key: PYTHON_VERSION
+        value: "3.12.3"
+      - key: ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: ALLOW_ANONYMOUS
+        value: "false"
+      # Same value must be set as ENGINE_API_KEY on the Vercel project.
+      # Generate a fresh random secret; never reuse an exposed one.
+      - key: ENGINE_API_KEY
+        sync: false
+      # Exact frontend origin(s), comma-separated, e.g.
+      # https://blinkfarms.vercel.app — never *. Browser calls go through
+      # the Next proxy, so this is defense-in-depth, not the main path.
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Optional. Without it SMAP/ECOSTRESS report not_configured honestly.
+      - key: EARTHDATA_BEARER_TOKEN
+        sync: false
+      # Optional. NASA POWER is keyless; only some NASA APIs need a key.
+      - key: NASA_API_KEY
+        sync: false

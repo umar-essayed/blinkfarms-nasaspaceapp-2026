@@ -799,7 +799,14 @@ export async function fetchLiveDecisionFromPython(
               : undefined,
           field_measurement: measurementForEngine(params.fieldMeasurement),
           fast: params.fast || undefined,
-          force_refresh: params.forceRefresh || undefined,
+          // force_refresh is a Next-route cache instruction, NOT an engine
+          // field: LiveTelemetryRequest is StrictModel (extra=forbid), so
+          // sending it to the engine 422s every forced refresh (the
+          // dashboard auto-retry included). Browser -> /api/decision only;
+          // server-side the cache bypass already happened via the
+          // forceRefresh option on liveDecisionCache.getOrFetch below.
+          force_refresh:
+            typeof window !== 'undefined' ? params.forceRefresh || undefined : undefined,
         }),
         signal: controller.signal,
       });
