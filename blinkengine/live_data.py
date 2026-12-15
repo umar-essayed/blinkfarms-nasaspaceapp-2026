@@ -48,7 +48,13 @@ from nasa_client import fetch_nasa_power_live, validate_coordinates
 from satellite_ingestion import get_satellite_ingestion_status
 
 USER_AGENT = "BlinkEngine-LiveData/1.0 (BlinkFarms)"
-DEFAULT_TIMEOUT_SEC = 15.0
+# Declared per-source budgets (r11): each is a TOTAL deadline including
+# retries, so a hanging source costs its budget once, not budget x attempts.
+DEFAULT_TIMEOUT_SEC = 10.0
+SOILGRIDS_TIMEOUT_SEC = 8.0
+MODIS_TIMEOUT_SEC = 12.0
+STAC_TIMEOUT_SEC = 8.0
+TITILER_TIMEOUT_SEC = 6.0
 MAX_RETRIES = 2  # retries after the first attempt (3 attempts total)
 
 OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast"
@@ -186,7 +192,13 @@ def _fetch_json(url: str, *, payload: Optional[Dict[str, Any]] = None,
     open_fn = opener or urllib.request.urlopen
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     last_error: Optional[LiveDataError] = None
+    # Total deadline: retries share the declared budget instead of each
+    # getting a fresh timeout (old worst case: 30 s x 3 attempts = 90 s).
+    deadline = time.monotonic() + timeout
     for attempt in range(1, MAX_RETRIES + 2):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         req = urllib.request.Request(
             url, data=data,
             headers={"User-Agent": USER_AGENT, "Accept": "application/json",
@@ -194,7 +206,7 @@ def _fetch_json(url: str, *, payload: Optional[Dict[str, Any]] = None,
             method="POST" if data else "GET",
         )
         try:
-            with open_fn(req, timeout=timeout) as resp:
+            with open_fn(req, timeout=remaining) as resp:
                 status = getattr(resp, "status", 200)
                 body = resp.read().decode("utf-8", errors="replace")
             if status >= 400:
@@ -217,7 +229,10 @@ def _fetch_json(url: str, *, payload: Optional[Dict[str, Any]] = None,
         except Exception as exc:  # noqa: BLE001 - network/timeout/parse: retry bounded
             last_error = LiveDataError(f"{type(exc).__name__}: {exc}", attempts=attempt)
         if attempt <= MAX_RETRIES:
-            sleep(min(0.5 * (2 ** (attempt - 1)), 4.0))
+            backoff = min(0.5 * (2 ** (attempt - 1)), 4.0)
+            if time.monotonic() + backoff >= deadline:
+                break
+            sleep(backoff)
     assert last_error is not None
     raise last_error
 
@@ -410,7 +425,7 @@ _SOIL_PROPERTIES = ["clay", "sand", "silt", "phh2o", "soc", "bdod", "cec"]
 _SOIL_DEPTHS = ["0-5cm", "5-15cm", "15-30cm", "30-60cm"]
 
 
-def fetch_soilgrids(lat: Any, lon: Any, *, timeout: float = 30.0,
+def fetch_soilgrids(lat: Any, lon: Any, *, timeout: float = SOILGRIDS_TIMEOUT_SEC,
                     opener: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
     vlat, vlon = validate_coordinates(lat, lon)
     key = f"soilgrids:{vlat:.4f}:{vlon:.4f}"
@@ -511,7 +526,7 @@ def _reflectance(asset: Dict[str, Any], dn: Optional[float],
 
 def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
                      max_cloud_cover: float = 30.0, compute_ndvi: bool = True,
-                     timeout: float = DEFAULT_TIMEOUT_SEC,
+                     timeout: float = STAC_TIMEOUT_SEC,
                      opener: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
     if source not in _STAC_COLLECTIONS:
         raise ValueError(f"Unknown STAC source {source!r}")
@@ -577,8 +592,8 @@ def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
         ndvi_detail: Dict[str, Any] = {"computed": False}
         if compute_ndvi and red_asset.get("href") and nir_asset.get("href"):
             try:
-                red_dn, a1 = _titiler_point(red_asset["href"], vlat, vlon, timeout, opener)
-                nir_dn, a2 = _titiler_point(nir_asset["href"], vlat, vlon, timeout, opener)
+                red_dn, a1 = _titiler_point(red_asset["href"], vlat, vlon, min(timeout, TITILER_TIMEOUT_SEC), opener)
+                nir_dn, a2 = _titiler_point(nir_asset["href"], vlat, vlon, min(timeout, TITILER_TIMEOUT_SEC), opener)
                 attempts += a1 + a2
                 boa_applied = (chosen.get("properties") or {}).get(
                     "earthsearch:boa_offset_applied") is True
@@ -610,7 +625,7 @@ def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
                 if scl_asset.get("href"):
                     try:
                         scl_dn, a3 = _titiler_point(scl_asset["href"], vlat, vlon,
-                                                    timeout, opener)
+                                                    min(timeout, TITILER_TIMEOUT_SEC), opener)
                         attempts += a3
                         scl_class = int(scl_dn) if scl_dn is not None else None
                         ndvi_detail["scl_class"] = scl_class
@@ -647,7 +662,7 @@ def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
 # --- MODIS NDVI (ORNL DAAC) ---------------------------------------------------
 
 def fetch_modis_ndvi(lat: Any, lon: Any, *, days_back: int = 150,
-                     timeout: float = 40.0,
+                     timeout: float = MODIS_TIMEOUT_SEC,
                      opener: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
     vlat, vlon = validate_coordinates(lat, lon)
     if not 32 <= int(days_back) <= 730:

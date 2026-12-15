@@ -218,7 +218,7 @@ def test_rotation_extra_water_is_charged_not_free():
     thirsty, _ = simulate_single_season(
         ROTATION_CROPS["rice"], 2, "summer", {}, 6500, 0, 0, {})
     assert thirsty["waterSavedVsBaselineM3Feddan"] < 0
-    assert thirsty["economics"]["status"] == "unavailable_unverified"
+    assert thirsty["economics"]["status"] == "unavailable_no_user_inputs"
     assert "water_pumping_savings_egp" not in thirsty["economics"]
     assert thirsty["netIncomeUsdHa"] is None
 

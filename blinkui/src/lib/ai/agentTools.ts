@@ -154,7 +154,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'run_topsis_rotation_optimizer',
-      description: 'Executes the 3-Year / 6-Season FieldShift rotation optimizer using multi-criteria TOPSIS decision theory. Use when farmer asks to maximize profit, save water, break subsoil hardpan, or plan next seasons.',
+      description: 'Executes the 3-Year / 6-Season FieldShift rotation optimizer using multi-criteria TOPSIS on water/soil/risk only. Profit is unavailable (no verified prices; never computed from catalog prices) and never ranked. Use when farmer asks to save water, break subsoil hardpan, or plan next seasons.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -162,7 +162,7 @@ export const AGENT_TOOL_DEFINITIONS = [
           primary_goal: {
             type: 'string',
             enum: ['balanced', 'water_saving', 'profit', 'soil_health'],
-            description: 'The farmer objective: balanced (recommended), water_saving (drought/water cuts), profit (cash margin), or soil_health (fixing nitrogen/hardpan).',
+            description: 'The farmer objective: balanced (recommended), water_saving (drought/water cuts), profit (unavailable — ranks on water/soil/risk and says so), or soil_health (fixing nitrogen/hardpan).',
           },
           water_cut_percent: {
             type: 'number', minimum: 0, maximum: 100,
@@ -269,7 +269,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'simulate_what_if_scenario',
-      description: 'Executes rapid What-If scenario on the biophysical engine: simulates water shortages (e.g. -20%), heatwaves (+2°C), or switching crops, and returns exact yield, water, and profit changes in EGP.',
+      description: 'Executes rapid What-If scenario on the biophysical engine: simulates water shortages (e.g. -20%), heatwaves (+2°C), or switching crops, and returns the yield-ratio change. Profit is unavailable unless the user entered their own price, cost, and expected yield; never quote a catalog profit.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -337,7 +337,7 @@ export const AGENT_TOOL_DEFINITIONS = [
 // ============================================================================
 // 2. INTERNAL ESTIMATED GUIDANCE TABLE (formerly branded «إثمار»)
 // Built-in static estimates only — NOT an official/Ministry source, no live
-// connection, economics are undated rough figures and must be labeled as such.
+// connection. No economics figures live here (r11).
 // ============================================================================
 interface IthmarEntry {
   namesAr: string[];
@@ -348,12 +348,9 @@ interface IthmarEntry {
   fertilizationScheduleEn: string;
   pestsAndDiseasesAr: string;
   pestsAndDiseasesEn: string;
-  economicsEgp: {
-    avgCostPerFeddanEgp: number;
-    expectedYieldPerFeddan: string;
-    expectedRevenuePerFeddanEgp: number;
-    netProfitPerFeddanEgp: number;
-  };
+  // No cost/revenue/profit (r11): unverified figures never surface, even
+  // labelled. Only the expected-yield guidance range remains.
+  expectedYieldPerFeddan: string;
 }
 
 const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
@@ -366,12 +363,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: '75 N units (3 bags urea or 4 bags ammonium nitrate) split in 3 doses + 50kg potassium sulphate.',
     pestsAndDiseasesAr: 'الصدأ الأصفر (أخطر فطر في الدلتا - يُكافح بمبيد تيلت أو كافالير فور ظهور البثور) + حشرة المن على السنابل (تُكافح بالملاثيون أو الأسيتامبريد).',
     pestsAndDiseasesEn: 'Stripe yellow rust and aphids managed with Tilt or Acetamiprid.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 14500,
-      expectedYieldPerFeddan: '18 - 22 إردب / فدان (بالإضافة إلى حمل تبن)',
-      expectedRevenuePerFeddanEgp: 44000,
-      netProfitPerFeddanEgp: 29500,
-    },
+    expectedYieldPerFeddan: '18 - 22 إردب / فدان (بالإضافة إلى حمل تبن)',
   },
   rice: {
     namesAr: ['أرز', 'رز', 'الارز', 'الرز'],
@@ -382,12 +374,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: '60-70 N units + zinc sulphate to prevent seedling chlorosis.',
     pestsAndDiseasesAr: 'مرض اللفحة (Blast) في الليالي الرطبة + الدودة القارضة وثاقبة الساق (الديدان الأسطوانية). حساس بشدة للملوحة (يموت فوق 3 ديسيمنز).',
     pestsAndDiseasesEn: 'Rice blast and stem borers. Highly salt sensitive (>3 dS/m leads to failure).',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 19000,
-      expectedYieldPerFeddan: '3.5 - 4.2 طن / فدان',
-      expectedRevenuePerFeddanEgp: 56000,
-      netProfitPerFeddanEgp: 37000,
-    },
+    expectedYieldPerFeddan: '3.5 - 4.2 طن / فدان',
   },
   maize: {
     namesAr: ['ذرة', 'ذره', 'ذرة صفراء', 'ذرة بيضاء'],
@@ -398,12 +385,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: '120 N units (5 bags urea) split before first 3 irrigations.',
     pestsAndDiseasesAr: 'دودة الحشد الخريفية (أخطر آفة حشرية تأكل قلب النبات وتكافح بمبيد كوراجين أو بروكليم في الصباح الباكر أو الغروب) + حفار الساق والمن.',
     pestsAndDiseasesEn: 'Fall armyworm (FAW) managed with Coragen or Emamectin benzoate.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 16000,
-      expectedYieldPerFeddan: '24 - 28 إردب / فدان (حبوب جافة)',
-      expectedRevenuePerFeddanEgp: 48000,
-      netProfitPerFeddanEgp: 32000,
-    },
+    expectedYieldPerFeddan: '24 - 28 إردب / فدان (حبوب جافة)',
   },
   clover: {
     namesAr: ['برسيم', 'برسيم بلدي', 'برسيم مسقاوي', 'برسيم فحل'],
@@ -414,12 +396,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: 'Leguminous N-fixing crop: only requires 1 starter N bag + superphosphate.',
     pestsAndDiseasesAr: 'دودة ورق القطن في الحشات الأولى (سبتمبر وأكتوبر) + الحامول (نبات طفيلي يجب التخلص من بذوره بنقاوة التقاوي المعتمدة).',
     pestsAndDiseasesEn: 'Cotton leafworm on early cuts + Cuscuta parasitic weed.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 11000,
-      expectedYieldPerFeddan: '4 إلى 5 حشات (إنتاجية 30 - 40 طن علف أخضر)',
-      expectedRevenuePerFeddanEgp: 38000,
-      netProfitPerFeddanEgp: 27000,
-    },
+    expectedYieldPerFeddan: '4 إلى 5 حشات (إنتاجية 30 - 40 طن علف أخضر)',
   },
   faba: {
     namesAr: ['فول', 'فول بلدي', 'الفول البلدي'],
@@ -430,12 +407,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: '1 starter N bag + 200kg superphosphate + potassium at pod setting.',
     pestsAndDiseasesAr: 'الهالوك (أخطر طفيلي نباتي على الفول، يُكافح بزراعة أصناف مقاومة كجيزة 843 ورش راوند آب بجرعات دقيقة) + التبقع البني وصانعات الأنفاق.',
     pestsAndDiseasesEn: 'Orobanche (broomrape) parasite + chocolate spot fungal leaf disease.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 13500,
-      expectedYieldPerFeddan: '9 - 12 إردب / فدان',
-      expectedRevenuePerFeddanEgp: 45000,
-      netProfitPerFeddanEgp: 31500,
-    },
+    expectedYieldPerFeddan: '9 - 12 إردب / فدان',
   },
   potatoes: {
     namesAr: ['بطاطس', 'البطاطس'],
@@ -446,12 +418,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: '150 N units + 300kg superphosphate + 150kg potassium sulphate.',
     pestsAndDiseasesAr: 'الندوة المتأخرة والندوة المبكرة (فطريات مدمرة في الرطوبة والضباب) + العفن البني وفراشة درنات البطاطس.',
     pestsAndDiseasesEn: 'Late blight (Phytophthora) and early blight.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 38000,
-      expectedYieldPerFeddan: '14 - 18 طن / فدان',
-      expectedRevenuePerFeddanEgp: 95000,
-      netProfitPerFeddanEgp: 57000,
-    },
+    expectedYieldPerFeddan: '14 - 18 طن / فدان',
   },
   sorghum: {
     namesAr: ['سورجم', 'ذرة رفيعة', 'ذره رفيعه'],
@@ -462,12 +429,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: '80 N units (saves 40% N vs standard maize).',
     pestsAndDiseasesAr: 'مقاوم لمعظم الآفات، قليل الإصابة بدودة الحشد، ممتاز لكسر دورات الديدان الثعبانية النيماتودا.',
     pestsAndDiseasesEn: 'Resistant to pests, interrupts nematode cycles.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 11500,
-      expectedYieldPerFeddan: '18 - 22 إردب / فدان',
-      expectedRevenuePerFeddanEgp: 36000,
-      netProfitPerFeddanEgp: 24500,
-    },
+    expectedYieldPerFeddan: '18 - 22 إردب / فدان',
   },
   sunflower: {
     namesAr: ['عباد شمس', 'دوار الشمس', 'عباد الشمس'],
@@ -478,12 +440,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: 'Deep taproots bio-drill subsoil: requires 40-50 N units + potassium.',
     pestsAndDiseasesAr: 'الطيور عند نضج الأقراص + صدأ الأوراق وعفن الساق الأبيض. يتحمل الملوحة المعتدلة حتى 5.5 ديسيمنز.',
     pestsAndDiseasesEn: 'Bird scavenging on mature heads + moderate salinity tolerance (5.5 dS/m).',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 12000,
-      expectedYieldPerFeddan: '1.2 - 1.5 طن بذور زيتية',
-      expectedRevenuePerFeddanEgp: 37500,
-      netProfitPerFeddanEgp: 25500,
-    },
+    expectedYieldPerFeddan: '1.2 - 1.5 طن بذور زيتية',
   },
   peanut: {
     namesAr: ['فول سوداني', 'الفول السوداني', 'سوداني'],
@@ -494,12 +451,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: 'Seed inoculation with Rhizobium (fixes 110 kg N/ha) + 200kg superphosphate + 500kg agricultural gypsum at pegging to prevent empty pods + 50kg potassium sulphate.',
     pestsAndDiseasesAr: 'نيماتودا تعقد الجذور (Meloidogyne spp) - حساس جداً لها في الأراضي الرملية ويحظر تكرار زراعته سنوياً أو بعد بنجر/فول صويا + عفن الجذور والذبول + فراشة دودة ورق القطن.',
     pestsAndDiseasesEn: 'High susceptibility to root-knot nematodes (Meloidogyne spp) in sandy soils; requires 3-year rotational break. Also pod rot and cotton leafworm.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 18500,
-      expectedYieldPerFeddan: '1.4 - 1.8 طن قرون جافة / فدان',
-      expectedRevenuePerFeddanEgp: 52500,
-      netProfitPerFeddanEgp: 34000,
-    },
+    expectedYieldPerFeddan: '1.4 - 1.8 طن قرون جافة / فدان',
   },
   sugar_beet: {
     namesAr: ['بنجر', 'بنجر السكر', 'بنجر سكر'],
@@ -510,12 +462,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: '80 N units (halted 2 months prior to harvest to maximize sucrose) + 200kg superphosphate + 100kg potassium + boron spray.',
     pestsAndDiseasesAr: 'ذبابة أوراق البنجر ودودة ورق القطن في العروة المبكرة + التبقع السركسبوري (فطر يصيب الأوراق مع ارتفاع الرطوبة). متحمل ممتاز للملوحة حتى 7.0 ديسيمنز.',
     pestsAndDiseasesEn: 'Beet fly, cotton leafworm, and Cercospora leaf spot. Excellent salinity tolerance (7.0 dS/m).',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 21000,
-      expectedYieldPerFeddan: '28 - 35 طن جذور / فدان (مع علاوات استخلاص السكر والتبكير)',
-      expectedRevenuePerFeddanEgp: 68000,
-      netProfitPerFeddanEgp: 47000,
-    },
+    expectedYieldPerFeddan: '28 - 35 طن جذور / فدان (مع علاوات استخلاص السكر والتبكير)',
   },
   barley: {
     namesAr: ['شعير', 'الشعير'],
@@ -526,12 +473,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: 'Low input: 45-50 N units + 100kg superphosphate. Excess N induces lodging.',
     pestsAndDiseasesAr: 'الصدأ والتبقع الشبكي + حشرة المن. بطل تحمل الملوحة القصوى (يتحمل حتى 8.0 ديسيمنز) والجفاف الشديد.',
     pestsAndDiseasesEn: 'Rust and net blotch. Champion of extreme salinity tolerance (up to 8.0 dS/m) and drought.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 8500,
-      expectedYieldPerFeddan: '14 - 17 إردب / فدان (حبوب وتبن عالي القيمة)',
-      expectedRevenuePerFeddanEgp: 27000,
-      netProfitPerFeddanEgp: 18500,
-    },
+    expectedYieldPerFeddan: '14 - 17 إردب / فدان (حبوب وتبن عالي القيمة)',
   },
   sesame: {
     namesAr: ['سمسم', 'السمسم'],
@@ -542,12 +484,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     fertilizationScheduleEn: '30 N units + 150kg superphosphate + 50kg potassium. Highly sensitive to waterlogging (Pythium/Fusarium root rot); requires quick flash irrigation.',
     pestsAndDiseasesAr: 'الذبول وعفن الساق الفحمي (العدو الأول مع كثرة المياه) + دودة كبسول السمسم وحشرة السمسم. ممتاز في كسر دورات النيماتودا ومتحمل للحرارة.',
     pestsAndDiseasesEn: 'Fusarium wilt and charcoal rot. Interrupts root-knot nematode cycles and tolerates high heat.',
-    economicsEgp: {
-      avgCostPerFeddanEgp: 11000,
-      expectedYieldPerFeddan: '5 - 7 إردب / فدان (600 - 850 كجم بذور ممتازة)',
-      expectedRevenuePerFeddanEgp: 56000,
-      netProfitPerFeddanEgp: 45000,
-    },
+    expectedYieldPerFeddan: '5 - 7 إردب / فدان (600 - 850 كجم بذور ممتازة)',
   },
 };
 
@@ -570,10 +507,10 @@ const TOOL_UNITS: Record<string, Record<string, string>> = {
     canopyTempAnomalyC: 'degC', rootZoneMoistureMm: 'mm',
     prescribedIrrigationMmToday: 'mm', evaporativeStressIndex: 'ratio', currentNDVI: 'ratio',
   },
-  query_ithmar_knowledge_base: { economicsEgpEstimate: 'EGP/feddan (undated internal estimate)' },
+  query_ithmar_knowledge_base: {},
   update_field_parameters: { areaFeddan: 'feddan' },
   explain_crop_decision_xai: {},
-  simulate_what_if_scenario: { delta: 'ton/feddan and EGP/feddan (see field names)' },
+  simulate_what_if_scenario: { delta: 'yield ratio; EGP only from user-entered inputs' },
   get_smart_irrigation_prescription: { prescription: 'mm and m3/feddan (see field names)' },
   compute_field_intelligence_score: { overall_score: 'score/100' },
   fetch_5year_field_history: {},
@@ -721,9 +658,12 @@ async function executeValidatedTool(
         }
         const goal = a.primary_goal || 'balanced';
         const priorities = { ...DEFAULT_PRIORITIES };
-        if (goal === 'water_saving') Object.assign(priorities, { waterWeight: 0.65, profitWeight: 0.20, soilHealthWeight: 0.15 });
-        else if (goal === 'profit') Object.assign(priorities, { waterWeight: 0.20, profitWeight: 0.65, soilHealthWeight: 0.15 });
-        else if (goal === 'soil_health') Object.assign(priorities, { waterWeight: 0.25, profitWeight: 0.25, soilHealthWeight: 0.50 });
+        // Profit never enters the ranking (r11): no goal injects a
+        // profit weight; a profit request ranks on water/soil/risk and
+        // the summary says profit is unavailable without user inputs.
+        if (goal === 'water_saving') Object.assign(priorities, { waterWeight: 0.65, profitWeight: 0, soilHealthWeight: 0.15 });
+        else if (goal === 'profit') Object.assign(priorities, { waterWeight: 0.35, profitWeight: 0, soilHealthWeight: 0.25 });
+        else if (goal === 'soil_health') Object.assign(priorities, { waterWeight: 0.25, profitWeight: 0, soilHealthWeight: 0.50 });
         try {
           const simRes = await fetchSimulationFromPython({
             lat: ctx.lat, lon: ctx.lon, priorities,
@@ -840,15 +780,20 @@ async function executeValidatedTool(
         }
         const outputData: any = {
           provenance: 'internal_estimate_not_official',
-          disclaimerAr: 'إرشادات داخلية تقديرية من جدول ثابت داخل التطبيق، ليست رسمية وليست صادرة عن وزارة الزراعة، والأرقام الاقتصادية تقريبية وبدون تاريخ تحديث.',
-          disclaimerEn: 'Internal estimated guidance from a built-in static table; not official, not from the Ministry of Agriculture, economics are rough and undated.',
+          disclaimerAr: 'إرشادات داخلية تقديرية من جدول ثابت داخل التطبيق، ليست رسمية وليست صادرة عن وزارة الزراعة.',
+          disclaimerEn: 'Internal estimated guidance from a built-in static table; not official, not from the Ministry of Agriculture.',
           cropName: entry.namesAr[0],
           topicRequested: topic,
         };
         if (topic === 'planting_window' || topic === 'all') outputData.plantingWindowAr = entry.plantingWindowAr;
         if (topic === 'fertilization_schedule' || topic === 'all') outputData.fertilizationScheduleAr = entry.fertilizationScheduleAr;
         if (topic === 'pests_and_diseases' || topic === 'all') outputData.pestsAndDiseasesAr = entry.pestsAndDiseasesAr;
-        if (topic === 'economic_roi' || topic === 'all') outputData.economicsEgpEstimate = entry.economicsEgp;
+        if (topic === 'economic_roi' || topic === 'all') {
+          // No catalog profit/revenue/cost, labelled or not (r11).
+          outputData.expectedYieldPerFeddan = entry.expectedYieldPerFeddan;
+          outputData.economicsAr = 'الربح غير متاح: لا أسعار موثقة، ولا يُحسب من أسعار الكتالوج. أدخل سعرك وتكلفتك ومحصولك المتوقع ليُحسب من أرقامك.';
+          outputData.economicsEn = 'Profit unavailable: no verified prices, and none is computed from catalog prices. Enter your price, cost, and expected yield to compute it from your numbers.';
+        }
         return {
           name: toolName, labelAr, labelEn, status: 'success', input: a,
           output: outputData,

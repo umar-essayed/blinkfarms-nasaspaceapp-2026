@@ -62,14 +62,14 @@ def test_no_numeric_profit_anywhere_in_rotation_output():
         assert strategy["net_profit_usd_ha"] is None
         assert strategy["totalFertilizerSavingsEgp"] is None
         assert strategy["isLoss"] is None
-        assert strategy["economics"]["status"] == "unavailable_unverified"
+        assert strategy["economics"]["status"] == "unavailable_no_user_inputs"
         assert strategy["economics"]["cumulative_net_profit_usd_ha"] is None
         assert "غير مالية" in strategy["titleAr"] or strategy["id"] != "balanced"
         assert "ربح تقديري" not in strategy["verdictAr"]
         assert "خسارة تقديرية" not in strategy["verdictAr"]
         for season in strategy["seasons"]:
             assert season["netIncomeUsdHa"] is None
-            assert season["economics"]["status"] == "unavailable_unverified"
+            assert season["economics"]["status"] == "unavailable_no_user_inputs"
             for money_key in ("net_profit_per_feddan_egp",
                               "gross_revenue_per_feddan_egp",
                               "water_pumping_savings_egp"):
@@ -86,19 +86,21 @@ def test_no_numeric_profit_anywhere_in_rotation_output():
 
 
 def test_assumptions_surfaced_with_unknown_source_and_no_date():
+    # r11: no catalog assumption values surface at all — only the
+    # user inputs that would have to be entered for a profit to exist.
     block = economics_unavailable()
-    assert block["source"] == "unknown"
+    assert block["source"] == "none"
     assert block["as_of"] is None
-    assert block["quality"] == "unverified_estimate"
+    assert block["quality"] == "unavailable"
     assert block["profitIncludedInRanking"] is False
     assert block["excludedCosts"]
-    for spec in block["assumptions"].values():
-        assert spec["source"] == "unknown"
-        assert spec["as_of"] is None
-        assert spec["quality"] == "unverified_estimate"
+    assert "assumptions" not in block
+    assert block["requiredUserInputs"] == [
+        "price_egp_ton", "baseline_cost_egp_feddan",
+        "potential_yield_ton_feddan"]
     res = _simulate()
-    assert res["assumptions"][0]["code"] == "economics_unavailable_unverified"
-    assert res["economics"]["status"] == "unavailable_unverified"
+    assert res["assumptions"][0]["code"] == "economics_unavailable_no_user_inputs"
+    assert res["economics"]["status"] == "unavailable_no_user_inputs"
 
 
 def test_catalog_price_mutation_cannot_change_ranking_or_recommendation():

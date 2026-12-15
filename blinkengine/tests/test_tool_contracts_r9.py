@@ -91,7 +91,10 @@ def test_what_if_without_area_is_per_feddan_only(client):
     body = r.json()
     assert body["delta"]["total_farm_profit_diff_egp"] is None
     assert body["area_basis"] == "per_feddan_only_area_not_supplied"
-    assert body["units"]["net_profit_egp_feddan"] == "EGP/feddan"
+    assert body["units"]["profit_diff_egp_feddan"] == "EGP/feddan"
+    # r11: no user-entered price/cost/yield => no profit number at all.
+    assert body["delta"]["profit_diff_egp_feddan"] is None
+    assert body["baseline"]["economics"]["status"] == "unavailable_no_user_inputs"
 
 
 # --- impossible numbers -------------------------------------------------------

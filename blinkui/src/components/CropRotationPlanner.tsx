@@ -123,8 +123,8 @@ export default function CropRotationPlanner({
     typeof v === 'number' && Number.isFinite(v) ? v : null;
   const economicsMeta = activeStrategy?.economics;
   const profitAssumptionNote = lang === 'ar'
-    ? 'أسعار كتالوج غير موثقة — مصدر غير معروف، بلا تاريخ'
-    : 'Unverified catalog prices — unknown source, no date';
+    ? 'الربح يحتاج سعرك وتكلفتك ومحصولك — لا يُحسب من الكتالوج'
+    : 'Profit needs your price/cost/yield — never from the catalog';
   const waterSavedPct = finiteOrNull(activeStrategy?.totalWaterSavedPercent);
   const soilHealthRaw = finiteOrNull(activeStrategy?.soilHealthIndexScore);
   const soilHealthScore =
@@ -139,12 +139,12 @@ export default function CropRotationPlanner({
     const hasLegume = activeStrategy.seasons?.some((s) => s.crop.family === 'fabaceae');
     const deepRoot = activeStrategy.seasons?.some((s) => (s.crop.rootDepthMaxM || 0) >= 1.4);
     if (lang === 'ar') {
-      return 'الربح غير متاح (أسعار كتالوج غير موثقة بلا مصدر أو تاريخ) وغير داخل في الترتيب؛ '
+      return 'الربح غير متاح (لا يُحسب من أسعار الكتالوج؛ يحتاج سعرك وتكلفتك ومحصولك) وغير داخل في الترتيب؛ '
         + `${waterSavedPct === null ? 'توفير المياه غير متاح' : waterSavedPct > 0 ? `توفير مياه ${waterSavedPct}%` : waterSavedPct < 0 ? `مياه أعلى من خط الأساس ${Math.abs(waterSavedPct)}%` : 'مياه مساوية لخط الأساس'}؛ `
         + (risk === null ? 'مخاطر الفشل غير متاحة' : `مخاطر فشل نموذجية ${risk}%`)
         + `${hasLegume ? '؛ تتضمن بقوليات' : ''}${deepRoot ? '؛ تتضمن جذورًا عميقة في الكتالوج' : ''}.`;
     }
-    return 'Profit unavailable (unverified catalog prices, no source or date) and excluded from ranking; '
+    return 'Profit unavailable (never computed from catalog prices; needs your price, cost, and yield) and excluded from ranking; '
       + `${waterSavedPct === null ? 'water saving unavailable' : waterSavedPct > 0 ? `${waterSavedPct}% water saving` : waterSavedPct < 0 ? `${Math.abs(waterSavedPct)}% more water than baseline` : 'water equal to baseline'}; `
       + (risk === null ? 'failure risk unavailable' : `model failure risk ${risk}%`)
       + `${hasLegume ? '; includes legumes' : ''}${deepRoot ? '; includes deep-rooted catalog crops' : ''}.`;

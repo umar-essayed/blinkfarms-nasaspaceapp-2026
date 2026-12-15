@@ -246,10 +246,9 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   plantingWindowAr: ['ميعاد الزراعة', 'planting window'],
   fertilizationScheduleAr: ['التسميد', 'fertilization'],
   pestsAndDiseasesAr: ['الآفات والأمراض', 'pests & diseases'],
-  avgCostPerFeddanEgp: ['تكلفة تقديرية (جنيه/فدان)', 'estimated cost (EGP/feddan)'],
   expectedYieldPerFeddan: ['عائد متوقع تقديري', 'estimated expected yield'],
-  expectedRevenuePerFeddanEgp: ['إيراد تقديري (جنيه/فدان)', 'estimated revenue (EGP/feddan)'],
-  netProfitPerFeddanEgp: ['صافي ربح تقديري (جنيه/فدان)', 'estimated net profit (EGP/feddan)'],
+  economicsAr: ['الاقتصاديات', 'economics'],
+  economicsEn: ['الاقتصاديات', 'economics'],
   overall_score: ['الدرجة الكلية (من 100)', 'overall score (of 100)'],
   disclaimerAr: ['تنبيه المصدر', 'source note'],
   disclaimerEn: ['تنبيه المصدر', 'source note'],
@@ -548,8 +547,8 @@ const CONCEPTS: Array<[string, RegExp, string, string]> = [
     'الري بالتنقيط بيوصل المياه نقطة نقطة جنب النبات بدل غمر الأرض كلها، فبيقلل الهدر غالبًا لكنه محتاج شبكة وصيانة.',
     'Drip irrigation delivers water drop by drop beside the plant instead of flooding the whole field, usually wasting less but needing a network and upkeep.'],
   ['topsis', /topsis|دورة زراعية/i,
-    'الدورة الزراعية ترتيب محاصيل على مواسم متتالية عشان التربة والمياه والربح يتوازنوا. ترتيب التطبيق تقدير نموذج من مدخلاتك، مش وعد بنتيجة.',
-    'A crop rotation sequences crops across seasons to balance soil, water, and profit. The app ordering is a model estimate from your inputs, not a promised outcome.'],
+    'الدورة الزراعية ترتيب محاصيل على مواسم متتالية عشان التربة والمياه والمخاطر يتوازنوا؛ الربح غير متاح بلا سعرك وتكلفتك ومحصولك. ترتيب التطبيق تقدير نموذج من مدخلاتك، مش وعد بنتيجة.',
+    'A crop rotation sequences crops across seasons to balance soil, water, and risk; profit is unavailable without your price, cost, and yield. The app ordering is a model estimate from your inputs, not a promised outcome.'],
 ];
 
 /** Parse a proposed field update out of a message (or our confirm prompt). */

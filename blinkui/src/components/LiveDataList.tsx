@@ -4,6 +4,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { Language } from '@/lib/types';
 import { conceptTooltip } from '@/lib/gis';
 import {
+  ageText,
+  cacheAgeText,
+  degradedReasonText,
+  observationDateText,
+  sourceName,
+} from '@/lib/sourceNames';
+import {
   AlertTriangleIcon,
   DropletsIcon,
   LayersIcon,
@@ -31,10 +38,11 @@ interface SourceEnvelope {
   status: SourceStatus;
   data: Record<string, unknown> | null;
   provenance?: {
-    source_name?: string;
     observation_time?: string | null;
     observation_age_days?: number | null;
     degraded_reasons?: string[];
+    cache_hit?: boolean;
+    cache_age_sec?: number | null;
   };
   error?: string | null;
 }
@@ -54,17 +62,6 @@ const ORDER = [
   'soilgrids',
   'earthdata',
 ];
-
-/** Descriptive names only — a word or two, no agency or mission names. */
-const NAMES: Record<string, { ar: string; en: string }> = {
-  open_meteo: { ar: 'الطقس', en: 'Weather' },
-  nasa_power: { ar: 'طقس تاريخي', en: 'Historical weather' },
-  sentinel2: { ar: 'خضرة المحصول — مصدر 1', en: 'Crop greenness — source 1' },
-  landsat: { ar: 'خضرة المحصول — مصدر 2', en: 'Crop greenness — source 2' },
-  modis_ndvi: { ar: 'خضرة المحصول — مصدر 3', en: 'Crop greenness — source 3' },
-  soilgrids: { ar: 'التربة', en: 'Soil' },
-  earthdata: { ar: 'رطوبة تربة', en: 'Soil moisture' },
-};
 
 const ICONS: Record<string, React.ReactNode> = {
   open_meteo: <SunIcon className="h-5 w-5" />,
@@ -186,26 +183,6 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
   }
 }
 
-/** Short data age: «النهاردة» / «منذ 3 أيام» (Western digits), or nothing known. */
-function ageText(env: SourceEnvelope, ar: boolean): React.ReactNode {
-  if (env.source === 'soilgrids') return ar ? 'خريطة ثابتة' : 'Static map';
-  const rawAge = env.provenance?.observation_age_days;
-  if (rawAge === null || rawAge === undefined || !Number.isFinite(rawAge))
-    return ar ? 'بدون تاريخ' : 'No date';
-  if (rawAge < -1) return ar ? 'تاريخ مستقبلي — غير موثوق' : 'Future date — untrusted';
-  const age = Math.floor(rawAge);
-  if (age <= 0) return ar ? 'النهاردة' : 'Today';
-  if (!ar) return age === 1 ? '1 day ago' : <><N>{age}</N> days ago</>;
-  if (age === 1) return 'منذ يوم';
-  if (age === 2) return 'منذ يومين';
-  // Arabic counted-noun grammar: 3-10 أيام, 11+ يومًا.
-  return (
-    <>
-      منذ <N>{age}</N> {age <= 10 ? 'أيام' : 'يومًا'}
-    </>
-  );
-}
-
 export default function LiveDataList({
   lat,
   lon,
@@ -315,7 +292,7 @@ export default function LiveDataList({
           <ul className="divide-y divide-[#384536]/8">
             {state.sources.map((env) => {
               const value = headline(env, ar);
-              const name = NAMES[env.source]?.[ar ? 'ar' : 'en'] ?? (ar ? 'مصدر آخر' : 'Other source');
+              const name = sourceName(env.source, ar);
               return (
                 <li key={env.source} className="flex min-h-[52px] items-center gap-3 py-2">
                   <span className="shrink-0 text-[#576855]">
@@ -324,10 +301,14 @@ export default function LiveDataList({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-bold text-[#243023]">{name}</span>
                     <span className="block text-[11px] font-medium text-[#7E907C]">
-                      {ageText(env, ar)}
-                      {value !== null && env.status !== 'ok'
-                        ? ` · ${ar ? 'ناقصة' : 'incomplete'}`
-                        : ''}
+                      {[
+                        observationDateText(env.provenance?.observation_time),
+                        ageText(env.source, env.provenance?.observation_age_days, ar),
+                        degradedReasonText(env.provenance?.degraded_reasons, env.status, ar),
+                        cacheAgeText(env.provenance?.cache_hit, env.provenance?.cache_age_sec, ar),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </span>
                   </span>
                   {value !== null ? (

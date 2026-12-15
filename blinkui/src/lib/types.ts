@@ -131,12 +131,10 @@ export interface EgyptianCropProfile {
     methodEn: string;
   };
   phasedFertilizerSchedule: FertilizerDoseStage[];
-  economicsEgp: {
-    productionCostPerFeddan: number;
-    marketPricePerUnit: number;
-    grossRevenuePerFeddan: number;
-    netProfitPerFeddan: number;
-  } | null;
+  // Always null (r11): catalog prices/costs are unverified and never
+  // produce a revenue/profit figure. Economics exists only from
+  // user-entered price/cost/yield via the engine what-if.
+  economicsEgp: null;
   soilSynergyNoteAr: string;
   soilSynergyNoteEn: string;
   optimalSowingWindowAr?: string;
@@ -189,9 +187,6 @@ export interface Crop {
   waterloggingTolerance: 'low' | 'medium' | 'high' | 'unknown';
   nematodeSusceptibility?: 'low' | 'medium' | 'high';
   
-  // Economic / Market Profile
-  avgCostPerHa: number;          // In USD
-  avgRevenuePerHa: number;       // In USD
   marketLiquidity: 'high' | 'medium' | 'low' | 'unknown';
 
   // Agro-Ecological Region Envelope

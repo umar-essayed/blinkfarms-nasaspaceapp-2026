@@ -61,7 +61,7 @@ from nasa_client import (
     verify_nasa_power_connection,
 )
 from crop_rotation_engine import run_rotation_simulation
-from master_crop_database import CATEGORIES, get_crop, filter_crops
+from master_crop_database import CATEGORIES, get_crop, filter_crops, strip_catalog_money
 from field_memory_store import GLOBAL_FIELD_MEMORY_STORE
 from audit_logger import sanitize_id, resolve_run_dir
 from live_data import SOURCE_REGISTRY, fetch_live_bundle, fetch_source
@@ -864,7 +864,10 @@ def get_crops_endpoint(
         season: Optional[str] = Query(None, pattern=_ID_PATTERN),
         max_salinity: Optional[float] = Query(None, ge=0.0, le=30.0)):
     results = filter_crops(category=category, season=season, max_salinity_ec=max_salinity)
-    return {"success": True, "total": len(results), "crops": results}
+    # Catalog money fields never leave the engine (r11): no price/cost/
+    # revenue number on any surface, labelled or not.
+    return {"success": True, "total": len(results),
+            "crops": [strip_catalog_money(c) for c in results]}
 
 
 @app.get("/api/v1/crops/{crop_id}")
@@ -872,7 +875,7 @@ def get_crop_detail_endpoint(crop_id: str):
     crop = get_crop(crop_id)
     if not crop:
         raise HTTPException(status_code=404, detail=f"Crop '{crop_id}' not found.")
-    return {"success": True, "crop": crop}
+    return {"success": True, "crop": strip_catalog_money(crop)}
 
 
 @app.get("/api/v1/benchmark")
@@ -1014,9 +1017,11 @@ def ingest_5yr_history_endpoint(req: FieldMemory5YrIngestRequest):
 
 
 class WhatIfRequest(StrictModel):
-    # Coordinates are echoed context only (economics are per-feddan); they
-    # are never defaulted to a planted location. Area absent => per-feddan
-    # basis only, total-farm delta is null instead of assuming 15 feddan.
+    # Coordinates are echoed context only; they are never defaulted to a
+    # planted location. Economics exists ONLY from user-entered price/
+    # cost/expected-yield (r11): without them profit is unavailable and
+    # no catalog price is substituted. Area absent => per-feddan basis
+    # only, total-farm delta is null instead of assuming 15 feddan.
     lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
     lon: Optional[float] = Field(None, ge=-180.0, le=180.0)
     base_crop_id: str = Field(..., pattern=_ID_PATTERN)
@@ -1026,16 +1031,53 @@ class WhatIfRequest(StrictModel):
     area_feddan: Optional[float] = Field(None, gt=0, le=1_000_000)
     soil_type: Optional[str] = Field(None, pattern=_ID_PATTERN)
     base_yield_ratio: float = Field(0.95, ge=0.0, le=1.0)
+    # User-entered economics for the evaluated crop (all three or none
+    # are used; a partial set stays unavailable and names what is missing).
+    user_price_egp_ton: Optional[float] = Field(None, ge=0, le=10_000_000)
+    user_cost_egp_feddan: Optional[float] = Field(None, ge=0, le=100_000_000)
+    user_expected_yield_ton_feddan: Optional[float] = Field(None, ge=0, le=10_000)
+    # User-entered economics for the base crop when it differs from the
+    # evaluated one; absent => baseline economics unavailable.
+    base_user_price_egp_ton: Optional[float] = Field(None, ge=0, le=10_000_000)
+    base_user_cost_egp_feddan: Optional[float] = Field(None, ge=0, le=100_000_000)
+    base_user_expected_yield_ton_feddan: Optional[float] = Field(None, ge=0, le=10_000)
+
+
+def _what_if_economics(crop_id, yield_ratio, area_feddan, price, cost, expected_yield):
+    """User-input economics or the shared unavailable block (never catalog)."""
+    from economic_engine import calc_single_crop_economics, economics_unavailable
+    entered = {"price_egp_ton": price, "baseline_cost_egp_feddan": cost,
+               "potential_yield_ton_feddan": expected_yield}
+    missing = [name for name, value in entered.items() if value is None]
+    if missing:
+        block = economics_unavailable()
+        block["missingUserInputs"] = missing
+        return block
+    econ = calc_single_crop_economics(
+        crop_id=crop_id, yield_ratio_ya_ym=yield_ratio, area_feddan=area_feddan,
+        price_egp_ton=price, baseline_cost_egp_feddan=cost,
+        potential_yield_ton_feddan=expected_yield)
+    return {
+        "status": "computed_from_user_inputs",
+        "inputs": econ["inputs"],
+        "yield_ton_feddan": econ["actual_yield_ya_ton_feddan"],
+        "gross_revenue_egp_feddan": econ["gross_revenue_per_feddan_egp"],
+        "total_cost_egp_feddan": econ["total_cost_per_feddan_egp"],
+        "net_profit_egp_feddan": econ["net_profit_per_feddan_egp"],
+        "is_loss": econ["is_loss"],
+        "excluded_costs": econ["excluded_costs"],
+        "risk_disclosure": econ["risk_disclosure"],
+    }
 
 
 @app.post("/api/v1/simulate/what-if", dependencies=[Depends(verify_api_authorization)])
 def simulate_what_if_endpoint(req: WhatIfRequest):
     """
     Scenario arithmetic with declared uncalibrated assumptions
-    (base yield ratio, 4% yield loss per +1C). Unknown crops are 404,
-    never silently replaced with wheat.
+    (base yield ratio, 4% yield loss per +1C). Yield is reported as a
+    ratio; tonnes and profit exist only from user-entered expected
+    yield/price/cost. Unknown crops are 404, never silently wheat.
     """
-    from economic_engine import calc_single_crop_economics
     target_crop = req.alternate_crop_id or req.base_crop_id
     crop_info = get_crop(target_crop)
     if not crop_info:
@@ -1043,22 +1085,31 @@ def simulate_what_if_endpoint(req: WhatIfRequest):
     if not get_crop(req.base_crop_id):
         raise HTTPException(status_code=404, detail=f"Crop '{req.base_crop_id}' not found.")
 
-    # Per-feddan basis (1.0) when the caller gave no area; declared below.
-    econ_area = req.area_feddan if req.area_feddan is not None else 1.0
-    base_econ = calc_single_crop_economics(
-        crop_id=req.base_crop_id, yield_ratio_ya_ym=req.base_yield_ratio,
-        area_feddan=econ_area)
     ky = crop_info.get("ky", 1.05)
     water_cut_frac = req.water_cut_percent / 100.0
     yield_loss_water = water_cut_frac * ky
     yield_loss_heat = (req.heatwave_c * 0.04) if req.heatwave_c > 0 else 0.0
     sim_yield_ratio = float(np.clip(req.base_yield_ratio - yield_loss_water - yield_loss_heat, 0.0, 1.0))
-    sim_econ = calc_single_crop_economics(
-        crop_id=target_crop, yield_ratio_ya_ym=sim_yield_ratio,
-        area_feddan=econ_area,
-        water_saved_m3_per_feddan=(crop_info.get("water_need_mm", 450) * 4.20083 * water_cut_frac))
-    profit_diff_egp = sim_econ["net_profit_per_feddan_egp"] - base_econ["net_profit_per_feddan_egp"]
-    yield_diff_ton = sim_econ["actual_yield_ya_ton_feddan"] - base_econ["actual_yield_ya_ton_feddan"]
+
+    econ_area = req.area_feddan if req.area_feddan is not None else 1.0
+    same_crop = target_crop == req.base_crop_id
+    baseline_econ = _what_if_economics(
+        req.base_crop_id, req.base_yield_ratio, econ_area,
+        req.user_price_egp_ton if same_crop else req.base_user_price_egp_ton,
+        req.user_cost_egp_feddan if same_crop else req.base_user_cost_egp_feddan,
+        req.user_expected_yield_ton_feddan if same_crop
+        else req.base_user_expected_yield_ton_feddan)
+    simulated_econ = _what_if_economics(
+        target_crop, sim_yield_ratio, econ_area,
+        req.user_price_egp_ton, req.user_cost_egp_feddan,
+        req.user_expected_yield_ton_feddan)
+
+    both_computed = (baseline_econ["status"] == "computed_from_user_inputs"
+                     and simulated_econ["status"] == "computed_from_user_inputs")
+    profit_diff = (simulated_econ["net_profit_egp_feddan"]
+                   - baseline_econ["net_profit_egp_feddan"]) if both_computed else None
+    yield_diff_ton = (simulated_econ["yield_ton_feddan"]
+                      - baseline_econ["yield_ton_feddan"]) if both_computed else None
     return {
         "success": True,
         "scenario_type": "declared_assumption_arithmetic",
@@ -1067,23 +1118,29 @@ def simulate_what_if_endpoint(req: WhatIfRequest):
             "base_yield_ratio": req.base_yield_ratio,
             "heat_yield_loss_per_c": 0.04,
             "ky_source": "crop catalog value",
+            "economics_source": "user_entered_only" if both_computed else "unavailable_no_user_inputs",
         },
         "base_crop": req.base_crop_id,
         "evaluated_crop": target_crop,
         "applied_shocks": {"water_cut_percent": req.water_cut_percent, "heatwave_c": req.heatwave_c},
-        "baseline": {"yield_ton_feddan": base_econ["actual_yield_ya_ton_feddan"],
-                     "net_profit_egp_feddan": base_econ["net_profit_per_feddan_egp"]},
-        "simulated": {"yield_ton_feddan": sim_econ["actual_yield_ya_ton_feddan"],
-                      "net_profit_egp_feddan": sim_econ["net_profit_per_feddan_egp"]},
-        "delta": {"yield_diff_ton_feddan": float(round(yield_diff_ton, 2)),
-                  "profit_diff_egp_feddan": float(round(profit_diff_egp, 0)),
-                  "total_farm_profit_diff_egp": (
-                float(round(profit_diff_egp * req.area_feddan, 0))
-                if req.area_feddan is not None else None)},
+        "baseline": {"yield_ratio": req.base_yield_ratio, "economics": baseline_econ},
+        "simulated": {"yield_ratio": float(round(sim_yield_ratio, 4)),
+                      "economics": simulated_econ},
+        "delta": {
+            "yield_ratio_diff": float(round(sim_yield_ratio - req.base_yield_ratio, 4)),
+            "yield_diff_ton_feddan": (float(round(yield_diff_ton, 4))
+                                      if yield_diff_ton is not None else None),
+            "profit_diff_egp_feddan": (float(round(profit_diff, 2))
+                                       if profit_diff is not None else None),
+            "total_farm_profit_diff_egp": (
+                float(round(profit_diff * req.area_feddan, 2))
+                if profit_diff is not None and req.area_feddan is not None else None),
+        },
         "area_basis": ("caller_supplied" if req.area_feddan is not None
                        else "per_feddan_only_area_not_supplied"),
-        "units": {"yield_ton_feddan": "ton/feddan",
-                  "net_profit_egp_feddan": "EGP/feddan",
+        "units": {"yield_ratio": "ratio",
+                  "yield_diff_ton_feddan": "ton/feddan",
+                  "profit_diff_egp_feddan": "EGP/feddan",
                   "total_farm_profit_diff_egp": "EGP"},
     }
 
@@ -1179,7 +1236,7 @@ def get_xai_rationale_endpoint(
     rationale = calc_crop_decision_rationale(
         crop_id=crop_id, crop_name_ar=crop.get("name_ar", crop_id),
         soil_type=soil or "unspecified", salinity_ec_dsm=ec,
-        priorities={"profit": 0.35, "water": 0.40, "soil": 0.25},
+        priorities={"water": 0.55, "soil": 0.45},
         crop_salinity_threshold_dsm=crop_salinity_threshold_dsm)
     rationale["priorities_source"] = "endpoint_default_assumption"
     rationale["soil_source"] = "caller_supplied" if soil else "not_supplied"

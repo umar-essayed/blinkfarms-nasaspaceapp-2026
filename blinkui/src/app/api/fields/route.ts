@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readJsonBody, requireSession } from '@/lib/server/auth';
 import { createField, listFields, parseFieldInput, type FieldInput } from '@/lib/server/store';
+import { fetchLiveDecisionFromPython } from '@/lib/pythonBridgeClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,5 +20,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
   }
   const field = await createField(guard.session.user.id, parsed.value as FieldInput);
+  // Prefetch (r11): warm the declared-TTL decision cache for the new field
+  // in the background so the first dashboard open does not pay the cold
+  // upstream cost. Fire-and-forget; the cached copy carries its age/TTL
+  // when served, and a warm failure changes nothing the user sees.
+  if (field && Number.isFinite(field.latitude) && Number.isFinite(field.longitude)) {
+    void fetchLiveDecisionFromPython({
+      lat: field.latitude,
+      lon: field.longitude,
+      areaFeddan: field.areaFeddan ?? undefined,
+    }).catch(() => undefined);
+  }
   return NextResponse.json({ success: true, field }, { status: 201 });
 }

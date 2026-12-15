@@ -78,7 +78,6 @@ function parseWidget(rawToken: string):
   | { type: 'SOIL_HEALTH'; value: number }
   | { type: 'MOISTURE'; value: number }
   | { type: 'SPRAY'; safe: boolean }
-  | { type: 'ROTATION'; crop: string; profitK: number; waterPct: number }
   | null {
   const inner = rawToken.slice(1, -1); // strip [ ]
   const parts = inner.split(':');
@@ -100,14 +99,6 @@ function parseWidget(rawToken: string):
     if (token === 'safe' || token === 'true') return { type, safe: true };
     if (token === 'unsafe' || token === 'false') return { type, safe: false };
     return null; // anything else is ambiguous -> render nothing
-  }
-  if (type === 'ROTATION') {
-    if (parts.length !== 5) return null;
-    const crop = (parts[2] || '').trim().slice(0, 40);
-    const profitK = /^-?\d{1,4}$/.test((parts[3] || '').trim()) ? Number(parts[3]) : null;
-    const waterPct = pct(parts[4]);
-    if (!crop || profitK === null || waterPct === null) return null;
-    return { type, crop, profitK, waterPct };
   }
   return null;
 }
@@ -193,44 +184,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
       );
     }
 
-    // ROTATION — bar widths derive from the stated values, profit may be negative.
-    const profitWidth = Math.min(100, Math.abs(w.profitK));
-    return (
-      <div key={key} className="my-2.5 p-3.5 rounded-2xl bg-white border border-[#384536]/15 space-y-2 shadow-xs not-prose text-[#243023]">
-        <div>
-          <span className="text-[10px] text-[#384536] font-bold flex items-center gap-1">
-            <RefreshIcon className="h-3.5 w-3.5" /> دورة (من الرد)
-          </span>
-          <span dir="auto" className="text-xs font-bold text-[#243023]">{w.crop}</span>
-        </div>
-        <div className="space-y-1.5 pt-1 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[#576855] text-[11px] font-bold">المكسب:</span>
-            <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
-              <div className={`h-full rounded-full ${w.profitK >= 0 ? 'bg-[#2F6E3E]' : 'bg-[#A8382B]'}`} style={{ width: `${profitWidth}%` }} />
-            </div>
-            <span className={`font-mono font-bold text-[11px] whitespace-nowrap ${w.profitK >= 0 ? 'text-[#2F6E3E]' : 'text-[#A8382B]'}`}>
-              <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
-                {w.profitK >= 0 ? '+' : ''}{w.profitK}k
-              </span>{' '}
-              جنيه/فدان
-            </span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-[#576855] text-[11px] font-bold flex items-center gap-1">
-              <DropletsIcon className="h-3.5 w-3.5" /> توفير المياه:
-            </span>
-            <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
-              <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.waterPct}%` }} />
-            </div>
-            <span dir="ltr" className="font-mono font-bold text-[#384536] text-[11px] [unicode-bidi:isolate] tabular-nums">{w.waterPct}%</span>
-          </div>
-        </div>
-        <span className="text-[9px] text-[#A8382B] flex items-center gap-1">
-            <AlertTriangleIcon className="h-3 w-3 shrink-0" /> {UNVERIFIED_LABEL}
-          </span>
-      </div>
-    );
+    return null;
   };
 
   const widgetRegex = /(\[WIDGET:[A-Z_]+:[^\]]+\])/g;

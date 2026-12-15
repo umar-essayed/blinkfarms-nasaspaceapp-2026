@@ -1308,8 +1308,8 @@ def calc_crop_decision_rationale(
         key_reasons_ar.append(f"وزن ترشيد المياه في تفضيلاتك: {int(round(p_water*100))}% (إعادة صياغة لمدخلاتك، لا إثبات أداء)")
         key_reasons_en.append(f"Your water-saving priority weight: {int(round(p_water*100))}% (restatement of your input, not proof of performance)")
     if p_profit is not None:
-        key_reasons_ar.append(f"وزن الربح في تفضيلاتك: {int(round(p_profit*100))}% (إعادة صياغة لمدخلاتك)")
-        key_reasons_en.append(f"Your profit priority weight: {int(round(p_profit*100))}% (restatement of your input)")
+        key_reasons_ar.append(f"وزن الربح في تفضيلاتك: {int(round(p_profit*100))}% — غير داخل في الترتيب؛ الربح غير متاح بلا سعرك وتكلفتك ومحصولك")
+        key_reasons_en.append(f"Your profit priority weight: {int(round(p_profit*100))}% — excluded from ranking; profit is unavailable without your price, cost, and yield")
     if p_soil is not None:
         key_reasons_ar.append(f"وزن صحة التربة في تفضيلاتك: {int(round(p_soil*100))}% (إعادة صياغة لمدخلاتك)")
         key_reasons_en.append(f"Your soil-health priority weight: {int(round(p_soil*100))}% (restatement of your input)")

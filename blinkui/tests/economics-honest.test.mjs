@@ -52,7 +52,7 @@ test('no numeric profit in local strategies; title is non-financial', () => {
     assert.equal(s.isLoss, null);
     assert.doesNotMatch(s.verdictAr, /ربح تقديري|خسارة تقديرية/);
     assert.match(s.verdictAr, /الربح غير متاح/);
-    assert.equal(s.assumptions[0].code, 'economics_unavailable_unverified');
+    assert.equal(s.assumptions[0].code, 'economics_unavailable_no_user_inputs');
     for (const season of s.seasons) assert.equal(season.netIncomeUsdHa, null);
     for (const year of s.years) assert.equal(year.netIncomeUsdHa, null);
   }

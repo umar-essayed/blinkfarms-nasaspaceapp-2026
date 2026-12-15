@@ -22,6 +22,7 @@
 
 import copy
 import json
+import os
 import math
 import threading
 import time
@@ -108,15 +109,77 @@ FAILURE_CACHE_TTL_SEC = 60.0
 OPEN_METEO_STALE_MAX_SEC = 6 * 3600.0
 SOILGRIDS_STALE_MAX_SEC = 30 * 86400.0
 # Per-source fetch timeouts. Sources run in parallel (collect_live_inputs),
-# so the worst case is the slowest single timeout (~12 s), not the sum
-# (previously sequential 15 + 25 + 12 = 52 s worst case, and the UI gave
-# up at 25 s while the engine kept working). SoilGrids gets the longest
-# budget because it is genuinely slow (10-40 s observed) and its values
-# gate the irrigation depth; past 12 s the decision degrades honestly
-# instead of hanging.
+# so the worst case is the slowest single timeout, not the sum.
+# SoilGrids is genuinely slow (10-40 s observed; cold decision measured
+# 12.36 s on 2026-12-15 with the old 12 s budget, ending in a timeout
+# anyway). r11: the foreground budget is 6 s — past it the decision
+# degrades honestly (depth unavailable / stale copy labelled) instead of
+# hanging, and a background warm retry with a 30 s budget fills the 24 h
+# cache so the next request for the point is fast. The warm copy's age
+# is declared from its stored time like any other cache hit.
 OPEN_METEO_TIMEOUT_SEC = 8.0
-SOILGRIDS_TIMEOUT_SEC = 12.0
+SOILGRIDS_TIMEOUT_SEC = 6.0
+SOILGRIDS_WARM_TIMEOUT_SEC = 30.0
 NASA_POWER_TIMEOUT_SEC = 8.0
+
+_WARM_INFLIGHT: set = set()
+_WARM_LOCK = threading.Lock()
+
+
+def _background_warm_soilgrids(lat: float, lon: float) -> bool:
+    """Retry a timed-out SoilGrids fetch off the request path.
+
+    One warm thread per point; success stores into the declared 24 h
+    cache (and clears the failure cache), failure leaves the failure
+    cache in place. Returns True when a warm was started. Disabled by
+    BLINK_DISABLE_BG_WARM=1 (tests that assert exact call counts).
+    """
+    if os.environ.get("BLINK_DISABLE_BG_WARM") == "1":
+        return False
+    key = f"sg:{lat:.3f}:{lon:.3f}"
+    with _WARM_LOCK:
+        if key in _WARM_INFLIGHT:
+            return False
+        _WARM_INFLIGHT.add(key)
+
+    def warm() -> None:
+        try:
+            payload = _fetch_with_retry(soilgrids_url(lat, lon),
+                                        SOILGRIDS_WARM_TIMEOUT_SEC)
+            result = parse_soilgrids(payload, _now_iso())
+            _store_result(key, result, SOILGRIDS_CACHE_TTL_SEC)
+        except Exception:
+            pass  # failure cache already declares the outage
+        finally:
+            with _WARM_LOCK:
+                _WARM_INFLIGHT.discard(key)
+
+    threading.Thread(target=warm, daemon=True,
+                     name=f"soilgrids-warm-{key}").start()
+    return True
+
+
+def prefetch_live_inputs(lat, lon) -> Dict[str, Any]:
+    """Warm the declared caches for a point without blocking the caller.
+
+    Fire-and-forget: each source fetches in its own daemon thread under
+    its normal timeout/TTL; a later decision for the point then reads
+    cache hits whose age is declared. Returns immediately.
+    """
+    vlat, vlon = validate_coordinates(lat, lon)
+    for name, fn in (("open_meteo", fetch_open_meteo),
+                     ("soilgrids", fetch_soilgrids),
+                     ("nasa_power", fetch_nasa_power_inputs)):
+        def run(fn=fn):
+            try:
+                fn(vlat, vlon)
+            except Exception:
+                pass  # failure/stale caches declare the state
+        threading.Thread(target=run, daemon=True,
+                         name=f"prefetch-{name}").start()
+    return {"prefetch_started": True, "lat": vlat, "lon": vlon,
+            "cache_ttl_sec": {"open_meteo": OPEN_METEO_CACHE_TTL_SEC,
+                              "soilgrids": SOILGRIDS_CACHE_TTL_SEC}}
 
 
 def clear_caches() -> None:
@@ -649,8 +712,10 @@ def fetch_soilgrids(lat, lon, fetch_json: Optional[FetchJson] = None,
             stale = _stale_result(key, SOILGRIDS_CACHE_TTL_SEC,
                                    SOILGRIDS_STALE_MAX_SEC, e)
             if stale is not None:
+                _background_warm_soilgrids(lat, lon)
                 return stale
             _store_failure(key, e)
+            _background_warm_soilgrids(lat, lon)
             raise
         result = parse_soilgrids(payload, _now_iso(now))
         return _store_result(key, result, SOILGRIDS_CACHE_TTL_SEC)

@@ -93,7 +93,9 @@ def test_economics_can_show_a_loss_or_discloses_floor():
     from economic_engine import calc_single_crop_economics
 
     result = calc_single_crop_economics(
-        crop_id="wheat", yield_ratio_ya_ym=0.01, area_feddan=1.0
+        crop_id="wheat", yield_ratio_ya_ym=0.01, area_feddan=1.0,
+        price_egp_ton=10000.0, baseline_cost_egp_feddan=14500.0,
+        potential_yield_ton_feddan=2.5,
     )
     profit_keys = [k for k in result if "profit" in k.lower() and isinstance(result[k], (int, float))]
     assert profit_keys, f"No numeric profit field in economics result: {sorted(result)}"

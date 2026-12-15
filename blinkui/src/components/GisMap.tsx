@@ -566,9 +566,9 @@ export default function GisMap({
         else setMoistureData(data as MoistureLayerData | null);
       } catch {
         if (layer === 'ndvi') {
-          setNdviData({ status: 'unavailable', reason: 'request_failed', resolutionM: 10, source: 'Sentinel-2' });
+          setNdviData({ status: 'unavailable', reason: 'request_failed', resolutionM: 10, source: 'optical_satellite_10m' });
         } else {
-          setMoistureData({ status: 'unavailable', reason: 'request_failed', source: 'Open-Meteo' });
+          setMoistureData({ status: 'unavailable', reason: 'request_failed', source: 'forecast_weather' });
         }
       } finally {
         setLoading(false);
@@ -1267,7 +1267,7 @@ export default function GisMap({
                 ))}
               </div>
               <p className="mt-0.5 text-[10px] font-bold leading-snug text-[#7E907C]">
-                {ar ? 'SoilGrids ثابتة · 250 م · ' : 'Static SoilGrids · 250 m · '}
+                {ar ? 'خريطة تربة ثابتة · 250 م · ' : 'Static soil map · 250 m · '}
                 {ar ? SOIL_CLAY_LEGEND.noteAr : SOIL_CLAY_LEGEND.noteEn}
               </p>
             </div>

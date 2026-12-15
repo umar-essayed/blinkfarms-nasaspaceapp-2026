@@ -57,12 +57,15 @@ def test_sources_run_in_parallel_not_sequentially():
 def test_declared_timeouts_bound_the_worst_case():
     # Parallel worst case is the slowest single timeout, not the sum.
     assert live_inputs.OPEN_METEO_TIMEOUT_SEC == 8.0
-    assert live_inputs.SOILGRIDS_TIMEOUT_SEC == 12.0
+    assert live_inputs.SOILGRIDS_TIMEOUT_SEC == 6.0  # r11 foreground budget + bg warm
     assert live_inputs.NASA_POWER_TIMEOUT_SEC == 8.0
     assert live_inputs.FAILURE_CACHE_TTL_SEC == 60.0
 
 
 def test_failure_is_negative_cached_with_declared_age(monkeypatch):
+    # r11 background warm would add its own calls; this test counts
+    # foreground calls only (warm behaviour is covered in r11 tests).
+    monkeypatch.setenv("BLINK_DISABLE_BG_WARM", "1")
     clear_caches()
     calls = {"n": 0}
 
