@@ -82,6 +82,7 @@ import {
   type InlineRotationOverrides,
 } from '@/lib/rotationDefaults';
 import LiveDataList from '@/components/LiveDataList';
+import NdviSeriesSection from '@/components/NdviSeriesSection';
 import FarmerMorningVitals from '@/components/FarmerMorningVitals';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
 import {
@@ -1601,6 +1602,13 @@ export default function BlinkFarmsApp() {
                   })()}
                 </p>
               )}
+
+              {/* r14: season greenness curve, collapsed — fetched on open,
+                  own saved field only (server resolves ownership). */}
+              <NdviSeriesSection
+                lang={lang}
+                fieldId={selectedPresetId === 'custom' ? accountFieldId : null}
+              />
 
               <LiveDataList lat={currentLat} lon={currentLon} lang={lang} polygon={activePolygonBoundary} />
 
