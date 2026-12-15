@@ -10,7 +10,7 @@
     "test:flow": "node scripts/flow-test.mjs",
     "test:chat": "tsc src/lib/ai/deterministicChat.ts src/lib/ai/chatOrchestrator.ts src/lib/ai/systemPromptBuilder.ts src/lib/ai/voiceTranscription.ts src/lib/chatTitle.ts src/lib/chatScope.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/agent-chat.test.mjs tests/chat-scope.test.mjs tests/chat-title.test.mjs tests/voice.test.mjs",
     "test:decision": "tsc src/lib/decisionCache.ts src/lib/liveDecision.ts src/lib/fieldMeasurement.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/decision-cache.test.mjs tests/live-decision.test.mjs tests/field-measurement.test.mjs",
-    "test:gis": "tsc src/lib/gis.ts src/lib/fieldPresets.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/gis.test.mjs",
+    "test:gis": "tsc src/lib/gis.ts src/lib/fieldPresets.ts src/lib/zoning.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/gis.test.mjs tests/zoning.test.mjs",
     "test:e2e-fields": "node scripts/e2e-two-fields.mjs",
     "test:units": "tsc src/lib/units.ts src/lib/fieldPresets.ts src/lib/settings.ts src/lib/flow.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/units.test.mjs tests/settings.test.mjs",
     "test:e2e-profile": "node scripts/e2e-profile.mjs",

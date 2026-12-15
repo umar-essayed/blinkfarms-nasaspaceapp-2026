@@ -1408,6 +1408,7 @@ export default function BlinkFarmsApp() {
               boundaryProvenance={
                 selectedPresetId === 'custom' ? 'user_drawn' : 'illustrative_sample'
               }
+              fieldId={selectedPresetId === 'custom' ? accountFieldId : null}
               onBoundaryClear={
                 selectedPresetId === 'custom'
                   ? () => { void handleBoundaryClear(); }

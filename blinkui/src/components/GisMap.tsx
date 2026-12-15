@@ -54,6 +54,16 @@ import {
   type TileSourceId,
 } from '@/lib/gis';
 import { formatArea as formatAreaUnit } from '@/lib/units';
+import {
+  ZONE_CLASSES,
+  ZONE_LOW_MAX,
+  ZONE_MID_MAX,
+  ZONE_PIXEL_M,
+  ZONING_SOURCE,
+  recommendationText,
+  zoningUnavailableText,
+  type ZoningLayerData,
+} from '@/lib/zoning';
 import { useAreaUnit } from '@/lib/useAreaUnit';
 import {
   AlertTriangleIcon,
@@ -86,6 +96,12 @@ export interface GisMapProps {
   isSimulatingTelemetry?: boolean;
   polygonBoundary?: LatLon[];
   boundaryProvenance?: BoundaryProvenance;
+  /**
+   * Account field id for server-owned layers (greenness zones). Null =
+   * sample/device-only field: zones declare themselves unavailable
+   * instead of zoning a boundary the server does not own.
+   */
+  fieldId?: string | null;
   subParcels?: SubParcel[];
   onCustomPolygonChange?: (coords: LatLon[], areaFeddan: number) => void;
   onBoundaryClear?: () => void;
@@ -127,6 +143,7 @@ const BASEMAP_ICONS: Record<BasemapId, typeof SatelliteIcon> = {
 const LAYER_ICONS: Record<GisLayerId, typeof LeafIcon> = {
   boundary: MapIcon,
   ndvi: LeafIcon,
+  zones: LayersIcon,
   moisture: DropletsIcon,
   soil: LayersIcon,
   labels: RouteIcon,
@@ -159,6 +176,7 @@ export default function GisMap({
   onLocationChange,
   polygonBoundary,
   boundaryProvenance = 'unknown',
+  fieldId = null,
   subParcels,
   onCustomPolygonChange,
   onBoundaryClear,
@@ -186,6 +204,7 @@ export default function GisMap({
   const measureGroupRef = useRef<any>(null);
   const gpsGroupRef = useRef<any>(null);
   const ndviLayerRef = useRef<any>(null);
+  const zonesLayerRef = useRef<any>(null);
   const soilLayerRef = useRef<any>(null);
   const tileStatsRef = useRef({ loads: 0, errors: 0 });
   const fallbackDoneRef = useRef(false);
@@ -197,6 +216,7 @@ export default function GisMap({
   const [layersOn, setLayersOn] = useState<Record<GisLayerId, boolean>>({
     boundary: true,
     ndvi: false,
+    zones: false,
     moisture: false,
     soil: false,
     labels: false,
@@ -220,6 +240,10 @@ export default function GisMap({
   const [ndviLoading, setNdviLoading] = useState(false);
   const [moistureData, setMoistureData] = useState<MoistureLayerData | null>(null);
   const [moistureLoading, setMoistureLoading] = useState(false);
+  // Zones are keyed by field+boundary: data computed for another field or
+  // an older ring is never painted on the current one.
+  const [zonesState, setZonesState] = useState<{ key: string; data: ZoningLayerData } | null>(null);
+  const [zonesLoading, setZonesLoading] = useState(false);
 
   const onLocationChangeRef = useRef(onLocationChange);
   onLocationChangeRef.current = onLocationChange;
@@ -247,6 +271,8 @@ export default function GisMap({
   opacityRef.current = opacity;
 
   const boundary = useMemo(() => normalizePolygonBoundary(polygonBoundary), [polygonBoundary]);
+  const zonesKey = `${fieldId ?? 'none'}:${JSON.stringify(boundary)}`;
+  const zonesData = zonesState && zonesState.key === zonesKey ? zonesState.data : null;
   const boundaryArea = useMemo(() => calculatePolygonAreaFeddan(boundary), [boundary]);
   const draftValidation = useMemo(() => validatePolygonBoundary(draft), [draft]);
 
@@ -671,6 +697,77 @@ export default function GisMap({
     [lat, lon],
   );
 
+  const fetchZones = useCallback(async () => {
+    const key = zonesKey;
+    if (!fieldId) {
+      setZonesState({
+        key,
+        data: {
+          status: 'unavailable',
+          reason: 'field_not_saved',
+          thresholds: { lowMax: ZONE_LOW_MAX, midMax: ZONE_MID_MAX },
+          pixelM: ZONE_PIXEL_M,
+          source: ZONING_SOURCE,
+        },
+      });
+      return;
+    }
+    if (boundary.length < 3) {
+      setZonesState({
+        key,
+        data: {
+          status: 'unavailable',
+          reason: 'no_boundary',
+          thresholds: { lowMax: ZONE_LOW_MAX, midMax: ZONE_MID_MAX },
+          pixelM: ZONE_PIXEL_M,
+          source: ZONING_SOURCE,
+        },
+      });
+      return;
+    }
+    setZonesLoading(true);
+    try {
+      const res = await fetch(`/api/gis/layers?layer=zones&fieldId=${encodeURIComponent(fieldId)}`);
+      const data = (await res.json().catch(() => null)) as ZoningLayerData | null;
+      setZonesState({
+        key,
+        data: data ?? {
+          status: 'unavailable',
+          reason: 'request_failed',
+          thresholds: { lowMax: ZONE_LOW_MAX, midMax: ZONE_MID_MAX },
+          pixelM: ZONE_PIXEL_M,
+          source: ZONING_SOURCE,
+        },
+      });
+    } catch {
+      setZonesState({
+        key,
+        data: {
+          status: 'unavailable',
+          reason: 'request_failed',
+          thresholds: { lowMax: ZONE_LOW_MAX, midMax: ZONE_MID_MAX },
+          pixelM: ZONE_PIXEL_M,
+          source: ZONING_SOURCE,
+        },
+      });
+    } finally {
+      setZonesLoading(false);
+    }
+  }, [fieldId, boundary.length, zonesKey]);
+
+  // Field or boundary changed under an open zones layer: re-zone the new
+  // ring instead of leaving the previous field's shares on screen.
+  const zonesOnRef = useRef(false);
+  useEffect(() => {
+    zonesOnRef.current = layersOn.zones;
+  }, [layersOn.zones]);
+  const lastZonesKeyRef = useRef(zonesKey);
+  useEffect(() => {
+    if (lastZonesKeyRef.current === zonesKey) return;
+    lastZonesKeyRef.current = zonesKey;
+    if (zonesOnRef.current) void fetchZones();
+  }, [zonesKey, fetchZones]);
+
   // NDVI raster follows the fetched scene.
   useEffect(() => {
     const L = leafletRef.current;
@@ -693,6 +790,72 @@ export default function GisMap({
       ndviLayerRef.current = layer;
     }
   }, [layersOn.ndvi, ndviData, makeTileLayer]);
+
+  // Zone tiles are classified raster clipped to the field boundary: each
+  // tile is drawn on a canvas and masked with the polygon path, so zones
+  // never paint the neighbours' land.
+  useEffect(() => {
+    const L = leafletRef.current;
+    if (!L || !rasterGroupRef.current) return;
+    if (zonesLayerRef.current) {
+      rasterGroupRef.current.removeLayer(zonesLayerRef.current);
+      zonesLayerRef.current = null;
+    }
+    if (!(layersOn.zones && zonesData?.status === 'ok' && zonesData.item && boundary.length >= 3)) {
+      return;
+    }
+    const item = zonesData.item;
+    const ring = boundary;
+    let errorNoted = false;
+    const ClippedZones = L.GridLayer.extend({
+      createTile(coords: any, done: (err: any, tile: HTMLElement) => void) {
+        const tile = document.createElement('canvas');
+        tile.width = 256;
+        tile.height = 256;
+        const img = new Image();
+        img.onload = () => {
+          const ctx = tile.getContext('2d');
+          const map = mapRef.current;
+          if (ctx && map) {
+            ctx.drawImage(img, 0, 0);
+            ctx.globalCompositeOperation = 'destination-in';
+            ctx.beginPath();
+            ring.forEach(([la, lo], i) => {
+              const p = map.project([la, lo], coords.z);
+              const px = p.x - coords.x * 256;
+              const py = p.y - coords.y * 256;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.closePath();
+            ctx.fill();
+          }
+          done(null, tile);
+        };
+        img.onerror = () => {
+          if (!errorNoted) {
+            errorNoted = true;
+            setNotice(langRef.current === 'ar' ? 'بلاطات المناطق مش بتحمّل' : 'Zone tiles failed to load');
+          }
+          done(null, tile);
+        };
+        img.src = tileProxyUrl('ndvi-zones', item)
+          .replace('{z}', String(coords.z))
+          .replace('{x}', String(coords.x))
+          .replace('{y}', String(coords.y));
+        return tile;
+      },
+    });
+    const layer = new ClippedZones({
+      opacity: opacityRef.current,
+      pane: 'gisRaster',
+      attribution: TILE_SOURCES['ndvi-zones'].attribution,
+      maxZoom: 19,
+      maxNativeZoom: TILE_SOURCES['ndvi-zones'].maxNativeZoom,
+    });
+    layer.addTo(rasterGroupRef.current);
+    zonesLayerRef.current = layer;
+  }, [layersOn.zones, zonesData, boundary]);
 
   // Soil-clay raster is a static WMS layer; no fetch needed to switch it on.
   useEffect(() => {
@@ -719,6 +882,7 @@ export default function GisMap({
 
   useEffect(() => {
     ndviLayerRef.current?.setOpacity(opacity);
+    zonesLayerRef.current?.setOpacity(opacity);
     soilLayerRef.current?.setOpacity(opacity);
   }, [opacity]);
 
@@ -741,6 +905,7 @@ export default function GisMap({
     }
     setLayersOn((s) => ({ ...s, [id]: next }));
     if (next && id === 'ndvi' && !ndviData) void fetchLayer('ndvi');
+    if (next && id === 'zones' && !zonesData) void fetchZones();
     if (next && id === 'moisture' && !moistureData) void fetchLayer('moisture');
   };
 
@@ -945,6 +1110,16 @@ export default function GisMap({
           : `Scene ${date} · ${ndviData.ageDays ?? '?'}d ago`;
       }
     }
+    if (id === 'zones') {
+      if (zonesLoading) return ar ? 'بيقسّم الحقل…' : 'Zoning the field…';
+      if (zonesData?.status === 'unavailable') return ar ? 'غير متاح حاليًا' : 'Unavailable now';
+      if (zonesData?.sceneDate) {
+        const date = zonesData.sceneDate.slice(0, 10);
+        return ar
+          ? `مشهد ${date} · من ${zonesData.ageDays ?? '?'} يوم`
+          : `Scene ${date} · ${zonesData.ageDays ?? '?'}d ago`;
+      }
+    }
     if (id === 'moisture') {
       if (moistureLoading) return ar ? 'بيحمّل…' : 'Loading…';
       if (moistureData?.status === 'unavailable') return ar ? 'غير متاح حاليًا' : 'Unavailable now';
@@ -1098,7 +1273,7 @@ export default function GisMap({
             </div>
 
             {/* Opacity only while a raster layer is on. */}
-            {(layersOn.ndvi || layersOn.soil) && (
+            {(layersOn.ndvi || layersOn.zones || layersOn.soil) && (
               <label className="mt-1 flex min-h-11 items-center gap-2 border-t border-[#384536]/10 px-1 pt-2 text-[12px] font-black text-[#384536]">
                 {ar ? 'شفافية' : 'Opacity'}
                 <input
@@ -1359,6 +1534,105 @@ export default function GisMap({
               ) : (
                 <p className="mt-1 text-[11px] font-bold text-[#A8382B]">
                   {ar ? 'غير متاح — مفيش مشهد صالح أو المصدر وقع' : 'Unavailable — no valid scene or source down'}
+                </p>
+              )}
+            </div>
+          )}
+
+          {layersOn.zones && (
+            <div className="pointer-events-auto w-56 max-w-full rounded-2xl bg-[#FAF7F2]/95 px-3 py-2 shadow-md">
+              <p className="text-[12px] font-black text-[#243023]" title={conceptTooltip('ndvi', ar)}>
+                {ar ? 'تباين الخضرة داخل الحقل' : 'Greenness zones in the field'}
+              </p>
+              {zonesLoading ? (
+                <p className="mt-1 text-[11px] font-bold text-[#7E907C]">
+                  {ar ? 'بيقسّم الحقل من أحدث مشهد…' : 'Zoning from the latest scene…'}
+                </p>
+              ) : zonesData?.status === 'ok' && zonesData.zones ? (
+                <>
+                  <ul className="mt-1 space-y-0.5">
+                    {ZONE_CLASSES.map((cls) => {
+                      const zone = zonesData.zones?.find((z) => z.id === cls.id);
+                      if (!zone) return null;
+                      return (
+                        <li key={cls.id} className="flex items-center gap-1.5 text-[11px] font-bold text-[#384536]">
+                          <span
+                            aria-hidden="true"
+                            className="h-3 w-3 shrink-0 rounded-[4px] border border-black/15"
+                            style={{ background: cls.color }}
+                          />
+                          <span className="min-w-0 flex-1 truncate">
+                            {ar ? cls.labelAr : cls.labelEn}
+                          </span>
+                          <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                            {zone.sharePct.toFixed(1)}%
+                          </span>
+                          <span dir="ltr" className="text-[#7E907C] tabular-nums [unicode-bidi:isolate]">
+                            {formatAreaUnit(zone.areaFeddan, areaUnit, ar) ?? ''}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {zonesData.recommendation && recommendationText(zonesData.recommendation, zonesData.weakLocation, ar) && (
+                    <p className="mt-1.5 rounded-xl bg-[#EDE6D9]/80 px-2 py-1 text-[11px] font-black leading-snug text-[#7A3B12]">
+                      {recommendationText(zonesData.recommendation, zonesData.weakLocation, ar)}
+                    </p>
+                  )}
+                  <p className="mt-1 flex flex-wrap gap-x-1.5 text-[11px] font-bold leading-snug text-[#7E907C]">
+                    <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                      {zonesData.sceneDate?.slice(0, 10)}
+                    </span>
+                    {zonesData.ageDays !== undefined && (
+                      <span>
+                        {ar ? 'منذ' : 'age'}{' '}
+                        <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{zonesData.ageDays}</span>{' '}
+                        {ar ? 'يوم' : 'days'}
+                      </span>
+                    )}
+                    {zonesData.cloudCoverPct !== null && zonesData.cloudCoverPct !== undefined && (
+                      <span>
+                        {ar ? 'سحاب المشهد' : 'scene cloud'}{' '}
+                        <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                          {zonesData.cloudCoverPct.toFixed(0)}%
+                        </span>
+                      </span>
+                    )}
+                    {zonesData.coveragePct !== undefined && (
+                      <span>
+                        {ar ? 'تغطية صالحة' : 'valid cover'}{' '}
+                        <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                          {zonesData.coveragePct.toFixed(0)}%
+                        </span>
+                      </span>
+                    )}
+                    <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">10 m</span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] font-bold leading-snug text-[#7E907C]">
+                    {ar ? (
+                      <>
+                        عتبات ثابتة: أحمر أقل من{' '}
+                        <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">0.2</span>
+                        {' '}وأخضر{' '}
+                        <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">0.4</span>
+                        {' '}فأكثر — الخضرة المنخفضة مش تشخيص سبب
+                      </>
+                    ) : (
+                      'Fixed thresholds: red below 0.2, green 0.4 and up — low greenness is not a cause diagnosis'
+                    )}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-[11px] font-bold leading-snug text-[#A8382B]">
+                  {zoningUnavailableText(zonesData?.reason, ar)}
+                  {zonesData?.sceneDate && (
+                    <>
+                      {' · '}
+                      <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                        {zonesData.sceneDate.slice(0, 10)}
+                      </span>
+                    </>
+                  )}
                 </p>
               )}
             </div>
