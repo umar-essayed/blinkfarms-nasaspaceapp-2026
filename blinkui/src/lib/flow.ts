@@ -101,6 +101,62 @@ export function parseFieldCrop(wizard: unknown): {
   };
 }
 
+// --- rotation wizard answers, tied to a field identity ---------------------
+// Answers belong to ONE field: the device copy is keyed by field identity
+// (sample preset id, or name+boundary for a drawn field) so switching
+// fields never applies another field's answers. When the field exists in
+// the account, the same answers are also stored on its server record
+// (fields.wizard_json.rotationWizard + priorities_json) by the dashboard.
+export function rotationWizardFieldKey(input: {
+  presetId?: string | null;
+  name?: string | null;
+  polygon?: unknown;
+}): string {
+  if (input.presetId && input.presetId !== 'custom') return `preset:${input.presetId}`;
+  const raw = `${input.name ?? ''}|${JSON.stringify(input.polygon ?? null)}`;
+  let hash = 5381;
+  for (let i = 0; i < raw.length; i += 1) hash = ((hash << 5) + hash + raw.charCodeAt(i)) >>> 0;
+  return `custom:${hash.toString(36)}`;
+}
+
+export function rotationWizardStorageKey(fieldKey: string): string {
+  return `blinkfarms_rotation_wizard:${fieldKey}`;
+}
+
+export interface StoredRotationWizard {
+  answers: Record<string, unknown>;
+  priorities: Record<string, unknown> | null;
+  overrides: Record<string, unknown> | null;
+}
+
+export function parseStoredRotationWizard(raw: string | null): StoredRotationWizard | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const answers = (parsed as Record<string, unknown>).answers;
+    if (!answers || typeof answers !== 'object') return null;
+    const rec = parsed as Record<string, unknown>;
+    return {
+      answers: answers as Record<string, unknown>,
+      priorities: (rec.priorities && typeof rec.priorities === 'object')
+        ? rec.priorities as Record<string, unknown> : null,
+      overrides: (rec.overrides && typeof rec.overrides === 'object')
+        ? rec.overrides as Record<string, unknown> : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Rotation wizard answers stored on an account field record, if any. */
+export function parseAccountRotationWizard(wizard: unknown): Record<string, unknown> | null {
+  if (!wizard || typeof wizard !== 'object') return null;
+  const answers = (wizard as Record<string, unknown>).rotationWizard;
+  return answers && typeof answers === 'object'
+    ? answers as Record<string, unknown> : null;
+}
+
 export type OnboardingStatus = 'not_started' | 'in_progress' | 'skipped' | 'done';
 export type UserGoal = 'irrigation' | 'rotation' | 'weather' | 'chat';
 

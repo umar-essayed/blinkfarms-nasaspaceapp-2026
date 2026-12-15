@@ -230,7 +230,8 @@ export interface RotationSeason {
   harvestIndexAdj: number;
   yieldActualTonHa: number;
   failureRiskPercent: number;
-  netIncomeUsdHa: number;
+  /** Always null: catalog profit is unverified and unavailable. */
+  netIncomeUsdHa: number | null;
   transitionReasonAr: string;
   transitionReasonEn: string;
   rationaleAr?: string;
@@ -250,7 +251,7 @@ export interface RotationYear {
   soilNitrogenDeltaKgHa: number;
   yieldRatioPredicted: number; // Ya / Ym (0.0 to 1.0)
   failureRiskPercent: number;  // P(Yield < 70%)
-  netIncomeUsdHa: number;
+  netIncomeUsdHa: number | null;
   ureaBagsSavedPerFeddan?: number;
 }
 
@@ -271,9 +272,11 @@ export interface RotationStrategy {
   totalWaterSavedM3Feddan: number;
   totalNitrogenAddedKgHa: number;
   totalUreaBagsSavedPerFeddan: number;
-  totalFertilizerSavingsEgp: number;
+  /** Null: urea price is an unverified estimate; bags are reported instead. */
+  totalFertilizerSavingsEgp: number | null;
   avgFailureRiskPercent: number;
-  totalNetProfitUsdHa: number;
+  /** Always null: unverified catalog profit is unavailable, never ranked on. */
+  totalNetProfitUsdHa: number | null;
   soilHealthIndexScore: number; // 0 - 100
   topsisCloseness: number;      // Ci in [0, 1]
   biodrillingRemediated: boolean;
@@ -284,21 +287,23 @@ export interface RotationStrategy {
   risksAndGapsAr: string;
   risksAndGapsEn: string;
   economics?: {
-    seasons_evaluated?: number;
-    seasonal_economics?: Array<{
-      crop_id: string;
-      net_profit_per_feddan_egp: number;
-      gross_revenue_per_feddan_egp: number;
-      baseline_input_cost_per_feddan_egp: number;
-      profit_adjusted_per_feddan_egp: number;
-      net_profit_per_ha_usd: number;
+    status?: string;
+    quality?: string;
+    source?: string;
+    as_of?: string | null;
+    profitIncludedInRanking?: boolean;
+    assumptions?: Record<string, {
+      value: number; quality: string; as_of: string | null;
+      editable: boolean; source: string;
     }>;
-    cumulative_gross_revenue_egp_feddan?: number;
-    cumulative_baseline_cost_egp_feddan?: number;
-    cumulative_net_profit_egp_feddan?: number;
-    cumulative_profit_adjusted_egp_feddan?: number;
-    cumulative_net_profit_usd_ha?: number;
-    cumulative_profit_adjusted_usd_ha?: number;
+    excludedCosts?: string[];
+    messageAr?: string;
+    messageEn?: string;
+    seasons_evaluated?: number;
+    seasonal_economics?: Array<Record<string, unknown>>;
+    cumulative_net_profit_egp_feddan?: number | null;
+    cumulative_net_profit_usd_ha?: number | null;
+    total_farm_net_profit_egp?: number | null;
   };
 }
 
@@ -500,9 +505,9 @@ export interface Evaluated6SeasonSequence {
   totalWaterSavedM3Feddan: number;
   totalNitrogenAddedKgHa: number;
   totalUreaBagsSavedPerFeddan: number;
-  totalFertilizerSavingsEgp: number;
+  totalFertilizerSavingsEgp: number | null;
   avgFailureRiskPercent: number;
-  totalNetProfitUsdHa: number;
+  totalNetProfitUsdHa: number | null;
   soilHealthIndexScore: number;
   biodrillingRemediated: boolean;
   isMonoculture: boolean;

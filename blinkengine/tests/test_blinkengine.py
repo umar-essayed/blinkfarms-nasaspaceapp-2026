@@ -314,7 +314,8 @@ def test_field_memory_and_rotation_simulation():
     assert len(sim_res["strategies"]) >= 3
     for s in sim_res["strategies"]:
         assert len(s["seasons"]) == 6
-        assert s["totalNetProfitUsdHa"] > 0
+        # R9: unverified catalog profit is unavailable, never a number.
+        assert s["totalNetProfitUsdHa"] is None
         assert s["totalWaterSavedM3Feddan"] >= 0
 
     print("✓ Field Memory Store & 6-Season Rotation Simulation verified 100%!")

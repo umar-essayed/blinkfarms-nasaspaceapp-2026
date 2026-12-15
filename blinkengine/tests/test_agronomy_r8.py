@@ -212,12 +212,15 @@ def test_rotation_yield_consistent_with_economics():
 
 
 def test_rotation_extra_water_is_charged_not_free():
-    # Rice uses more than the 6500 m3/ha baseline: signed saving < 0 and
-    # pumping cost must reduce profit vs the same season at baseline.
+    # Rice uses more than the 6500 m3/ha baseline: signed saving < 0.
+    # R9: pumping/profit money is unavailable (unverified prices), so no
+    # EGP figure is produced for the extra water either.
     thirsty, _ = simulate_single_season(
         ROTATION_CROPS["rice"], 2, "summer", {}, 6500, 0, 0, {})
     assert thirsty["waterSavedVsBaselineM3Feddan"] < 0
-    assert thirsty["economics"]["water_pumping_savings_egp"] < 0
+    assert thirsty["economics"]["status"] == "unavailable_unverified"
+    assert "water_pumping_savings_egp" not in thirsty["economics"]
+    assert thirsty["netIncomeUsdHa"] is None
 
 
 # --- NDVI zero is not a measurement -----------------------------------------

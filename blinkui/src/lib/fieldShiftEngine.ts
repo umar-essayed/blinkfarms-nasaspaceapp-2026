@@ -47,7 +47,7 @@ export type RotationStrategyWithProvenance = RotationStrategy & {
   baselineLabelEn?: string;
   warnings?: Array<{ code: string; messageAr: string; messageEn: string }>;
   assumptions?: Array<{ code: string; messageAr: string; messageEn: string }>;
-  isLoss?: boolean;
+  isLoss?: boolean | null;
 };
 
 // Every common key spelling for the four priorities (mirrors the Python
@@ -60,9 +60,24 @@ const PRIORITY_ALIASES: Record<keyof PriorityWeights, string[]> = {
   risk: ['climateRiskWeight', 'risk', 'climateRisk', 'climate_risk', 'riskWeight', 'climate', 'resilience', 'المخاطر', 'مخاطر'],
 };
 
+export const PROFIT_EXCLUSION_REASON =
+  'catalog_profit_unverified_estimate_source_unknown_as_of_null_excluded_from_generation_and_ranking';
+
+/**
+ * Effective ranking weights: profit is always 0 (unverified catalog prices,
+ * no source/date) and water/soil/risk are renormalised. A profit-only
+ * request falls back to the declared non-financial defaults. The requested
+ * weights are returned alongside so the exclusion is disclosed, not hidden.
+ */
 export function normalizePriorities(
   priorities?: Partial<UserPriorities> | Record<string, unknown> | null
-): { weights: PriorityWeights; source: 'user' | 'defaults' } {
+): {
+  weights: PriorityWeights;
+  requestedWeights: PriorityWeights;
+  profitExcluded: true;
+  profitExclusionReason: string;
+  source: 'user' | 'defaults' | 'user_profit_only_unverified_fell_back_to_non_financial_defaults';
+} {
   const raw: Partial<PriorityWeights> = {};
   if (priorities && typeof priorities === 'object') {
     const lowered = new Map<string, unknown>();
@@ -81,26 +96,39 @@ export function normalizePriorities(
     });
   }
   const total = Object.values(raw).reduce((a, b) => a + (b || 0), 0);
-  if (!total || total <= 0) {
-    return {
-      weights: {
-        profit: DEFAULT_PRIORITIES.profitWeight,
+  const requestedWeights: PriorityWeights = (!total || total <= 0)
+    ? { profit: 0.25, water: 0.35, soil: 0.25, risk: 0.15 }
+    : {
+        profit: (raw.profit || 0) / total,
+        water: (raw.water || 0) / total,
+        soil: (raw.soil || 0) / total,
+        risk: (raw.risk || 0) / total,
+      };
+  const nonProfitTotal = requestedWeights.water + requestedWeights.soil + requestedWeights.risk;
+  const fellBack = nonProfitTotal <= 0;
+  const weights: PriorityWeights = fellBack
+    ? {
+        profit: 0,
         water: DEFAULT_PRIORITIES.waterWeight,
         soil: DEFAULT_PRIORITIES.soilHealthWeight,
         risk: DEFAULT_PRIORITIES.climateRiskWeight,
-      },
-      source: 'defaults',
-    };
-  }
-  // Unmentioned criteria get 0, not a silent default.
+      }
+    : {
+        profit: 0,
+        water: requestedWeights.water / nonProfitTotal,
+        soil: requestedWeights.soil / nonProfitTotal,
+        risk: requestedWeights.risk / nonProfitTotal,
+      };
   return {
-    weights: {
-      profit: (raw.profit || 0) / total,
-      water: (raw.water || 0) / total,
-      soil: (raw.soil || 0) / total,
-      risk: (raw.risk || 0) / total,
-    },
-    source: 'user',
+    weights,
+    requestedWeights,
+    profitExcluded: true,
+    profitExclusionReason: PROFIT_EXCLUSION_REASON,
+    source: (!total || total <= 0)
+      ? 'defaults'
+      : fellBack
+        ? 'user_profit_only_unverified_fell_back_to_non_financial_defaults'
+        : 'user',
   };
 }
 
@@ -140,15 +168,15 @@ function resolveSandySoil(memory: FieldMemoryState): { isSandy: boolean; known: 
  */
 export function computeDynamicTopsis(
   matrix: number[][],
-  weights: [number, number, number, number],
-  isBenefit: [boolean, boolean, boolean, boolean]
+  weights: number[],
+  isBenefit: boolean[]
 ): number[] {
   const m = matrix.length;
-  const n = 4;
-  if (m === 0) return [];
+  const n = matrix[0]?.length ?? 0;
+  if (m === 0 || n === 0) return [];
   if (m === 1) return [1];
 
-  const rss = [0, 0, 0, 0];
+  const rss = new Array<number>(n).fill(0);
   for (let j = 0; j < n; j++) {
     let sumSq = 0;
     for (let i = 0; i < m; i++) sumSq += matrix[i][j] * matrix[i][j];
@@ -158,8 +186,8 @@ export function computeDynamicTopsis(
   const normWeights = weights.map((w) => w / wSum);
   const normMatrix = matrix.map((row) => row.map((v, j) => (v / rss[j]) * normWeights[j]));
 
-  const aPlus = [0, 0, 0, 0];
-  const aMinus = [0, 0, 0, 0];
+  const aPlus = new Array<number>(n).fill(0);
+  const aMinus = new Array<number>(n).fill(0);
   for (let j = 0; j < n; j++) {
     const col = normMatrix.map((r) => r[j]);
     aPlus[j] = isBenefit[j] ? Math.max(...col) : Math.min(...col);
@@ -411,7 +439,7 @@ interface LocalEval {
   totalNitrogenAddedKgHa: number;
   totalUreaBagsSavedPerFeddan: number;
   avgFailureRiskPercent: number;
-  totalNetProfitUsdHa: number;
+  totalNetProfitUsdHa: null;
   soilHealthIndexScore: number;
   biodrillingRemediated: boolean;
   warnings: Array<{ code: string; messageAr: string; messageEn: string }>;
@@ -455,8 +483,8 @@ function evaluateLocalSequence(
       * fWater * fTemp * fSal).toFixed(2));
     const failureRisk = Math.min(95, Math.max(0, Math.round(
       (1 - stress) * 70 + (sameFamily ? 10 : 0) + (fSal < 0.8 ? 10 : 0))));
-    // Revenue scaled by stress, cost unscaled: losses stay losses.
-    const netIncome = Math.round(crop.avgRevenuePerHa * stress - crop.avgCostPerHa * prorate);
+    // Profit unavailable: catalog revenue/cost are unverified estimates.
+    const netIncome = null;
 
     if (ecDsM > crop.salinityToleranceDsM) {
       warnings.push({
@@ -533,7 +561,7 @@ function evaluateLocalSequence(
       soilNitrogenDeltaKgHa: pair.reduce((a, s) => a + s.soilNitrogenDeltaKgHa, 0),
       yieldRatioPredicted: 0,
       failureRiskPercent: Math.round(pair.reduce((a, s) => a + s.failureRiskPercent, 0) / 2),
-      netIncomeUsdHa: pair.reduce((a, s) => a + s.netIncomeUsdHa, 0),
+      netIncomeUsdHa: null,
       ureaBagsSavedPerFeddan: Number(pair.reduce((a, s) => a + s.ureaBagsSavedPerFeddan, 0).toFixed(2)),
     } as RotationYear;
   }) as [RotationYear, RotationYear, RotationYear];
@@ -560,7 +588,7 @@ function evaluateLocalSequence(
     totalNitrogenAddedKgHa: totalN,
     totalUreaBagsSavedPerFeddan: Number(seasons.reduce((a, s) => a + s.ureaBagsSavedPerFeddan, 0).toFixed(2)),
     avgFailureRiskPercent: Math.round(seasons.reduce((a, s) => a + s.failureRiskPercent, 0) / 6),
-    totalNetProfitUsdHa: seasons.reduce((a, s) => a + s.netIncomeUsdHa, 0),
+    totalNetProfitUsdHa: null,
     soilHealthIndexScore: soilHealth,
     biodrillingRemediated: hardpanDetected && hardpanSeverity <= 0.2,
     warnings,
@@ -605,8 +633,8 @@ export function simulateRotationStrategies(
         const slot = SEASON_SLOT_DAYS[seasonType];
         const prorate = duration && duration > slot ? slot / duration : 1;
         const fWater = Math.max(0, 1 - crop.ky * (whatIfWaterCutPercent / 100));
-        const profitComp = Math.max(-1, Math.min(1.5,
-          ((crop.avgRevenuePerHa * fWater * salinityFactor(crop, ec.ecDsM) - crop.avgCostPerHa) * prorate) / 2000));
+        // No profit component: unverified catalog prices must not steer
+        // generation. fWater still feeds the risk component below.
         const waterComp = 1 - Math.min(crop.waterRequirementMm * prorate, 1300) / 1300;
         let soilComp = 0.45 * Math.min(crop.nitrogenFixationKgHa * prorate, 150) / 150
           + 0.25 * Math.min(crop.residueBiomassTonHa, 5) / 5
@@ -620,7 +648,7 @@ export function simulateRotationStrategies(
           riskComp += crop.nematodeSusceptibility === 'high' ? 0.25
             : crop.nematodeSusceptibility === 'medium' ? 0.12 : 0;
         }
-        const step = weights.profit * profitComp + weights.water * waterComp
+        const step = weights.water * waterComp
           + weights.soil * soilComp - weights.risk * riskComp;
         const lockLeft = entry.lockLeft > 0 ? entry.lockLeft - 1 : perennialSlotsNeeded(crop) - 1;
         candidates.push({
@@ -679,13 +707,15 @@ export function simulateRotationStrategies(
     isBaseline: true,
   });
 
+  // Non-financial criteria only: changing catalog prices cannot change
+  // the ranking, because profit never enters it.
   const matrix = evaluated.map(({ ev }) => [
-    ev.totalNetProfitUsdHa, ev.totalWaterSavedPercent,
+    ev.totalWaterSavedPercent,
     ev.soilHealthIndexScore, ev.avgFailureRiskPercent,
   ]);
   const scores = computeDynamicTopsis(matrix,
-    [weights.profit, weights.water, weights.soil, weights.risk],
-    [true, true, true, false]);
+    [weights.water, weights.soil, weights.risk],
+    [true, true, false]);
   const order = evaluated.map((_, i) => i).sort((a, b) => scores[b] - scores[a]);
   const ranks = new Map(order.map((idx, r) => [idx, r + 1]));
   const rotationIdx = evaluated.map((e, i) => (e.isBaseline ? -1 : i)).filter((i) => i >= 0);
@@ -695,6 +725,11 @@ export function simulateRotationStrategies(
   const baselineIdx = evaluated.length - 1;
 
   const assumptions = [
+    {
+      code: 'economics_unavailable_unverified',
+      messageAr: 'الربح غير متاح وغير داخل في الترتيب: أسعار/تكاليف الكتالوج تقديرات غير موثقة بلا مصدر أو تاريخ؛ الترتيب بمياه/تربة/مخاطر فقط.',
+      messageEn: 'Profit is unavailable and excluded from ranking: catalog prices/costs are unverified estimates with no source or date; ranking uses water/soil/risk only.',
+    },
     {
       code: 'local_fallback',
       messageAr: 'محاكاة محلية تقريبية في المتصفح لعدم توفر محرك Python؛ ليست نتائج Python ولا نموذجًا معايرًا ميدانيًا.',
@@ -726,11 +761,10 @@ export function simulateRotationStrategies(
     subtitleEn: string
   ): RotationStrategy => {
     const { seq, ev } = evaluated[idx];
-    const profit = ev.totalNetProfitUsdHa;
-    const verdictAr = `${profit < 0 ? `خسارة تقديرية ${Math.abs(profit).toLocaleString()} دولار/هكتار` : `ربح تقديري ${profit.toLocaleString()} دولار/هكتار`} عبر 3 سنوات بأسعار كتالوج غير موثقة؛ `
+    const verdictAr = 'الربح غير متاح (أسعار كتالوج غير موثقة بلا مصدر أو تاريخ) وغير داخل في الترتيب؛ '
       + `${ev.totalWaterSavedPercent > 0 ? `توفير مياه ${ev.totalWaterSavedPercent}%` : ev.totalWaterSavedPercent < 0 ? `مياه أعلى من خط الأساس ${Math.abs(ev.totalWaterSavedPercent)}%` : 'مياه مساوية لخط الأساس'} مقابل ذرة أحادية؛ `
       + `مخاطر فشل نموذجية ${ev.avgFailureRiskPercent}%. محاكاة محلية تقريبية.`;
-    const verdictEn = `${profit < 0 ? `Estimated loss ${Math.abs(profit).toLocaleString()} USD/ha` : `Estimated profit ${profit.toLocaleString()} USD/ha`} over 3 years at unverified catalog prices; `
+    const verdictEn = 'Profit unavailable (unverified catalog prices, no source or date) and excluded from ranking; '
       + `${ev.totalWaterSavedPercent > 0 ? `${ev.totalWaterSavedPercent}% water saving` : ev.totalWaterSavedPercent < 0 ? `${Math.abs(ev.totalWaterSavedPercent)}% more water than baseline` : 'water equal to baseline'} vs maize monoculture; `
       + `model failure risk ${ev.avgFailureRiskPercent}%. Approximate local simulation.`;
     const strategy = {
@@ -748,8 +782,8 @@ export function simulateRotationStrategies(
       totalWaterSavedM3Feddan: ev.totalWaterSavedM3Feddan,
       totalNitrogenAddedKgHa: ev.totalNitrogenAddedKgHa,
       totalUreaBagsSavedPerFeddan: ev.totalUreaBagsSavedPerFeddan,
-      // Urea price is an assumption; labelled in assumptions, not hidden.
-      totalFertilizerSavingsEgp: Math.round(ev.totalUreaBagsSavedPerFeddan * 950),
+      // Urea price is unverified: bags only, no money figure.
+      totalFertilizerSavingsEgp: null,
       avgFailureRiskPercent: ev.avgFailureRiskPercent,
       totalNetProfitUsdHa: ev.totalNetProfitUsdHa,
       soilHealthIndexScore: ev.soilHealthIndexScore,
@@ -771,7 +805,7 @@ export function simulateRotationStrategies(
       baselineLabelEn: 'Continuous maize monoculture, 6 seasons (displayed comparison)',
       warnings: [...generationWarnings, ...ev.warnings],
       assumptions,
-      isLoss: profit < 0,
+      isLoss: null,
     } as RotationStrategyWithProvenance;
     void seq;
     return strategy;
@@ -782,18 +816,18 @@ export function simulateRotationStrategies(
 
   return [
     build('balanced', balancedIdx,
-      `الدورة الأعلى ترتيبًا حسب أولوياتك — محاكاة محلية (${chain(balancedIdx, true)})`,
-      `Top-ranked rotation for your priorities — local simulation (${chain(balancedIdx, false)})`,
-      'أعلى TOPSIS بين بدائل مولدة ومقيمة محليًا',
-      'Highest TOPSIS among locally generated, evaluated alternatives'),
+      `الدورة الأعلى ترتيبًا بمعايير غير مالية — محاكاة محلية (${chain(balancedIdx, true)})`,
+      `Top rotation by non-financial criteria — local simulation (${chain(balancedIdx, false)})`,
+      'أعلى TOPSIS بمياه/تربة/مخاطر بين بدائل مولدة ومقيمة محليًا — الربح غير متاح وغير داخل في الترتيب',
+      'Highest water/soil/risk TOPSIS among locally generated, evaluated alternatives — profit unavailable and excluded'),
     build('water_saving', waterIdx,
       `دورة أقل مياه بين البدائل — محاكاة محلية (${chain(waterIdx, true)})`,
       `Lowest-water rotation among alternatives — local simulation (${chain(waterIdx, false)})`,
       waterIdx === balancedIdx
-        ? 'نفس الدورة الأعلى ترتيبًا؛ هي أيضًا الأقل مياه'
+        ? 'نفس الدورة الأعلى ترتيبًا بمعايير غير مالية؛ هي أيضًا الأقل مياه'
         : 'أقل استهلاك مياه بين البدائل المولدة محليًا',
       waterIdx === balancedIdx
-        ? 'Same as the top-ranked rotation; also the lowest-water one'
+        ? 'Same as the top non-financial rotation; also the lowest-water one'
         : 'Lowest water use among locally generated alternatives'),
     build('current', baselineIdx,
       'الزراعة الأحادية المستمرة (ذرة دون تعاقب) — محاكاة محلية',

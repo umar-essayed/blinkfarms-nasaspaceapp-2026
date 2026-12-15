@@ -44,11 +44,15 @@ interface AgronomicWizardProps {
 type Priority = WizardAnswers['primaryPriority'];
 type SubmitState = 'idle' | 'submitting' | 'error' | 'done';
 
+// Profit weight is always 0: catalog prices are unverified estimates (no
+// source, no date), so profit is unavailable and never enters the rotation
+// ranking. The 'profit' goal keeps its id for saved answers but ranks on
+// its former non-financial shares, renormalised — and says so in the UI.
 const PRIORITY_WEIGHTS: Record<Priority, UserPriorities> = {
-  profit: { profitWeight: 0.55, waterWeight: 0.2, soilHealthWeight: 0.15, climateRiskWeight: 0.1 },
-  water: { profitWeight: 0.15, waterWeight: 0.55, soilHealthWeight: 0.15, climateRiskWeight: 0.15 },
-  soil: { profitWeight: 0.15, waterWeight: 0.2, soilHealthWeight: 0.55, climateRiskWeight: 0.1 },
-  resilience: { profitWeight: 0.15, waterWeight: 0.25, soilHealthWeight: 0.15, climateRiskWeight: 0.45 },
+  profit: { profitWeight: 0, waterWeight: 0.2 / 0.45, soilHealthWeight: 0.15 / 0.45, climateRiskWeight: 0.1 / 0.45 },
+  water: { profitWeight: 0, waterWeight: 0.55 / 0.85, soilHealthWeight: 0.15 / 0.85, climateRiskWeight: 0.15 / 0.85 },
+  soil: { profitWeight: 0, waterWeight: 0.2 / 0.85, soilHealthWeight: 0.55 / 0.85, climateRiskWeight: 0.1 / 0.85 },
+  resilience: { profitWeight: 0, waterWeight: 0.25 / 0.85, soilHealthWeight: 0.15 / 0.85, climateRiskWeight: 0.45 / 0.85 },
 };
 
 const TOTAL_STEPS = 5;
@@ -351,10 +355,10 @@ export default function AgronomicWizard({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {(
               [
-                { id: 'profit', ar: 'أعلى عائد', en: 'Top return', descAr: 'ربح 55%', descEn: 'Profit 55%' },
-                { id: 'water', ar: 'توفير المياه', en: 'Save water', descAr: 'مياه 55%', descEn: 'Water 55%' },
-                { id: 'soil', ar: 'تحسين التربة', en: 'Soil improvement', descAr: 'تربة 55%', descEn: 'Soil 55%' },
-                { id: 'resilience', ar: 'صمود', en: 'Resilience', descAr: 'مناخ 45%', descEn: 'Climate 45%' },
+                { id: 'profit', ar: 'أعلى عائد — غير متاح', en: 'Top return — unavailable', descAr: 'أسعار غير موثقة؛ الترتيب بمياه/تربة/مخاطر', descEn: 'Unverified prices; ranked on water/soil/risk' },
+                { id: 'water', ar: 'توفير المياه', en: 'Save water', descAr: 'مياه أولًا', descEn: 'Water first' },
+                { id: 'soil', ar: 'تحسين التربة', en: 'Soil improvement', descAr: 'تربة أولًا', descEn: 'Soil first' },
+                { id: 'resilience', ar: 'صمود', en: 'Resilience', descAr: 'مخاطر أقل أولًا', descEn: 'Lower risk first' },
               ] as const
             ).map((p) => (
               <button key={p.id} type="button" aria-pressed={primaryPriority === p.id} onClick={() => setPrimaryPriority(p.id)} className={optionClass(primaryPriority === p.id)}>
