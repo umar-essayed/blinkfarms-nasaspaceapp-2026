@@ -17,13 +17,14 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const MAX_BODY_BYTES = 16 * 1024;
-// Cold call: engine fetches its three sources in parallel, slowest
-// declared source timeout 8 s (weather/historical; SoilGrids foreground
-// budget is 6 s with a background warm retry, r11). 14 s bounds the route
-// with headroom. Repeat calls for the
-// same point are served from the declared TTL cache in the bridge client
-// (age/TTL in the body's `cache` meta and X-Decision-Cache/Age headers).
-const ENGINE_TIMEOUT_MS = 14_000;
+// Cold call (r13 budgets, measured): engine sources are hard-capped in
+// parallel (weather 7 s, soil 3.5 s, delayed history 4 s) and NDVI may
+// add at most a 2 s grace, so 10 s bounds the route with headroom; the
+// fast weather-only bundle is bounded by 8 s. Repeat calls are served
+// from the declared TTL cache in the bridge client (age/TTL/stale in
+// the body's `cache` meta and X-Decision-Cache/Age headers).
+const ENGINE_TIMEOUT_MS = 10_000;
+const ENGINE_FAST_TIMEOUT_MS = 8_000;
 const RATE_LIMIT_PER_MINUTE = 60;
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -137,6 +138,7 @@ export async function POST(request: Request) {
     fieldMeasurement = parsed.value;
   }
 
+  const fast = body.fast === true;
   try {
     const data = await fetchLiveDecisionFromPython({
       lat,
@@ -146,12 +148,20 @@ export async function POST(request: Request) {
       areaFeddan,
       polygonBoundary,
       fieldMeasurement,
-      timeoutMs: ENGINE_TIMEOUT_MS,
+      fast,
+      // Explicit retry / declared auto-retry must really refetch past
+      // the unavailable-copy TTL, not re-serve it.
+      forceRefresh: body.force_refresh === true,
+      timeoutMs: fast ? ENGINE_FAST_TIMEOUT_MS : ENGINE_TIMEOUT_MS,
       signal: request.signal,
     });
     return NextResponse.json(data, {
       headers: {
-        'X-Decision-Cache': data.cache?.hit ? 'hit' : 'miss',
+        'X-Decision-Cache': data.cache?.stale
+          ? 'stale-refreshing'
+          : data.cache?.hit
+            ? 'hit'
+            : 'miss',
         Age: String(Math.floor(data.cache?.age_sec ?? 0)),
         // Browsers/proxies must not keep their own silent copy; the only
         // cache is the declared one above.

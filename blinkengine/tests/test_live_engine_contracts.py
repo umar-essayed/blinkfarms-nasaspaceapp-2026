@@ -183,7 +183,7 @@ def test_live_endpoint_wiring(monkeypatch):
             del sys.modules[mod]
     import api_server
     from fastapi.testclient import TestClient
-    monkeypatch.setattr(api_server, "collect_live_inputs", lambda lat, lon, include_nasa_power=True: bundle())
+    monkeypatch.setattr(api_server, "collect_live_inputs", lambda lat, lon, include_nasa_power=True, sources=None: bundle())
     # No real satellite fetch in unit tests (r11 NDVI-for-ESI).
     monkeypatch.setattr(api_server, "_fetch_ndvi_for_esi",
                         lambda lat, lon, polygon: (None, None, "test: ndvi off"))

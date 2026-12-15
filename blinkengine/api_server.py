@@ -809,7 +809,35 @@ def compute_telemetry(req: TelemetryRequest):
 # Fetched in parallel with the weather/soil bundle under a declared
 # deadline; a slow/failed scene degrades ESI to unavailable with the
 # reason, it never blocks or fabricates the rest of the decision.
-NDVI_ESI_DEADLINE_SEC = 14.0
+# r13: the old code started a fresh 14 s deadline AFTER the bundle
+# finished and then waited for the pool to shut down anyway, so a cold
+# decision measured 10.9-13.1 s (2026-12-15) of which ~5 s was waiting
+# on ESI alone — at night, when ESI cannot compute at all. Now the
+# deadline is absolute from request start, NDVI may extend the bundle
+# by at most the grace below, the pool never waits for a late scene
+# (the thread finishes into the scene cache for the next call), and at
+# night (no shortwave radiation) we do not wait at all.
+NDVI_ESI_DEADLINE_SEC = 8.0
+NDVI_ESI_GRACE_AFTER_BUNDLE_SEC = 2.0
+# Below this shortwave radiation (W/m2) PT-JPL ESI is not computable;
+# waiting for NDVI would only delay the decision for nothing.
+ESI_MIN_SHORTWAVE_WM2 = 20.0
+
+
+def _ndvi_wait_budget_sec(started_at: float, bundle_done_at: float,
+                          shortwave_wm2) -> float:
+    """Seconds the decision may still wait for the NDVI scene.
+
+    Pure function of the two monotonic timestamps so the deadline rule
+    is unit-testable without network. 0 means: do not wait (ESI
+    unavailable with a declared reason; the fetch continues into the
+    scene cache in the background).
+    """
+    if isinstance(shortwave_wm2, (int, float)) and shortwave_wm2 < ESI_MIN_SHORTWAVE_WM2:
+        return 0.0
+    deadline = min(started_at + NDVI_ESI_DEADLINE_SEC,
+                   bundle_done_at + NDVI_ESI_GRACE_AFTER_BUNDLE_SEC)
+    return max(0.0, deadline - bundle_done_at)
 
 
 def _fetch_ndvi_for_esi(lat, lon, polygon_boundary):
@@ -871,6 +899,12 @@ class LiveTelemetryRequest(StrictModel):
     planting_date: Optional[str] = Field(None, max_length=32)  # ISO date; enables Kc stage + ETc
     days_after_planting: Optional[float] = Field(None, ge=0, le=1000.0)
     include_nasa_power: bool = True
+    # r13 progressive path: weather-only bundle (temperature/ET0/theta/
+    # spray inputs) so first useful numbers render while the full
+    # decision is still fetching soil/satellite. The response is
+    # declared partial=true; depth/ESI stay unavailable in it, never
+    # estimated from the partial bundle.
+    fast: bool = False
     # Field boundary [lat, lon] pairs: enables polygon-mean NDVI for ESI.
     polygon_boundary: Optional[List[List[float]]] = Field(None, max_length=500)
 
@@ -909,27 +943,53 @@ def compute_live_telemetry(req: LiveTelemetryRequest):
     if z_r is None and req.crop_id:
         z_r, z_r_source = _catalog_root_depth(req.crop_id, dap)
     # Weather/soil bundle and satellite NDVI in parallel; NDVI has a
-    # declared deadline so a slow scene cannot sink the decision.
+    # declared absolute deadline (r13, see _ndvi_wait_budget_sec) so a
+    # slow scene cannot sink or stall the decision. Fast mode skips
+    # soil/satellite entirely and declares itself partial.
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FuturesTimeout
+    started_at = time.monotonic()
     ndvi_value, ndvi_meta, ndvi_reason = req.ndvi, None, None
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        bundle_future = pool.submit(collect_live_inputs, req.lat, req.lon,
-                                    include_nasa_power=req.include_nasa_power)
+    ndvi_wait_ms = 0
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        bundle_future = pool.submit(
+            collect_live_inputs, req.lat, req.lon,
+            include_nasa_power=req.include_nasa_power and not req.fast,
+            sources=("open_meteo",) if req.fast else None)
         ndvi_future = (pool.submit(_fetch_ndvi_for_esi, req.lat, req.lon,
                                    req.polygon_boundary)
-                       if req.ndvi is None else None)
+                       if req.ndvi is None and not req.fast else None)
         bundle = bundle_future.result()
-        if ndvi_future is not None:
+        bundle_done_at = time.monotonic()
+        if req.fast:
+            ndvi_reason = "fast partial bundle: satellite NDVI not requested"
+        elif ndvi_future is not None:
+            shortwave = (bundle.get("inputs", {})
+                         .get("shortwave_radiation_wm2") or {}).get("value")
+            budget = _ndvi_wait_budget_sec(started_at, bundle_done_at, shortwave)
+            wait_started = time.monotonic()
             try:
                 ndvi_value, ndvi_meta, ndvi_reason = ndvi_future.result(
-                    timeout=NDVI_ESI_DEADLINE_SEC)
+                    timeout=budget)
             except _FuturesTimeout:
-                ndvi_reason = (f"satellite NDVI fetch exceeded "
-                               f"{NDVI_ESI_DEADLINE_SEC:.0f}s deadline; ESI "
-                               "unavailable this call (scene cache may serve "
-                               "the next one)")
+                if isinstance(shortwave, (int, float)) and shortwave < ESI_MIN_SHORTWAVE_WM2:
+                    ndvi_reason = (
+                        "night: shortwave radiation too low for ESI, "
+                        "satellite NDVI not awaited (scene cache still warms)")
+                else:
+                    ndvi_reason = (
+                        "satellite NDVI not ready within the decision deadline "
+                        f"({NDVI_ESI_DEADLINE_SEC:.0f}s from start, "
+                        f"+{NDVI_ESI_GRACE_AFTER_BUNDLE_SEC:.0f}s after sources); "
+                        "ESI unavailable this call (scene cache may serve the "
+                        "next one)")
             except Exception as exc:  # noqa: BLE001 - degrade ESI only
                 ndvi_reason = f"satellite NDVI fetch failed: {exc}"
+            ndvi_wait_ms = round((time.monotonic() - wait_started) * 1000)
+    finally:
+        # Never wait for a late scene: it finishes into the scene cache.
+        pool.shutdown(wait=False, cancel_futures=False)
+    bundle_ms = round((bundle_done_at - started_at) * 1000)
     result = compute_live_recommendations(bundle, {
         "ndvi": ndvi_value, "ndvi_meta": ndvi_meta,
         "ndvi_unavailable_reason": ndvi_reason,
@@ -946,6 +1006,14 @@ def compute_live_telemetry(req: LiveTelemetryRequest):
     result["success"] = True
     result["crop_id"] = req.crop_id
     result["ndvi_source"] = ndvi_meta
+    # Declared timing breakdown (r13): where the cold wait actually went,
+    # so the UI/API never has to guess. partial=true only for fast mode.
+    result["partial"] = bool(req.fast)
+    result["timings_ms"] = {
+        "sources_bundle": bundle_ms,
+        "ndvi_wait": ndvi_wait_ms,
+        "total": round((time.monotonic() - started_at) * 1000),
+    }
     return result
 
 

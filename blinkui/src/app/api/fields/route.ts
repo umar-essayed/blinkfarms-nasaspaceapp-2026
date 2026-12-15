@@ -4,7 +4,7 @@ import { parseIdempotencyKey } from '@/lib/server/proxyGuards';
 import {
   createField, createFieldIdempotent, listFields, parseFieldInput, type FieldInput,
 } from '@/lib/server/store';
-import { fetchLiveDecisionFromPython } from '@/lib/pythonBridgeClient';
+import { warmFieldDecision } from '@/lib/server/decisionWarm';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,19 +27,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
   }
   const input = parsed.value as FieldInput;
-  // Prefetch (r11): warm the declared-TTL decision cache for a newly
-  // created field in the background so the first dashboard open does not
-  // pay the cold upstream cost. Fire-and-forget; the cached copy carries
-  // its age/TTL when served, and a warm failure changes nothing seen.
-  const prefetch = (field: { latitude: number; longitude: number; areaFeddan?: number | null }) => {
-    if (Number.isFinite(field.latitude) && Number.isFinite(field.longitude)) {
-      void fetchLiveDecisionFromPython({
-        lat: field.latitude,
-        lon: field.longitude,
-        areaFeddan: field.areaFeddan ?? undefined,
-      }).catch(() => undefined);
-    }
-  };
+  // Prefetch: warm the declared-TTL decision cache for a newly created
+  // field in the background so the first dashboard open does not pay
+  // the cold upstream cost. r13: warmed with the exact dashboard
+  // parameters (crop/date/polygon/measurement) — the r11 lat/lon/area
+  // key never matched the dashboard's key. Fire-and-forget; the cached
+  // copy carries its age/TTL when served, failure changes nothing seen.
+  const prefetch = warmFieldDecision;
   try {
     if (!idem.key) {
       const field = await createField(guard.session.user.id, input);

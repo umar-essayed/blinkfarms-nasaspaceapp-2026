@@ -56,9 +56,9 @@ def test_sources_run_in_parallel_not_sequentially():
 
 def test_declared_timeouts_bound_the_worst_case():
     # Parallel worst case is the slowest single timeout, not the sum.
-    assert live_inputs.OPEN_METEO_TIMEOUT_SEC == 8.0
-    assert live_inputs.SOILGRIDS_TIMEOUT_SEC == 6.0  # r11 foreground budget + bg warm
-    assert live_inputs.NASA_POWER_TIMEOUT_SEC == 8.0
+    assert live_inputs.OPEN_METEO_TIMEOUT_SEC == 7.0  # r13 measured budget
+    assert live_inputs.SOILGRIDS_TIMEOUT_SEC == 3.5  # r13: cold SG answers 8.7-12.5s; bg warm fills cache
+    assert live_inputs.NASA_POWER_TIMEOUT_SEC == 4.0  # r13 measured budget
     assert live_inputs.FAILURE_CACHE_TTL_SEC == 60.0
 
 

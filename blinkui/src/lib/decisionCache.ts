@@ -24,10 +24,25 @@ export interface DecisionCacheMeta {
   ttl_sec: number;
   /** ISO time the copy was stored. */
   stored_at: string;
+  /**
+   * r13 stale-while-revalidate: this copy is past its fresh TTL and a
+   * background refresh is running. The age above is the real age; the
+   * UI must say the copy is being updated, never present it as fresh.
+   */
+  stale?: boolean;
+  refreshing?: boolean;
 }
 
 export const DECISION_CACHE_TTL_SEC = 600;
 export const DECISION_UNAVAILABLE_CACHE_TTL_SEC = 60;
+/**
+ * How long past the fresh TTL a complete decision may still be served
+ * instantly (declared stale, background refresh) instead of making the
+ * farmer wait for the cold path again. Bounded well inside a day; the
+ * key also carries the UTC day, so yesterday's copy is never served.
+ * Unavailable decisions get no stale window: recovery must not be masked.
+ */
+export const DECISION_STALE_SERVE_MAX_SEC = 1800;
 
 interface Entry<T> {
   value: T;
@@ -44,6 +59,10 @@ export function decisionCacheKey(params: {
   polygonBoundary?: [number, number][];
   /** Fingerprint of the field measurement correcting this decision. */
   measurementFingerprint?: string;
+  /** UTC day (YYYY-MM-DD); defaults to today. Injectable for tests. */
+  day?: string;
+  /** Fast weather-only partial copy; never served as the full decision. */
+  fast?: boolean;
 }): string {
   const lat = params.lat.toFixed(3);
   const lon = params.lon.toFixed(3);
@@ -66,7 +85,12 @@ export function decisionCacheKey(params: {
   // A measurement-corrected decision is personal to that reading: it must
   // never be served to a caller without it (or with a different one).
   const measurement = params.measurementFingerprint || 'no-measurement';
-  return `decision:${lat}:${lon}:${crop}:${planted}:${area}:${poly}:${measurement}`;
+  // Day-scoped (r13): a decision is for today. Yesterday's copy — even
+  // inside the stale-serve window — is a different key and never served
+  // as today's. Fast/partial copies are their own key too.
+  const day = (params.day ?? new Date().toISOString().slice(0, 10));
+  const kind = params.fast ? 'fast' : 'full';
+  return `decision:${kind}:${day}:${lat}:${lon}:${crop}:${planted}:${area}:${poly}:${measurement}`;
 }
 
 export const DECISION_CACHE_MAX_ENTRIES = 512;
@@ -102,6 +126,33 @@ export class TtlDedupeCache<T> {
   }
 
   /**
+   * Instant copy for first paint (r13 progressive): returns the stored
+   * value with its real age if it is inside the stale-serve window,
+   * without fetching. Null when there is nothing honest to show yet.
+   * The caller still runs getOrFetch for the fresh decision.
+   */
+  peek(
+    key: string,
+    staleServeMaxSec: number
+  ): { value: T; meta: DecisionCacheMeta } | null {
+    const hit = this.entries.get(key);
+    if (!hit) return null;
+    const ageSec = (this.now() - hit.storedAtMs) / 1000;
+    if (ageSec >= hit.ttlSec + staleServeMaxSec) return null;
+    return {
+      value: hit.value,
+      meta: {
+        hit: true,
+        age_sec: Math.round(ageSec * 10) / 10,
+        ttl_sec: hit.ttlSec,
+        stored_at: new Date(hit.storedAtMs).toISOString(),
+        stale: ageSec >= hit.ttlSec,
+        refreshing: ageSec >= hit.ttlSec,
+      },
+    };
+  }
+
+  /**
    * Return a fresh-enough copy, join an identical in-flight fetch, or run
    * `producer` once for all concurrent callers with the same key.
    * `ttlFor` decides how long the produced value may be served.
@@ -111,7 +162,16 @@ export class TtlDedupeCache<T> {
     key: string,
     producer: () => Promise<T>,
     ttlFor: (value: T) => number,
-    opts?: { forceRefresh?: boolean }
+    opts?: {
+      forceRefresh?: boolean;
+      /**
+       * Stale-while-revalidate window past the fresh TTL, per value
+       * (0 = never serve stale, e.g. unavailable decisions). A stale
+       * copy returns immediately with stale/refreshing declared while
+       * one background refresh replaces it.
+       */
+      staleServeMaxSec?: number | ((value: T) => number);
+    }
   ): Promise<{ value: T; meta: DecisionCacheMeta }> {
     const nowMs = this.now();
     if (!opts?.forceRefresh) {
@@ -126,6 +186,41 @@ export class TtlDedupeCache<T> {
               age_sec: Math.round(ageSec * 10) / 10,
               ttl_sec: hit.ttlSec,
               stored_at: new Date(hit.storedAtMs).toISOString(),
+            },
+          };
+        }
+        const staleMax =
+          typeof opts?.staleServeMaxSec === 'function'
+            ? opts.staleServeMaxSec(hit.value)
+            : (opts?.staleServeMaxSec ?? 0);
+        if (staleMax > 0 && ageSec < hit.ttlSec + staleMax) {
+          // Serve the declared-stale copy now; refresh once in the
+          // background (joined via inflight, failures keep the stale
+          // copy until its window ends — never cached as fresh).
+          if (!this.inflight.has(key)) {
+            const refresh = (async () => {
+              const value = await producer();
+              const ttlSec = ttlFor(value);
+              if (ttlSec > 0) {
+                this.setEntry(key, { value, storedAtMs: this.now(), ttlSec });
+              }
+              return value;
+            })();
+            this.inflight.set(key, refresh);
+            const done = () => {
+              if (this.inflight.get(key) === refresh) this.inflight.delete(key);
+            };
+            refresh.then(done, done);
+          }
+          return {
+            value: hit.value,
+            meta: {
+              hit: true,
+              age_sec: Math.round(ageSec * 10) / 10,
+              ttl_sec: hit.ttlSec,
+              stored_at: new Date(hit.storedAtMs).toISOString(),
+              stale: true,
+              refreshing: true,
             },
           };
         }
