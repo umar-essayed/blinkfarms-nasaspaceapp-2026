@@ -110,11 +110,11 @@ export default function SplitFieldMap({
       if (subRing.length < 3) return;
       const area = calculatePolygonAreaFeddan(subRing);
       const poly = L.polygon(subRing, {
-        color: '#0F5E63',
+        color: '#2F6E3E',
         weight: 2,
         dashArray: '4, 4',
         fillOpacity: 0.16,
-        fillColor: '#0F5E63',
+        fillColor: '#2F6E3E',
       }).addTo(parcelLayerGroupRef.current);
       poly.bindTooltip(
         `<div style="font-family:sans-serif;font-size:11px;font-weight:bold;text-align:center">` +
@@ -129,10 +129,10 @@ export default function SplitFieldMap({
     // would invent land the user never claimed.
     if (ring.length < 3) return;
     const poly = L.polygon(ring, {
-      color: '#1F6B3A',
+      color: '#2F6E3E',
       weight: 3,
       fillOpacity: 0.18,
-      fillColor: '#1F6B3A',
+      fillColor: '#2F6E3E',
     }).addTo(parcelLayerGroupRef.current);
     if (fit) {
       try {
@@ -150,14 +150,14 @@ export default function SplitFieldMap({
 
     if (corners.length >= 3) {
       L.polygon(corners, {
-        color: '#1F6B3A',
+        color: '#2F6E3E',
         weight: 3,
         dashArray: '5, 5',
-        fillColor: '#1F6B3A',
+        fillColor: '#2F6E3E',
         fillOpacity: 0.22,
       }).addTo(editLayerGroupRef.current);
     } else if (corners.length === 2) {
-      L.polyline(corners, { color: '#1F6B3A', weight: 3, dashArray: '5, 5' }).addTo(
+      L.polyline(corners, { color: '#2F6E3E', weight: 3, dashArray: '5, 5' }).addTo(
         editLayerGroupRef.current,
       );
     }
@@ -166,10 +166,10 @@ export default function SplitFieldMap({
       const icon = L.divIcon({
         className: 'corner-drag-handle',
         html:
-          `<div style="width:28px;height:28px;border-radius:50%;background:#F7F8F5;` +
-          `border:3px solid #1F6B3A;box-shadow:0 2px 8px rgba(0,0,0,.5);display:flex;` +
+          `<div style="width:28px;height:28px;border-radius:50%;background:#FAF7F2;` +
+          `border:3px solid #2F6E3E;box-shadow:0 2px 8px rgba(0,0,0,.5);display:flex;` +
           `align-items:center;justify-content:center;cursor:move;font-size:11px;` +
-          `font-weight:700;color:#1F6B3A">${idx + 1}</div>`,
+          `font-weight:700;color:#2F6E3E">${idx + 1}</div>`,
         iconSize: [28, 28],
         iconAnchor: [14, 14],
       });
@@ -226,7 +226,7 @@ export default function SplitFieldMap({
       const icon = L.divIcon({
         className: 'field-point-marker',
         html:
-          `<div style="width:24px;height:24px;background:#1F5C36;border:3px solid #F7F8F5;` +
+          `<div style="width:24px;height:24px;background:#384536;border:3px solid #FAF7F2;` +
           `border-radius:50%;box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;` +
           `align-items:center;justify-content:center"><div style="width:6px;height:6px;` +
           `background:#FBF0D3;border-radius:50%"></div></div>`,
@@ -414,7 +414,7 @@ export default function SplitFieldMap({
           // Accuracy circle only — explicitly not a field boundary.
           L.circle([uLat, uLon], {
             radius: accuracy,
-            color: '#0F5E63',
+            color: '#384536',
             weight: 1,
             dashArray: '3, 5',
             fillOpacity: 0.08,
@@ -456,39 +456,49 @@ export default function SplitFieldMap({
         : 'No boundary drawn yet'
       : boundaryProvenance === 'user_drawn'
         ? ar
-          ? `حدود رسمها المستخدم · ${boundaryAreaFeddan.toFixed(2)} فدان`
-          : `User-drawn boundary · ${boundaryAreaFeddan.toFixed(2)} feddan`
+          ? 'حدود رسمها المستخدم'
+          : 'User-drawn boundary'
         : boundaryProvenance === 'illustrative_sample'
           ? ar
-            ? `مضلع عينة توضيحية — ليس حدودًا رسمية · ${boundaryAreaFeddan.toFixed(2)} فدان`
-            : `Illustrative sample polygon — not official · ${boundaryAreaFeddan.toFixed(2)} feddan`
+            ? 'مضلع عينة توضيحية — ليس حدودًا رسمية'
+            : 'Illustrative sample polygon — not official'
           : ar
-            ? `مضلع معروض بمصدر غير مؤكد — تحقق قبل الاعتماد · ${boundaryAreaFeddan.toFixed(2)} فدان`
-            : `Polygon of unverified origin — verify before relying on it · ${boundaryAreaFeddan.toFixed(2)} feddan`;
+            ? 'مضلع معروض بمصدر غير مؤكد — تحقق قبل الاعتماد'
+            : 'Polygon of unverified origin — verify before relying on it';
 
   return (
-    <div className="relative h-[340px] w-full select-none overflow-hidden rounded-3xl border border-[#1F5C36]/15 bg-[#1A241C] shadow-md sm:h-[400px] lg:h-[440px]">
+    <div dir={ar ? 'rtl' : 'ltr'} className="relative h-[400px] w-full select-none overflow-hidden rounded-3xl border border-[#384536]/15 bg-[#243023] shadow-md sm:h-[440px] lg:h-[480px]">
       <div ref={mapContainerRef} className="absolute inset-0 z-0 cursor-grab active:cursor-grabbing" />
 
-      {/* Top controls */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-[1000] flex flex-wrap items-start justify-between gap-2">
+      {/* Top controls + drawing actions in one column: on mobile the
+          controls wrap, and a fixed-offset panel used to cover them. */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-[1000] flex flex-col gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         {!isEditingBounds ? (
           <button
             type="button"
             onClick={startDrawing}
-            className="pointer-events-auto min-h-11 rounded-2xl border border-[#1F5C36]/15 bg-[#F7F8F5]/95 px-4 text-sm font-bold text-[#1A241C] shadow-md transition active:scale-95"
+            className="pointer-events-auto min-h-11 rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 px-4 text-sm font-bold text-[#243023] shadow-md transition active:scale-95"
           >
              {boundary.length >= 3 ? (ar ? 'تعديل حدود الحقل' : 'Edit field boundary') : ar ? 'رسم حدود الحقل' : 'Draw field boundary'}
           </button>
         ) : (
-          <div className="pointer-events-auto flex min-h-11 flex-wrap items-center gap-2 rounded-2xl border border-[#1F6B3A]/40 bg-[#F7F8F5]/95 px-3 py-2 text-xs font-bold text-[#1A241C] shadow-lg sm:text-sm">
-            <span>{ar ? `نقاط الحدود: ${draftCorners.length}` : `Boundary points: ${draftCorners.length}`}</span>
-            <span className="rounded-lg bg-[#1F6B3A]/10 px-2 py-0.5 font-mono text-[#1F6B3A]">
-              {draftCorners.length >= 3
-                ? `${draftAreaFeddan.toFixed(2)} ${ar ? 'فدان' : 'feddan'}`
-                : ar
-                  ? 'أضف 3 نقاط على الأقل'
-                  : 'Add at least 3 points'}
+          <div className="pointer-events-auto flex min-h-11 flex-wrap items-center gap-2 rounded-2xl border border-[#2F6E3E]/40 bg-[#FAF7F2]/95 px-3 py-2 text-xs font-bold text-[#243023] shadow-lg sm:text-sm">
+            <span>
+              {ar ? 'نقاط الحدود: ' : 'Boundary points: '}
+              <span dir="ltr" className="bf-num">{draftCorners.length}</span>
+            </span>
+            <span className="rounded-lg bg-[#2F6E3E]/10 px-2 py-0.5 font-bold text-[#2F6E3E]">
+              {draftCorners.length >= 3 ? (
+                <>
+                  <span dir="ltr" className="bf-num">{draftAreaFeddan.toFixed(2)}</span>{' '}
+                  {ar ? 'فدان' : 'feddan'}
+                </>
+              ) : ar ? (
+                <>أضف <span dir="ltr" className="bf-num">3</span> نقاط على الأقل</>
+              ) : (
+                <>Add at least <span dir="ltr" className="bf-num">3</span> points</>
+              )}
             </span>
           </div>
         )}
@@ -497,7 +507,7 @@ export default function SplitFieldMap({
           <button
             type="button"
             onClick={() => mapInstanceRef.current?.setView([lat, lon], 15, { animate: true })}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-2xl border border-[#1F5C36]/15 bg-[#F7F8F5]/95 text-base shadow-md transition active:scale-95"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 text-base shadow-md transition active:scale-95"
             title={ar ? 'إعادة التمركز على النقطة' : 'Recenter on point'}
             aria-label={ar ? 'إعادة التمركز على النقطة' : 'Recenter on point'}
           >
@@ -507,9 +517,9 @@ export default function SplitFieldMap({
             type="button"
             onClick={handleGps}
             disabled={isLocating}
-            className="flex min-h-11 items-center gap-2 rounded-2xl border border-[#1F5C36]/15 bg-[#F7F8F5]/95 px-3 text-sm font-bold text-[#1A241C] shadow-md transition active:scale-95 disabled:opacity-60"
+            className="flex min-h-11 items-center gap-2 rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 px-3 text-sm font-bold text-[#243023] shadow-md transition active:scale-95 disabled:opacity-60"
           >
-            <span className={`h-2 w-2 rounded-full ${isLocating ? 'animate-ping bg-[#7A4E00]' : 'bg-[#1F6B3A]'}`} />
+            <span className={`h-2 w-2 rounded-full ${isLocating ? 'animate-ping bg-[#7A4E00]' : 'bg-[#2F6E3E]'}`} />
             {isLocating ? (ar ? 'جارٍ التحديد…' : 'Locating…') : ar ? 'موقعي (نقطة)' : 'GPS point'}
           </button>
         </div>
@@ -517,8 +527,8 @@ export default function SplitFieldMap({
 
       {/* Drawing actions */}
       {isEditingBounds && (
-        <div className="absolute inset-x-3 top-[68px] z-[1000] rounded-2xl border border-[#1F6B3A]/30 bg-[#F7F8F5]/95 p-3 shadow-xl">
-          <p className="text-xs font-semibold leading-relaxed text-[#435144]">
+        <div className="pointer-events-auto rounded-2xl border border-[#2F6E3E]/30 bg-[#FAF7F2]/95 p-3 shadow-xl">
+          <p className="text-xs font-semibold leading-relaxed text-[#576855]">
             {ar
               ? 'انقر زوايا الأرض بالترتيب حول محيطها، واسحب أي نقطة لتصحيحها. المساحة تُحسب من المضلع الذي ترسمه فقط.'
               : 'Tap the field corners in order around its perimeter; drag any point to fix it. Area comes only from the polygon you draw.'}
@@ -531,7 +541,7 @@ export default function SplitFieldMap({
               type="button"
               onClick={saveDrawing}
               disabled={!draftValidation.valid}
-              className="min-h-11 flex-1 rounded-xl bg-[#1F6B3A] px-4 text-sm font-bold text-white shadow-sm transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+              className="min-h-11 flex-1 rounded-xl bg-[#2F6E3E] px-4 text-sm font-bold text-white shadow-sm transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
             >
               ✓ {ar ? 'حفظ الحدود' : 'Save boundary'}
             </button>
@@ -539,7 +549,7 @@ export default function SplitFieldMap({
               type="button"
               onClick={undoDraftPoint}
               disabled={draftCorners.length === 0}
-              className="min-h-11 rounded-xl bg-[#EEF1EA] px-3 text-sm font-bold text-[#1F5C36] transition active:scale-95 disabled:opacity-40"
+              className="min-h-11 rounded-xl bg-[#EDE6D9] px-3 text-sm font-bold text-[#384536] transition active:scale-95 disabled:opacity-40"
             >
               {ar ? 'تراجع عن نقطة' : 'Undo point'}
             </button>
@@ -547,7 +557,7 @@ export default function SplitFieldMap({
               type="button"
               onClick={clearDraft}
               disabled={draftCorners.length === 0}
-              className="min-h-11 rounded-xl bg-[#EEF1EA] px-3 text-sm font-bold text-[#1F5C36] transition active:scale-95 disabled:opacity-40"
+              className="min-h-11 rounded-xl bg-[#EDE6D9] px-3 text-sm font-bold text-[#384536] transition active:scale-95 disabled:opacity-40"
             >
               {ar ? 'مسح النقاط' : 'Clear points'}
             </button>
@@ -559,7 +569,7 @@ export default function SplitFieldMap({
                   cancelDrawing();
                   setNotice(ar ? 'تم حذف الحدود المحفوظة. النقطة باقية كما هي.' : 'Saved boundary deleted. The point remains.');
                 }}
-                className="min-h-11 rounded-xl border border-red-200 bg-white px-3 text-sm font-bold text-red-700 transition active:scale-95"
+                className="min-h-11 rounded-xl border border-red-200 bg-[#FAF7F2] px-3 text-sm font-bold text-red-700 transition active:scale-95"
               >
                 {ar ? 'حذف الحدود' : 'Delete boundary'}
               </button>
@@ -567,13 +577,14 @@ export default function SplitFieldMap({
             <button
               type="button"
               onClick={cancelDrawing}
-              className="min-h-11 rounded-xl border border-[#1F5C36]/15 bg-white px-3 text-sm font-bold text-[#435144] transition active:scale-95"
+              className="min-h-11 rounded-xl border border-[#384536]/15 bg-[#FAF7F2] px-3 text-sm font-bold text-[#576855] transition active:scale-95"
             >
               {ar ? 'إلغاء' : 'Cancel'}
             </button>
           </div>
         </div>
       )}
+      </div>
 
       {/* Bottom stack: status, field pill, attribution. Attribution stays
           visible above Leaflet's own control instead of being covered by it. */}
@@ -582,26 +593,33 @@ export default function SplitFieldMap({
           <p
             role={error ? 'alert' : 'status'}
             className={`pointer-events-auto rounded-2xl px-3 py-2 text-xs font-bold leading-relaxed shadow-md ${
-              error ? 'bg-red-50/95 text-red-800' : 'bg-[#F7F8F5]/95 text-[#1F5C36]'
+              error ? 'bg-red-50/95 text-red-800' : 'bg-[#FAF7F2]/95 text-[#384536]'
             }`}
           >
             {error || notice}
           </p>
         )}
         <div className="flex items-end justify-between gap-2">
-          <div className="pointer-events-auto min-w-0 max-w-[78%] rounded-2xl border border-[#1F5C36]/15 bg-[#F7F8F5]/95 px-3 py-2 text-xs font-bold text-[#1A241C] shadow-md sm:text-sm">
+          <div className="pointer-events-auto min-w-0 max-w-[78%] rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 px-3 py-2 text-xs font-bold text-[#243023] shadow-md sm:text-sm">
             <span className="block truncate">{fieldName}</span>
-            <span className="mt-0.5 block text-[11px] font-semibold text-[#435144]">
+            <span className="mt-0.5 block text-[11px] font-semibold text-[#576855]">
               {provenanceLabel}
-              <span className="font-mono"> · {lat.toFixed(4)}, {lon.toFixed(4)}</span>
+              {boundary.length >= 3 && (
+                <>
+                  {' · '}
+                  <span dir="ltr" className="bf-num">{boundaryAreaFeddan.toFixed(2)}</span>{' '}
+                  {ar ? 'فدان' : 'feddan'}
+                </>
+              )}
+              <span dir="ltr" className="bf-num"> · {lat.toFixed(4)}, {lon.toFixed(4)}</span>
             </span>
           </div>
-          <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-[#1F5C36]/15 bg-[#F7F8F5]/95 p-1 shadow-md">
+          <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-[#384536]/15 bg-[#FAF7F2]/95 p-1 shadow-md">
             <button
               type="button"
               aria-label={ar ? 'تكبير' : 'Zoom in'}
               onClick={() => mapInstanceRef.current?.zoomIn()}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-lg font-bold text-[#1A241C] transition active:scale-90"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-lg font-bold text-[#243023] transition active:scale-90"
             >
               +
             </button>
@@ -609,7 +627,7 @@ export default function SplitFieldMap({
               type="button"
               aria-label={ar ? 'تصغير' : 'Zoom out'}
               onClick={() => mapInstanceRef.current?.zoomOut()}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-lg font-bold text-[#1A241C] transition active:scale-90"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-lg font-bold text-[#243023] transition active:scale-90"
             >
               −
             </button>

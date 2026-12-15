@@ -34,13 +34,22 @@ export default function NewFieldPage() {
   const [polygon, setPolygon] = useState<LatLon[] | null>(null);
   const [name, setName] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   if (!ready) return <PageLoading lang={lang} />;
 
   const area = polygon ? calculatePolygonAreaFeddan(polygon) : null;
 
   const save = () => {
-    if (!polygon || polygon.length < 3 || !area) return;
+    if (!polygon || polygon.length < 3 || !area || area <= 0) {
+      setSaveError(
+        ar
+          ? 'المساحة المحسوبة صفر أو غير صالحة — راجع نقاط الحدود قبل الحفظ.'
+          : 'Computed area is zero or invalid — check the boundary points before saving.',
+      );
+      return;
+    }
+    setSaveError(null);
     saveCustomField({
       name: name.trim() || (ar ? 'حقلّي' : 'My field'),
       polygon,
@@ -50,7 +59,7 @@ export default function NewFieldPage() {
   };
 
   return (
-    <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 md:pb-10">
+    <div dir={ar ? 'rtl' : 'ltr'} className={`min-h-dvh bg-[#F8F5EE] text-[#243023] md:pb-10 ${polygon ? 'pb-44' : 'pb-24'}`}>
       <AppHeader active="fields" lang={lang} onToggleLang={toggleLang} />
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
         <h1 className="text-3xl font-black text-[#243023]">{ar ? 'ارسم حدود حقلّك' : 'Draw your field boundary'}</h1>
@@ -142,11 +151,17 @@ export default function NewFieldPage() {
                 onChange={(e) => setName(e.target.value)}
                 placeholder={ar ? 'مثال: أرض الترعة' : 'e.g. Canal plot'}
                 autoComplete="off"
+                maxLength={60}
               />
             </div>
             <button type="button" className="bf-btn bf-btn-primary bf-btn-block" disabled={!polygon} onClick={save}>
               {ar ? 'احفظ وافتح حقلّي' : 'Save and open my field'}
             </button>
+            {saveError && (
+              <p role="alert" className="rounded-[14px] bg-red-50 px-3 py-2 text-xs font-bold leading-relaxed text-red-800">
+                {saveError}
+              </p>
+            )}
             {!polygon && (
               <p className="text-[11px] font-bold text-[#B87314]">
                 {ar ? 'الحفظ مقفول لحد ما ترسم الحدود — مفيش حدود افتراضية.' : 'Saving is locked until you draw — there is no default boundary.'}
@@ -174,6 +189,20 @@ export default function NewFieldPage() {
           </section>
         </div>
       </main>
+      {polygon && area ? (
+        <div className="fixed inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] z-40 flex items-center gap-3 rounded-[20px] border border-[rgba(56,69,54,0.15)] bg-[#FAF7F2]/95 p-3 shadow-[0_10px_30px_rgba(56,69,54,0.18)] backdrop-blur md:hidden">
+          <p className="min-w-0 flex-1 text-sm font-black text-[#243023]">
+            <span dir="ltr" className="bf-num text-lg text-[#2F6E3E]">{area.toFixed(2)}</span>{' '}
+            {ar ? 'فدان' : 'feddan'}
+            <span className="block truncate text-[11px] font-bold text-[var(--bf-text-2)]">
+              {name.trim() || (ar ? 'حقلّي' : 'My field')}
+            </span>
+          </p>
+          <button type="button" className="bf-btn bf-btn-primary shrink-0" onClick={save}>
+            {ar ? 'احفظ وافتح' : 'Save and open'}
+          </button>
+        </div>
+      ) : null}
       <MobileNav active="fields" lang={lang} />
     </div>
   );
