@@ -102,10 +102,10 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
       const soil = (data.soil_moisture_now_m3_m3 ?? {}) as Record<string, unknown>;
       const moisture = num(soil['soil_moisture_9_to_27cm']);
       return moisture === null ? (
-        <N>{fmt(temp)}°</N>
+        <N>{fmt(temp)}°C</N>
       ) : (
         <>
-          <N>{fmt(temp)}°</N>
+          <N>{fmt(temp)}°C</N>
           <span className="text-[11px] font-bold text-[#7E907C]">
             {' · '}
             {ar ? 'رطوبة' : 'moisture'} <N>{fmt(moisture * 100)}%</N>
@@ -120,12 +120,12 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
       const precip = num(data.precip_mm);
       return precip === null ? (
         <N>
-          {fmt(tMax)}° / {fmt(tMin)}°
+          {fmt(tMax)}°C / {fmt(tMin)}°C
         </N>
       ) : (
         <>
           <N>
-            {fmt(tMax)}° / {fmt(tMin)}°
+            {fmt(tMax)}°C / {fmt(tMin)}°C
           </N>
           <span className="text-[11px] font-bold text-[#7E907C]">
             {' · '}
@@ -137,12 +137,22 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
     case 'sentinel2':
     case 'landsat': {
       const ndvi = num(data.ndvi);
-      return ndvi === null ? null : <N>{fmt(ndvi, 2)}</N>;
+      return ndvi === null ? null : (
+        <span dir="ltr" className="[unicode-bidi:isolate]">
+          <span className="text-[11px] font-bold text-[#7E907C]">NDVI </span>
+          <N>{fmt(ndvi, 2)}</N>
+        </span>
+      );
     }
     case 'modis_ndvi': {
       const latest = (data.latest ?? null) as Record<string, unknown> | null;
       const ndvi = latest ? num(latest.ndvi) : null;
-      return ndvi === null ? null : <N>{fmt(ndvi, 2)}</N>;
+      return ndvi === null ? null : (
+        <span dir="ltr" className="[unicode-bidi:isolate]">
+          <span className="text-[11px] font-bold text-[#7E907C]">NDVI </span>
+          <N>{fmt(ndvi, 2)}</N>
+        </span>
+      );
     }
     case 'soilgrids': {
       const props = (data.properties ?? {}) as Record<string, Record<string, unknown>>;
@@ -160,20 +170,19 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
   }
 }
 
-/** Short data age: «النهاردة» / «منذ ٣ أيام» as digits, or nothing known. */
+/** Short data age: «النهاردة» / «منذ 3 أيام» (Western digits), or nothing known. */
 function ageText(env: SourceEnvelope, ar: boolean): React.ReactNode {
   if (env.source === 'soilgrids') return ar ? 'خريطة ثابتة' : 'Static map';
   const age = env.provenance?.observation_age_days;
   if (age === null || age === undefined) return ar ? 'بدون تاريخ' : 'No date';
   if (age <= 0) return ar ? 'النهاردة' : 'Today';
-  if (age === 1) return ar ? 'منذ يوم' : '1 day ago';
-  return ar ? (
+  if (!ar) return age === 1 ? '1 day ago' : <><N>{age}</N> days ago</>;
+  if (age === 1) return 'منذ يوم';
+  if (age === 2) return 'منذ يومين';
+  // Arabic counted-noun grammar: 3-10 أيام, 11+ يومًا.
+  return (
     <>
-      منذ <N>{age}</N> يوم
-    </>
-  ) : (
-    <>
-      <N>{age}</N> days ago
+      منذ <N>{age}</N> {age <= 10 ? 'أيام' : 'يومًا'}
     </>
   );
 }

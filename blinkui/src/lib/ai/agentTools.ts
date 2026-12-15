@@ -1,4 +1,5 @@
 import { CROP_DATABASE } from '@/lib/cropDatabase';
+import { fmtDisplayNum } from './deterministicChat';
 import { DEFAULT_PRIORITIES } from '@/lib/fieldPresets';
 import {
   fetchSimulationFromPython,
@@ -527,8 +528,8 @@ export async function executeAgentTool(
       // Local deterministic estimate from the crop catalog + explicit inputs.
       // --------------------------------------------------------------------
       case 'simulate_crop_scenario': {
-        const labelAr = '🧬 محاكي المحاصيل والملوحة (تقدير محلي FAO-56)';
-        const labelEn = '🧬 Crop & Salinity Simulator (local FAO-56 estimate)';
+        const labelAr = 'محاكي المحاصيل والملوحة (تقدير محلي FAO-56)';
+        const labelEn = 'Crop & Salinity Simulator (local FAO-56 estimate)';
         const found = findCrop(a.crop_name || '');
         const isRice = /رز|أرز|rice/i.test(a.crop_name || '');
         const isPotato = /بطاطس|potato/i.test(a.crop_name || '');
@@ -579,15 +580,15 @@ export async function executeAgentTool(
             salinityThresholdDsM: ecThreshold,
             isSalinityCompatible: salinityPenaltyPct < 25,
           },
-          summaryAr: `تقدير محلي لمحصول ${nameAr}: عائد متوقع ${Math.round(expectedYieldRatio * 100)}% بافتراض ملوحة «${salinity}» وماء متاح ${waterAvail}%، واحتياج مائي تقديري ${waterDemandM3Feddan} م³/فدان.`,
-          summaryEn: `Local estimate for ${nameEn}: ${(expectedYieldRatio * 100).toFixed(0)}% expected yield assuming "${salinity}" salinity and ${waterAvail}% water, ~${waterDemandM3Feddan} m³/fed.`,
+          summaryAr: `تقدير محلي لمحصول ${nameAr}: عائد متوقع ${Math.round(expectedYieldRatio * 100)}% بافتراض ملوحة «${salinity}» وماء متاح ${waterAvail}%، واحتياج مائي تقديري ${fmtDisplayNum(waterDemandM3Feddan)} م³/فدان.`,
+          summaryEn: `Local estimate for ${nameEn}: ${(expectedYieldRatio * 100).toFixed(0)}% expected yield assuming "${salinity}" salinity and ${waterAvail}% water, ~${fmtDisplayNum(waterDemandM3Feddan)} m³/fed.`,
         };
       }
 
       // --------------------------------------------------------------------
       case 'run_topsis_rotation_optimizer': {
-        const labelAr = '⚖️ محرك الدورة الزراعية (TOPSIS)';
-        const labelEn = '⚖️ Crop Rotation Optimizer (TOPSIS)';
+        const labelAr = 'محرك الدورة الزراعية (TOPSIS)';
+        const labelEn = 'Crop Rotation Optimizer (TOPSIS)';
         const area = num(ctx.areaFeddan);
         const fm = ctx.fieldMemory && typeof ctx.fieldMemory === 'object' ? ctx.fieldMemory : null;
         if (!hasCoords(ctx) || area === null || !fm) {
@@ -612,8 +613,8 @@ export async function executeAgentTool(
           const chosen = strategies.find((x: any) => x.id === (goal === 'water_saving' ? 'water_saving' : 'balanced')) || strategies[0];
           if (!chosen) throw new Error('Python engine returned no strategies');
           const sequenceAr = (chosen.years || [])
-            .map((y: any) => `${y.seasons?.[0]?.crop.nameAr || ''} ➔ ${y.seasons?.[1]?.crop.nameAr || ''}`)
-            .join(' ➔ ');
+            .map((y: any) => `${y.seasons?.[0]?.crop.nameAr || ''} ← ${y.seasons?.[1]?.crop.nameAr || ''}`)
+            .join(' ← ');
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
             output: {
@@ -626,8 +627,8 @@ export async function executeAgentTool(
               sixSeasonSequenceAr: sequenceAr,
               topsisScore: Number(chosen.topsisCloseness?.toFixed(2)),
             },
-            summaryAr: `حسب محرك الدورة (تقدير): ${sequenceAr} — توفير مياه تقديري ${chosen.totalWaterSavedPercent}%.`,
-            summaryEn: `Rotation engine estimate: water saving ~${chosen.totalWaterSavedPercent}%.`,
+            summaryAr: `حسب محرك الدورة (تقدير): ${sequenceAr} — توفير مياه تقديري ${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
+            summaryEn: `Rotation engine estimate: water saving ~${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -636,8 +637,8 @@ export async function executeAgentTool(
 
       // --------------------------------------------------------------------
       case 'fetch_nasa_drought_telemetry': {
-        const labelAr = '🛰️ بيانات الحقل من محرك Python';
-        const labelEn = '🛰️ Field Telemetry (Python engine)';
+        const labelAr = 'بيانات الحقل من محرك Python';
+        const labelEn = 'Field Telemetry (Python engine)';
         if (!hasCoords(ctx)) {
           return notAvailable(toolName, a, labelAr, labelEn,
             'لا توجد إحداثيات حقل حقيقية ممررة، فلا يمكن جلب بيانات لهذا الحقل (لن نستخدم موقعًا افتراضيًا).',
@@ -676,8 +677,8 @@ export async function executeAgentTool(
       // Internal estimated guidance table — explicitly NOT official.
       // --------------------------------------------------------------------
       case 'query_ithmar_knowledge_base': {
-        const labelAr = '🌱 إرشادات داخلية تقديرية (ليست رسمية)';
-        const labelEn = '🌱 Internal Estimated Guidance (not official)';
+        const labelAr = 'إرشادات داخلية تقديرية (ليست رسمية)';
+        const labelEn = 'Internal Estimated Guidance (not official)';
         const cropQuery = (a.crop_name || '').toLowerCase().trim();
         const topic = a.topic || 'all';
         let entry: IthmarEntry | null = null;
@@ -716,8 +717,8 @@ export async function executeAgentTool(
       // No persistence contract exists here: never claim a save.
       // --------------------------------------------------------------------
       case 'update_field_parameters': {
-        const labelAr = '⚙️ اقتراح تحديث بيانات الحقل (غير محفوظ)';
-        const labelEn = '⚙️ Proposed Field Update (not saved)';
+        const labelAr = 'اقتراح تحديث بيانات الحقل (غير محفوظ)';
+        const labelEn = 'Proposed Field Update (not saved)';
         const proposed: Record<string, any> = {};
         if (num(a.area_feddan) !== null) proposed.areaFeddan = a.area_feddan;
         if (typeof a.irrigation_type === 'string' && a.irrigation_type.trim()) proposed.irrigationType = a.irrigation_type.trim();
@@ -731,8 +732,8 @@ export async function executeAgentTool(
 
       // --------------------------------------------------------------------
       case 'explain_crop_decision_xai': {
-        const labelAr = '🧠 تفسير اختيار المحصول (XAI)';
-        const labelEn = '🧠 Crop Decision Rationale (XAI)';
+        const labelAr = 'تفسير اختيار المحصول (XAI)';
+        const labelEn = 'Crop Decision Rationale (XAI)';
         const found = findCrop(a.crop_name || '');
         if (!found) {
           return notAvailable(toolName, a, labelAr, labelEn,
@@ -761,8 +762,8 @@ export async function executeAgentTool(
 
       // --------------------------------------------------------------------
       case 'simulate_what_if_scenario': {
-        const labelAr = '⚡ محاكي سيناريوهات ماذا لو';
-        const labelEn = '⚡ What-If Scenario Engine';
+        const labelAr = 'محاكي سيناريوهات ماذا لو';
+        const labelEn = 'What-If Scenario Engine';
         const area = num(ctx.areaFeddan);
         const baseCropId = ctx.currentCropId || findCrop(ctx.previousCrop || '')?.id;
         if (!hasCoords(ctx) || area === null || !baseCropId || !ctx.soilType) {
@@ -799,8 +800,8 @@ export async function executeAgentTool(
 
       // --------------------------------------------------------------------
       case 'get_smart_irrigation_prescription': {
-        const labelAr = '💧 حاسبة الري (محرك Python)';
-        const labelEn = '💧 Irrigation Calculator (Python engine)';
+        const labelAr = 'حاسبة الري (محرك Python)';
+        const labelEn = 'Irrigation Calculator (Python engine)';
         const thetaFc = num(ctx.thetaFc);
         const thetaCurrent = num(ctx.thetaCurrent);
         const thetaWp = num(ctx.thetaWp);
@@ -830,8 +831,8 @@ export async function executeAgentTool(
 
       // --------------------------------------------------------------------
       case 'compute_field_intelligence_score': {
-        const labelAr = '🏅 مؤشر صحة الحقل (محرك Python)';
-        const labelEn = '🏅 Field Health Score (Python engine)';
+        const labelAr = 'مؤشر صحة الحقل (محرك Python)';
+        const labelEn = 'Field Health Score (Python engine)';
         const required = ['currentNDVI', 'currentESI', 'canopyTempAnomalyC', 'thetaRoot', 'thetaFc', 'thetaWp', 'ecSalinity'] as const;
         const missing = required.filter((k) => num(ctx[k]) === null);
         if (missing.length > 0) {
@@ -859,8 +860,8 @@ export async function executeAgentTool(
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
             output: { provenance: 'python_engine_estimate', ...res.intelligence },
-            summaryAr: `درجة الحقل من محرك Python: ${res.intelligence.overall_score}/100 (تقدير من القياسات الممررة).`,
-            summaryEn: `Field score from Python engine: ${res.intelligence.overall_score}/100 (estimate from provided measurements).`,
+            summaryAr: `درجة الحقل من محرك Python: ${fmtDisplayNum(res.intelligence.overall_score)}/100 (تقدير من القياسات الممررة).`,
+            summaryEn: `Field score from Python engine: ${fmtDisplayNum(res.intelligence.overall_score)}/100 (estimate from provided measurements).`,
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -869,8 +870,8 @@ export async function executeAgentTool(
 
       // --------------------------------------------------------------------
       case 'fetch_5year_field_history': {
-        const labelAr = '📜 تاريخ الحقل (محرك Python)';
-        const labelEn = '📜 Field History (Python engine)';
+        const labelAr = 'تاريخ الحقل (محرك Python)';
+        const labelEn = 'Field History (Python engine)';
         const area = num(ctx.areaFeddan);
         if (!hasCoords(ctx) || area === null) {
           return notAvailable(toolName, a, labelAr, labelEn,

@@ -40,18 +40,72 @@ export interface DeterministicReply {
 }
 
 /**
- * User-visible text never names the upstream weather provider or any
- * competition: generic descriptive labels only (source + age stay).
+ * User-visible text rules, applied to every generated reply/label:
+ * - never names the upstream weather provider or any competition;
+ * - no emoji (text replies stay text; components use SVG icons);
+ * - one numeral system: Western digits 123, % after the number;
+ * - Latin/number/unit runs inside Arabic text are wrapped in Unicode
+ *   bidi isolates (LRI..PDI) so RTL rendering never reorders them
+ *   (e.g. «الملوحة 1.2 dS/m» or a date «2026-12-10»); Arabic runs inside
+ *   English text get RLI..PDI. Idempotent: existing isolates are
+ *   stripped first, so re-cleaning rendered text is safe.
  */
-export function cleanVisible(text: string, lang: ChatLang): string {
+const LRI = '\u2066';
+const RLI = '\u2067';
+const PDI = '\u2069';
+const EMOJI_RE = /(?:[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF\uFE0F\u200D])/g;
+// A Latin word / number with its attached unit or %: NDVI, FAO-56, Python,
+// 1.2 dS/m, 20%, +2°C, 2026-12-10, 85/100, ~50km, 2,100 m³
+const LATIN_RUN_RE =
+  /[~+\-]?(?:\d{1,2}:\d{2}(?::\d{2})?|[A-Za-z][A-Za-z0-9]*(?:[-_/.][A-Za-z0-9]+)*|\d[\d,]*(?:\.\d+)?(?:[-/]\d[\d,]*(?:\.\d+)?)*(?:,\s?[~+\-]?\d[\d,]*(?:\.\d+)?)*)(?:\s?(?:%|°C|°|dS\/m|m³|km|mm|cm|k|m))?/g;
+const ARABIC_RUN_RE = /[\u0600-\u06FF]+(?: [\u0600-\u06FF]+)*/g;
+// Markdown links / code spans / bare URLs must not gain isolate chars inside.
+const PROTECTED_RE = /(`[^`\n]*`|\[[^\]\n]*\]\([^)\n]*\)|https?:\/\/\S+)/g;
+
+function isolateRuns(text: string, lang: ChatLang): string {
+  return text
+    .split(PROTECTED_RE)
+    .map((seg, i) => {
+      if (i % 2 === 1) return seg; // protected segment
+      return lang === 'ar'
+        ? seg.replace(LATIN_RUN_RE, (m) => `${LRI}${m}${PDI}`)
+        : seg.replace(ARABIC_RUN_RE, (m) => `${RLI}${m}${PDI}`);
+    })
+    .join('');
+}
+
+export function cleanVisible(
+  text: string,
+  lang: ChatLang,
+  opts?: { isolate?: boolean }
+): string {
   const ar = lang === 'ar';
-  return (text || '')
+  let out = (text || '')
+    .replace(/[\u2066-\u2069]/g, '')
     .replace(/fetch_nasa_drought_telemetry/gi, ar ? 'بيانات الحقل' : 'field data')
     .replace(/NASA\s*POWER/gi, ar ? 'طقس تاريخي' : 'historical weather')
     .replace(/Space\s*Apps(\s*Challenge)?/gi, '')
     .replace(/\bNASA\b/gi, ar ? 'بيانات مناخية' : 'climate data')
     .replace(/ناسا/g, 'بيانات مناخية')
-    .replace(/[ \t]{2,}/g, ' ');
+    // Sequence arrows point with the reading direction.
+    .replace(/[➔➜→]/g, ar ? '←' : '→')
+    .replace(EMOJI_RE, '')
+    // One numeral system in generated text: Western digits.
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/٫/g, '.')
+    .replace(/٬/g, ',')
+    .replace(/٪/g, '%')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([،.؛:؟!%])/g, '$1')
+    .replace(/^ +/gm, '')
+    .replace(/ +$/gm, '');
+  if (opts?.isolate !== false) out = isolateRuns(out, lang);
+  return out;
+}
+
+/** Display number: Western digits, grouped, at most 3 decimals, no trailing zeros. */
+export function fmtDisplayNum(v: number): string {
+  return v.toLocaleString('en-US', { maximumFractionDigits: 3 });
 }
 
 const num = (v: unknown): number | null =>
@@ -149,42 +203,42 @@ function parseSalinity(q: string): string | null {
 }
 
 const PROVENANCE_LABEL: Record<string, [string, string]> = {
-  local_model_estimate: ['📐 تقدير نموذج محلي — ليس قياسًا', '📐 local model estimate — not a measurement'],
-  python_engine_estimate: ['📐 تقدير المحرك', '📐 engine estimate'],
-  python_engine: ['⚙️ المحرك', '⚙️ engine'],
-  internal_estimate_not_official: ['📐 إرشادات داخلية تقديرية — ليست رسمية', '📐 internal estimated guidance — not official'],
+  local_model_estimate: ['تقدير نموذج محلي — ليس قياسًا', 'local model estimate — not a measurement'],
+  python_engine_estimate: ['تقدير المحرك', 'engine estimate'],
+  python_engine: ['المحرك', 'engine'],
+  internal_estimate_not_official: ['إرشادات داخلية تقديرية — ليست رسمية', 'internal estimated guidance — not official'],
 };
 
 const FIELD_LABEL: Record<string, [string, string]> = {
   expectedYieldRatio: ['نسبة العائد المتوقع', 'expected yield ratio'],
-  totalYieldPenaltyPercent: ['إجمالي خصم العائد %', 'total yield penalty %'],
-  salinityPenaltyPercent: ['خصم الملوحة %', 'salinity penalty %'],
-  waterDeficitPenaltyPercent: ['خصم نقص المياه %', 'water-deficit penalty %'],
-  waterDemandM3Feddan: ['الاحتياج المائي التقديري م³/فدان', 'estimated water demand m³/feddan'],
-  salinityThresholdDsM: ['عتبة تحمل الملوحة dS/m', 'salinity threshold dS/m'],
+  totalYieldPenaltyPercent: ['إجمالي خصم العائد', 'total yield penalty'],
+  salinityPenaltyPercent: ['خصم الملوحة', 'salinity penalty'],
+  waterDeficitPenaltyPercent: ['خصم نقص المياه', 'water-deficit penalty'],
+  waterDemandM3Feddan: ['الاحتياج المائي التقديري (م³/فدان)', 'estimated water demand (m³/feddan)'],
+  salinityThresholdDsM: ['عتبة تحمل الملوحة (dS/m)', 'salinity threshold (dS/m)'],
   isSalinityCompatible: ['متوافق مع الملوحة المفترضة', 'compatible with assumed salinity'],
-  totalWaterSavedPercent: ['توفير مياه تقديري %', 'estimated water saved %'],
-  totalWaterSavedM3Feddan: ['توفير مياه تقديري م³/فدان', 'estimated water saved m³/feddan'],
-  ureaBagsSavedPerFeddan: ['يوريا موفرة تقديريًا شيكارة/فدان', 'estimated urea saved bags/feddan'],
-  fertilizerSavingsEgp: ['توفير سماد تقديري جنيه', 'estimated fertilizer savings EGP'],
+  totalWaterSavedPercent: ['توفير مياه تقديري', 'estimated water saved'],
+  totalWaterSavedM3Feddan: ['توفير مياه تقديري (م³/فدان)', 'estimated water saved (m³/feddan)'],
+  ureaBagsSavedPerFeddan: ['يوريا موفرة تقديريًا (شيكارة/فدان)', 'estimated urea saved (bags/feddan)'],
+  fertilizerSavingsEgp: ['توفير سماد تقديري (جنيه)', 'estimated fertilizer savings (EGP)'],
   sixSeasonSequenceAr: ['تسلسل المواسم', 'season sequence'],
   strategyTitleAr: ['الاستراتيجية', 'strategy'],
   topsisScore: ['درجة TOPSIS', 'TOPSIS score'],
   observationDate: ['تاريخ الرصد', 'observation date'],
-  canopyTempAnomalyC: ['فرق حرارة الغطاء °C', 'canopy temp anomaly °C'],
+  canopyTempAnomalyC: ['فرق حرارة الغطاء (°C)', 'canopy temp anomaly (°C)'],
   isFlashDroughtAlert: ['تنبيه جفاف مفاجئ', 'flash-drought alert'],
-  rootZoneMoistureMm: ['رطوبة منطقة الجذور ملم', 'root-zone moisture mm'],
-  prescribedIrrigationMmToday: ['جرعة ري اليوم المحسوبة ملم', 'computed irrigation dose today mm'],
+  rootZoneMoistureMm: ['رطوبة منطقة الجذور (ملم)', 'root-zone moisture (mm)'],
+  prescribedIrrigationMmToday: ['جرعة ري اليوم المحسوبة (ملم)', 'computed irrigation dose today (mm)'],
   evaporativeStressIndex: ['مؤشر الإجهاد التبخيري ESI', 'evaporative stress index'],
   currentNDVI: ['NDVI الحالي', 'current NDVI'],
   plantingWindowAr: ['ميعاد الزراعة', 'planting window'],
   fertilizationScheduleAr: ['التسميد', 'fertilization'],
   pestsAndDiseasesAr: ['الآفات والأمراض', 'pests & diseases'],
-  avgCostPerFeddanEgp: ['تكلفة تقديرية جنيه/فدان', 'estimated cost EGP/feddan'],
+  avgCostPerFeddanEgp: ['تكلفة تقديرية (جنيه/فدان)', 'estimated cost (EGP/feddan)'],
   expectedYieldPerFeddan: ['عائد متوقع تقديري', 'estimated expected yield'],
-  expectedRevenuePerFeddanEgp: ['إيراد تقديري جنيه/فدان', 'estimated revenue EGP/feddan'],
-  netProfitPerFeddanEgp: ['صافي ربح تقديري جنيه/فدان', 'estimated net profit EGP/feddan'],
-  overall_score: ['الدرجة الكلية /100', 'overall score /100'],
+  expectedRevenuePerFeddanEgp: ['إيراد تقديري (جنيه/فدان)', 'estimated revenue (EGP/feddan)'],
+  netProfitPerFeddanEgp: ['صافي ربح تقديري (جنيه/فدان)', 'estimated net profit (EGP/feddan)'],
+  overall_score: ['الدرجة الكلية (من 100)', 'overall score (of 100)'],
   disclaimerAr: ['تنبيه المصدر', 'source note'],
   disclaimerEn: ['تنبيه المصدر', 'source note'],
 };
@@ -207,7 +261,7 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
         continue;
       }
       if (typeof v === 'number' && Number.isFinite(v)) {
-        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${v}**`);
+        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${fmtDisplayNum(v)}${/Percent$/.test(k) ? '%' : ''}**`);
       } else if (typeof v === 'boolean') {
         rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${v ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no'}**`);
       } else if (typeof v === 'string' && v.trim() && v.length <= 600) {
@@ -241,7 +295,7 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
   const lat = num(ctx.lat);
   const lon = num(ctx.lon);
   add('اسم الحقل', 'Field name', str(ctx.fieldName));
-  add('المساحة (فدان)', 'Area (feddans)', num(ctx.areaFeddan) !== null ? String(ctx.areaFeddan) : null);
+  add('المساحة (فدان)', 'Area (feddans)', num(ctx.areaFeddan) !== null ? fmtDisplayNum(ctx.areaFeddan) : null);
   add('إحداثيات الحقل', 'Field coordinates',
     lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
       ? ar ? 'متاحة' : 'available'
@@ -249,17 +303,17 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
   add('المحصول السابق', 'Previous crop', str(ctx.previousCrop));
   add('نوع التربة', 'Soil type', str(ctx.soilType));
   add('مستوى الملوحة المسجل', 'Recorded salinity level', str(ctx.salinityRiskLevel));
-  add('ملوحة مقاسة EC (dS/m)', 'Measured salinity EC (dS/m)', num(ctx.ecSalinity) !== null ? String(ctx.ecSalinity) : null);
+  add('الملوحة المقاسة EC (dS/m)', 'Measured salinity EC (dS/m)', num(ctx.ecSalinity) !== null ? fmtDisplayNum(ctx.ecSalinity) : null);
   add('نظام الري', 'Irrigation system', str(ctx.irrigationType));
   add('طبقة صماء (من إجاباتك)', 'Hardpan (your answers)',
     typeof ctx.hardpanDetected === 'boolean'
       ? ctx.hardpanDetected ? (ar ? 'مشتبه بها' : 'suspected') : ar ? 'غير مشتبه بها' : 'not suspected'
       : null);
   add('ملخص الطقس', 'Weather summary', str(ctx.weatherSummary) ? cleanVisible(str(ctx.weatherSummary)!, lang) : null);
-  add('رطوبة التربة الحالية θ', 'Current soil moisture θ', num(ctx.thetaCurrent) !== null ? String(ctx.thetaCurrent) : null);
-  add('NDVI الحالي', 'Current NDVI', num(ctx.currentNDVI) !== null ? String(ctx.currentNDVI) : null);
-  add('مؤشر الإجهاد ESI', 'Stress index ESI', num(ctx.currentESI) !== null ? String(ctx.currentESI) : null);
-  add('فرق حرارة الغطاء °C', 'Canopy temp anomaly °C', num(ctx.canopyTempAnomalyC) !== null ? String(ctx.canopyTempAnomalyC) : null);
+  add('رطوبة التربة الحالية (θ)', 'Current soil moisture (θ)', num(ctx.thetaCurrent) !== null ? fmtDisplayNum(ctx.thetaCurrent) : null);
+  add('NDVI الحالي', 'Current NDVI', num(ctx.currentNDVI) !== null ? fmtDisplayNum(ctx.currentNDVI) : null);
+  add('مؤشر الإجهاد ESI', 'Stress index ESI', num(ctx.currentESI) !== null ? fmtDisplayNum(ctx.currentESI) : null);
+  add('فرق حرارة الغطاء (°C)', 'Canopy temp anomaly (°C)', num(ctx.canopyTempAnomalyC) !== null ? fmtDisplayNum(ctx.canopyTempAnomalyC) : null);
   return { available, unavailable };
 }
 
@@ -271,7 +325,7 @@ function disclosureFooter(lang: ChatLang, disclosure: DeterministicDisclosure): 
         : disclosure === 'groq_unreachable'
           ? 'تعذر الوصول لنموذج المحادثة'
           : 'رُفض رد بلا مصدر';
-    return `\n\n— ⚙️ وضع حتمي (${why}). الأرقام من الأدوات فقط.`;
+    return `\n\n— وضع حتمي (${why}). الأرقام من الأدوات فقط.`;
   }
   const why =
     disclosure === 'not_configured'
@@ -279,13 +333,13 @@ function disclosureFooter(lang: ChatLang, disclosure: DeterministicDisclosure): 
       : disclosure === 'groq_unreachable'
         ? 'model unreachable'
         : 'unsourced reply rejected';
-  return `\n\n— ⚙️ Deterministic mode (${why}). Numbers from tools only.`;
+  return `\n\n— Deterministic mode (${why}). Numbers from tools only.`;
 }
 
 const CAPABILITIES_AR =
-  'اسألني عن:\n💧 الري · 🌡️ العطش/الرطوبة · 🔄 الدورة · 🧪 تجربة محصول · 📅 المواعيد/التسميد/الآفات · 🏅 درجة الحقل · 📜 تاريخه\nالناقص = «غير متاح»، من غير تخمين.';
+  'اسألني عن:\nالري · العطش والرطوبة · الدورة الزراعية · تجربة محصول · المواعيد والتسميد والآفات · درجة الحقل · تاريخ الحقل\nالناقص = «غير متاح»، من غير تخمين.';
 const CAPABILITIES_EN =
-  'Ask me:\n💧 irrigation · 🌡️ thirst/moisture · 🔄 rotation · 🧪 crop trial · 📅 planting/fertilizer/pests · 🏅 field score · 📜 history\nMissing = "unavailable", never guessed.';
+  'Ask me:\nirrigation · thirst/moisture · rotation · crop trial · planting/fertilizer/pests · field score · field history\nMissing = "unavailable", never guessed.';
 
 export async function deterministicReply(opts: {
   message: string;
@@ -314,7 +368,7 @@ export async function deterministicReply(opts: {
 
   // Greeting / help — short, no field recitation.
   if (/^\s*(السلام عليكم|سلام|أهلا|اهلا|مرحبا|صباح الخير|مساء الخير|hi|hello|hey)(?=\s|$|[!،.؟?])/.test(q) && q.length <= 40) {
-    return plain('greeting', ar ? `أهلاً 👋\n${CAPABILITIES_AR}` : `Hello 👋\n${CAPABILITIES_EN}`);
+    return plain('greeting', ar ? `أهلاً\n${CAPABILITIES_AR}` : `Hello\n${CAPABILITIES_EN}`);
   }
   if (/تقدر تعمل|بتعمل ايه|بتعمل إيه|مساعدة|help|what can you do/.test(q)) {
     return plain('help', ar ? CAPABILITIES_AR : CAPABILITIES_EN);
@@ -341,8 +395,8 @@ export async function deterministicReply(opts: {
     const heat = parseHeatwaveC(q);
     if (pct === null && heat === null && !crop) {
       return plain('what_if_clarify', ar
-        ? 'حدّد السيناريو: 💧 نقص مياه ٪ (مثال ٢٠٪) أو 🌡️ +درجات أو 🌾 محصول بديل.'
-        : 'Name the scenario: 💧 water cut % (e.g. 20%), 🌡️ +degrees, or 🌾 alternate crop.');
+        ? 'حدّد السيناريو: نقص مياه بالنسبة (مثال 20%)، أو حرارة أعلى بدرجات، أو محصول بديل.'
+        : 'Name the scenario: water cut % (e.g. 20%), +degrees of heat, or an alternate crop.');
     }
     return runTool('what_if', 'simulate_what_if_scenario', {
       water_cut_percent: pct ?? 0,
@@ -425,12 +479,12 @@ export async function deterministicReply(opts: {
     const summary = str(ctx.weatherSummary);
     if (summary) {
       return plain('weather_provided', ar
-        ? `🌤️ ${cleanVisible(summary, lang)}\nالمصدر: بيانات التطبيق · التاريخ: غير متاح`
-        : `🌤️ ${cleanVisible(summary, lang)}\nSource: app data · date: unavailable`);
+        ? `${cleanVisible(summary, lang)}\nالمصدر: بيانات التطبيق · التاريخ: غير متاح`
+        : `${cleanVisible(summary, lang)}\nSource: app data · date: unavailable`);
     }
     return plain('weather_unavailable', ar
-      ? '🌤️ غير متاح هنا — افتح بطاقة الطقس في التطبيق.'
-      : '🌤️ Unavailable here — open the weather card in the app.');
+      ? 'الطقس غير متاح هنا — افتح بطاقة الطقس في التطبيق.'
+      : 'Weather unavailable here — open the weather card in the app.');
   }
 
   // Telemetry / thirst / vegetation.
@@ -442,7 +496,7 @@ export async function deterministicReply(opts: {
   if (/حالة الحقل|بيانات الحقل|ملخص الحقل|field status|field data|summary/.test(q)) {
     const { available, unavailable } = fieldFacts(ctx, lang);
     const parts: string[] = [];
-    parts.push(ar ? '🌾 بيانات الحقل:' : '🌾 Field data:');
+    parts.push(ar ? 'بيانات الحقل:' : 'Field data:');
     parts.push(available.length ? available.join('\n') : ar ? '• لا بيانات بعد.' : '• No data yet.');
     if (unavailable.length) {
       parts.push(ar ? `غير متاح: ${unavailable.join('، ')}.` : `Unavailable: ${unavailable.join(', ')}.`);
@@ -460,8 +514,8 @@ export async function deterministicReply(opts: {
       ? `• التربة: ${soilType ? `**${soilType}**` : 'غير متاح'}`
       : `• Soil: ${soilType ? `**${soilType}**` : 'unavailable'}`);
     lines.push(ar
-      ? `• الملوحة: ${salinity ? `**${salinity}**` : 'غير متاح'} · EC: ${ec !== null ? `**${ec} dS/m**` : 'غير متاح'}`
-      : `• Salinity: ${salinity ? `**${salinity}**` : 'unavailable'} · EC: ${ec !== null ? `**${ec} dS/m**` : 'unavailable'}`);
+      ? `• الملوحة: ${salinity ? `**${salinity}**` : 'غير متاح'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'غير متاح'}`
+      : `• Salinity: ${salinity ? `**${salinity}**` : 'unavailable'} · EC: ${ec !== null ? `**${fmtDisplayNum(ec)} dS/m**` : 'unavailable'}`);
     lines.push(ar
       ? `• الطبقة الصماء: ${typeof ctx.hardpanDetected === 'boolean'
           ? ctx.hardpanDetected
