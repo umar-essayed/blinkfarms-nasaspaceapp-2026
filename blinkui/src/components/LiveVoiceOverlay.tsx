@@ -11,6 +11,12 @@ interface LiveVoiceOverlayProps {
   onNewMessage: (userText: string, assistantReply: string) => void;
   farmContext: any;
   centralMemory: string[];
+  /** Auth/CSRF headers from the chat page (session cookie mutations need them). */
+  headers?: Record<string, string>;
+  /** Server conversation of the active field-bound session, if any. */
+  conversationId?: string | null;
+  fieldId?: string | null;
+  onConversationId?: (id: string) => void;
 }
 
 type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking';
@@ -22,6 +28,10 @@ export default function LiveVoiceOverlay({
   onNewMessage,
   farmContext,
   centralMemory,
+  headers,
+  conversationId,
+  fieldId,
+  onConversationId,
 }: LiveVoiceOverlayProps) {
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
   const [userTranscript, setUserTranscript] = useState<string>('');
@@ -205,13 +215,19 @@ export default function LiveVoiceOverlay({
 
       const transcribeRes = await fetch('/api/voice/transcribe', {
         method: 'POST',
+        headers: headers || {},
         body: formData,
         signal: controller.signal,
       });
       if (!alive()) return;
       if (!transcribeRes.ok) {
         const errData = await transcribeRes.json().catch(() => ({}));
-        throw new Error(errData.error || (lang === 'ar' ? 'فشل تفريغ الصوت' : 'Transcription failed'));
+        // Honest 503 (no Whisper key): short, and no transcript is invented.
+        throw new Error(
+          errData.code === 'transcription_not_available'
+            ? lang === 'ar' ? 'الصوت غير متاح — اكتب سؤالك.' : 'Voice unavailable — type instead.'
+            : lang === 'ar' ? 'فشل تفريغ الصوت' : 'Transcription failed'
+        );
       }
 
       const transcribeData = await transcribeRes.json();
@@ -235,9 +251,11 @@ export default function LiveVoiceOverlay({
       // 2. Chat reply (batch). A non-OK response is an error, never a reply.
       const chatRes = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(headers || {}) },
         body: JSON.stringify({
           message: transcribedText,
+          conversationId: conversationId ?? null,
+          fieldId: fieldId ?? null,
           lang,
           context: farmContext,
           centralMemory,
@@ -246,6 +264,7 @@ export default function LiveVoiceOverlay({
       });
       if (!alive()) return;
       const chatData = await chatRes.json().catch(() => ({}));
+      if (chatData.conversationId) onConversationId?.(chatData.conversationId);
       if (!chatRes.ok || !chatData.reply) {
         throw new Error(
           chatData.reply || chatData.error ||

@@ -28,6 +28,7 @@ export const FLOW_KEYS = {
   customSavedAt: 'blinkfarms_custom_saved_at',
   customCrop: 'blinkfarms_custom_crop',
   customPlantingDate: 'blinkfarms_custom_planting_date',
+  fieldOwner: 'blinkfarms_field_owner',
 } as const;
 
 // Current-crop options for a field. Ids are engine catalog ids
@@ -423,6 +424,12 @@ export function saveCustomField(input: {
   plantingDate?: string | null;
 }): void {
   write(FLOW_KEYS.selectedPreset, 'custom');
+  // Tag the device field with its owner so chat never presents one user's
+  // field (crop/date/coords) as another user's after a device hand-over.
+  const owner = readAuthProfile();
+  const ownerKey = owner?.id ? `id:${owner.id}` : owner?.email ? `email:${owner.email.toLowerCase()}` : null;
+  if (ownerKey) write(FLOW_KEYS.fieldOwner, ownerKey);
+  else remove(FLOW_KEYS.fieldOwner);
   write(FLOW_KEYS.customPolygon, JSON.stringify(input.polygon));
   write(FLOW_KEYS.customName, input.name);
   if (input.areaFeddan > 0) write(FLOW_KEYS.customArea, String(input.areaFeddan));
@@ -443,7 +450,13 @@ export function saveCustomFieldCrop(cropId: string | null, plantingDate: string 
   else remove(FLOW_KEYS.customPlantingDate);
 }
 
+/** Owner scope the device field was saved under; null = legacy untagged. */
+export function readFieldOwner(): string | null {
+  return read(FLOW_KEYS.fieldOwner);
+}
+
 export function clearCustomField(): void {
+  remove(FLOW_KEYS.fieldOwner);
   remove(FLOW_KEYS.customPolygon);
   remove(FLOW_KEYS.customName);
   remove(FLOW_KEYS.customArea);

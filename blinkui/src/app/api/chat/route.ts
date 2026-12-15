@@ -77,7 +77,7 @@ async function checkAuth(request: Request): Promise<{ ok: boolean; status?: numb
 
 const CONTEXT_STRING_FIELDS = [
   'fieldName', 'previousCrop', 'soilType', 'salinityRiskLevel', 'irrigationType',
-  'weatherSummary', 'currentCropId', 'fieldId',
+  'weatherSummary', 'fieldId',
 ] as const;
 const CONTEXT_NUMBER_FIELDS = [
   'areaFeddan', 'lat', 'lon', 'ecSalinity', 'thetaFc', 'thetaCurrent', 'thetaWp',
@@ -95,6 +95,21 @@ function sanitizeContext(raw: unknown): Record<string, any> {
   }
   for (const f of CONTEXT_NUMBER_FIELDS) {
     if (typeof src[f] === 'number' && Number.isFinite(src[f])) ctx[f] = src[f];
+  }
+  // Crop id: catalog-shaped token only (the tools resolve it against the
+  // crop catalog; anything else is dropped, never guessed into a crop).
+  if (typeof src.currentCropId === 'string' && /^[a-z][a-z0-9_]{0,40}$/.test(src.currentCropId)) {
+    ctx.currentCropId = src.currentCropId;
+  }
+  // Planting date: real ISO calendar date, not in the future. A future or
+  // malformed date would poison days-after-planting, so it is dropped.
+  if (typeof src.plantingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.plantingDate)) {
+    const d = new Date(`${src.plantingDate}T00:00:00Z`);
+    const today = new Date().toISOString().slice(0, 10);
+    if (!Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === src.plantingDate &&
+        src.plantingDate <= today && src.plantingDate >= '1990-01-01') {
+      ctx.plantingDate = src.plantingDate;
+    }
   }
   if (typeof ctx.lat === 'number' && Math.abs(ctx.lat) > 90) delete ctx.lat;
   if (typeof ctx.lon === 'number' && Math.abs(ctx.lon) > 180) delete ctx.lon;
@@ -194,10 +209,20 @@ export async function POST(request: Request) {
         }
         conversationId = owned.id;
       } else {
+        const requestedFieldId =
+          typeof body.fieldId === 'string' ? body.fieldId
+          : typeof body.context?.fieldId === 'string' ? body.context.fieldId
+          : null;
         const created = await createConversation(session.user.id, {
           title: message.slice(0, 80),
-          fieldId: typeof body.fieldId === 'string' ? body.fieldId : null,
+          fieldId: requestedFieldId,
         });
+        // A fieldId owned by someone else must not silently fork or attach:
+        // same 404 contract as a foreign conversationId.
+        if (requestedFieldId && !created) {
+          return NextResponse.json(
+            { success: false, error: 'field_not_found' }, { status: 404 });
+        }
         conversationId = created?.id || null;
       }
       if (conversationId) {

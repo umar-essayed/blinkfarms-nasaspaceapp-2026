@@ -19,6 +19,14 @@ import {
   type UserGoal,
 } from '@/lib/flow';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
+import { accountApi } from '@/lib/accountClient';
+import {
+  CHAT_LEGACY_KEYS,
+  chatStorageKeys,
+  clearChatLocalData,
+  ownerScopeKey,
+  parseMemoryNotes,
+} from '@/lib/chatScope';
 
 type EngineState =
   | { kind: 'checking' }
@@ -46,16 +54,22 @@ export default function SettingsPage() {
     // Corrupt storage is "unknown", never a confident zero.
     let chats: number | null = null;
     let notes: number | null = null;
+    const owner = ownerScopeKey(profile);
     try {
-      const s = JSON.parse(localStorage.getItem('blinkfarms_chat_sessions_v2') || '[]');
+      const raw = owner
+        ? localStorage.getItem(chatStorageKeys(owner).sessions)
+        : localStorage.getItem(CHAT_LEGACY_KEYS.sessions);
+      const s = JSON.parse(raw || '[]');
       if (Array.isArray(s)) chats = s.length;
     } catch { /* stays null */ }
     try {
-      const n = JSON.parse(localStorage.getItem('blinkfarms_central_memory') || '[]');
-      if (Array.isArray(n)) notes = n.length;
+      const raw = owner
+        ? localStorage.getItem(chatStorageKeys(owner).centralMemory)
+        : localStorage.getItem(CHAT_LEGACY_KEYS.centralMemory);
+      notes = parseMemoryNotes(raw).length;
     } catch { /* stays null */ }
     setCounts({ chats, notes, hasField: readCustomField().kind === 'ok' });
-  }, []);
+  }, [profile]);
 
   const checkEngine = useCallback(async () => {
     setEngine({ kind: 'checking' });
@@ -92,11 +106,23 @@ export default function SettingsPage() {
 
   const clearLocal = (what: 'field' | 'chats' | 'notes') => {
     try {
+      const owner = ownerScopeKey(profile);
       if (what === 'field') clearCustomField();
-      if (what === 'chats') localStorage.removeItem('blinkfarms_chat_sessions_v2');
+      if (what === 'chats') {
+        localStorage.removeItem(CHAT_LEGACY_KEYS.sessions);
+        localStorage.removeItem(CHAT_LEGACY_KEYS.serverConversations);
+        if (owner) {
+          localStorage.removeItem(chatStorageKeys(owner).sessions);
+          localStorage.removeItem(chatStorageKeys(owner).serverConversations);
+        }
+      }
       if (what === 'notes') {
-        localStorage.removeItem('blinkfarms_central_memory');
-        localStorage.removeItem('blinkfarms_memory_decisions');
+        localStorage.removeItem(CHAT_LEGACY_KEYS.centralMemory);
+        localStorage.removeItem(CHAT_LEGACY_KEYS.decisions);
+        if (owner) {
+          localStorage.removeItem(chatStorageKeys(owner).centralMemory);
+          localStorage.removeItem(chatStorageKeys(owner).decisions);
+        }
       }
     } catch {
       /* storage unavailable: nothing to clear */
@@ -107,12 +133,21 @@ export default function SettingsPage() {
   };
 
   const logout = async () => {
+    const owner = ownerScopeKey(profile);
+    try {
+      // End the first-party server session too — removing only the local
+      // profile left the session cookie alive for the next user.
+      await accountApi.logout();
+    } catch { /* local cleanup still runs */ }
     try {
       await supabase?.auth.signOut();
     } catch {
       /* local profile is removed regardless */
     }
     try {
+      // Chat isolation: the next user on this device inherits no chats,
+      // notes, conversation map, wizard answers, or field overrides.
+      clearChatLocalData(localStorage, owner);
       localStorage.removeItem('blinkfarms_auth_user');
     } catch {
       /* ignore */

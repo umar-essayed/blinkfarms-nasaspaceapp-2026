@@ -5,16 +5,44 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import { GlobeIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
+import { GlobeIcon, LeafIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import ToolExecutionBadge from '@/components/ToolExecutionBadge';
 import { DEMO_FIELDS,
   calculatePolygonAreaFeddan,
+  polygonCentroid,
+  type LatLon,
 } from '@/lib/fieldPresets';
-import { readAuthProfile } from '@/lib/flow';
+import {
+  fieldCropLabel,
+  parseFieldCrop,
+  readAuthProfile,
+  readCustomField,
+  readFieldOwner,
+  readSelectedPresetId,
+  saveCustomField,
+  selectSampleField,
+} from '@/lib/flow';
 import { PageLoading } from '@/components/AppNav';
-import { csrfHeaders } from '@/lib/accountClient';
+import { accountApi, csrfHeaders, type AccountField } from '@/lib/accountClient';
+import {
+  CHAT_LEGACY_KEYS,
+  NO_FIELD,
+  accountFieldKey,
+  chatStorageKeys,
+  customFieldKey,
+  notesForField,
+  ownerScopeKey,
+  parseFieldSnapshot,
+  parseMemoryNotes,
+  readScopedClaimingLegacy,
+  sampleFieldKey,
+  sessionForField,
+  shouldSendOnEnter,
+  type FieldSnapshot,
+  type MemoryNote,
+} from '@/lib/chatScope';
 
 // Read a Supabase session token if one exists locally (sent as Bearer so the
 // server can verify it when Supabase auth is configured). Never logged.
@@ -36,19 +64,69 @@ function authHeaders(): Record<string, string> {
   // server-side per owner; the Supabase Bearer is only a legacy extra.
   return { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...csrfHeaders() };
 }
-// Map local session id -> server conversation id (owner-scoped in the DB).
-function serverConversationId(localId: string): string | null {
+// Map local session id -> server conversation id. Scoped to the signed-in
+// owner locally (the DB enforces ownership too): a leftover map from the
+// previous user on this device must never attach their conversation.
+function serverConversationId(owner: string | null, localId: string): string | null {
+  if (!owner) return null;
   try {
-    const map = JSON.parse(localStorage.getItem('blinkfarms_server_conversations') || '{}');
+    const raw = readScopedClaimingLegacy(
+      localStorage,
+      chatStorageKeys(owner).serverConversations,
+      CHAT_LEGACY_KEYS.serverConversations
+    );
+    const map = JSON.parse(raw || '{}');
     return typeof map[localId] === 'string' ? map[localId] : null;
   } catch { return null; }
 }
-function rememberServerConversation(localId: string, serverId: string) {
+function rememberServerConversation(owner: string | null, localId: string, serverId: string) {
+  if (!owner) return;
   try {
-    const map = JSON.parse(localStorage.getItem('blinkfarms_server_conversations') || '{}');
+    const key = chatStorageKeys(owner).serverConversations;
+    const map = JSON.parse(localStorage.getItem(key) || '{}');
     map[localId] = serverId;
-    localStorage.setItem('blinkfarms_server_conversations', JSON.stringify(map));
+    localStorage.setItem(key, JSON.stringify(map));
   } catch {}
+}
+
+interface FieldOption {
+  snapshot: FieldSnapshot;
+  polygon: LatLon[] | null;
+}
+
+function wizardFacts(wizard: unknown): FieldSnapshot['wizard'] {
+  if (!wizard || typeof wizard !== 'object') return null;
+  const w = wizard as Record<string, unknown>;
+  const pick = (k: string) => (typeof w[k] === 'string' && w[k] ? (w[k] as string) : undefined);
+  const facts = {
+    previousCrop: pick('previousCrop'),
+    soilType: pick('soilType'),
+    irrigationType: pick('irrigationType'),
+    subsoilIssue: pick('subsoilIssue'),
+  };
+  return Object.values(facts).some(Boolean) ? facts : null;
+}
+
+function accountFieldOption(field: AccountField): FieldOption {
+  const polygon =
+    Array.isArray(field.polygon) && field.polygon.length >= 3 ? (field.polygon as LatLon[]) : null;
+  const centre = polygon ? polygonCentroid(polygon) : null;
+  const { cropId, plantingDate } = parseFieldCrop(field.wizard);
+  return {
+    polygon,
+    snapshot: {
+      key: accountFieldKey(field.id),
+      source: 'account',
+      name: field.name || null,
+      areaFeddan: field.areaFeddan ?? (polygon ? Number(calculatePolygonAreaFeddan(polygon).toFixed(2)) : null),
+      lat: centre ? centre[0] : Number.isFinite(field.latitude) ? field.latitude : null,
+      lon: centre ? centre[1] : Number.isFinite(field.longitude) ? field.longitude : null,
+      cropId,
+      plantingDate,
+      accountFieldId: field.id,
+      wizard: wizardFacts(field.wizard),
+    },
+  };
 }
 
 export interface ChatSession {
@@ -57,20 +135,27 @@ export interface ChatSession {
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
+  /** Field this conversation belongs to; context/history never cross fields. */
+  fieldKey: string;
+  field: FieldSnapshot;
 }
 
 export default function DedicatedChatPage() {
   const router = useRouter();
   const [lang, setLang] = useState<Language>('ar');
   const [bootReady, setBootReady] = useState(false);
-  const [lastFailed, setLastFailed] = useState<string | null>(null);
-  const [fieldSource, setFieldSource] = useState<'custom' | 'sample' | 'none'>('none');
+  const [lastFailed, setLastFailed] = useState<{ sessionId: string; text: string } | null>(null);
+  const [owner, setOwner] = useState<string | null>(null);
+  const ownerRef = useRef<string | null>(null);
+  const [field, setField] = useState<FieldSnapshot>(NO_FIELD);
+  const [fieldOptions, setFieldOptions] = useState<FieldOption[]>([]);
+  const [fieldsError, setFieldsError] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false); // Start collapsed so user sees active chat immediately
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [inputText, setInputText] = useState('');
-  const [isChatLoading, setIsChatLoading] = useState(false);
-  const [centralMemory, setCentralMemory] = useState<string[]>([]);
+  const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
+  const [centralMemory, setCentralMemory] = useState<MemoryNote[]>([]);
   const [isVoiceOverlayOpen, setIsVoiceOverlayOpen] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [isDictating, setIsDictating] = useState(false);
@@ -131,10 +216,12 @@ export default function DedicatedChatPage() {
             body: formData,
           });
           const data = await res.json().catch(() => ({}));
-      if (data.conversationId) rememberServerConversation(activeSession.id, data.conversationId);
           if (!res.ok) {
+            // Honest 503 (no Whisper key): short, no invented transcript.
             setDictationError(
-              data.error || (lang === 'ar' ? 'فشل تفريغ الصوت، حاول مرة أخرى.' : 'Transcription failed, try again.')
+              data.code === 'transcription_not_available'
+                ? lang === 'ar' ? 'الصوت غير متاح — اكتب سؤالك.' : 'Voice unavailable — type instead.'
+                : lang === 'ar' ? 'فشل تفريغ الصوت، حاول مرة أخرى.' : 'Transcription failed, try again.'
             );
             return;
           }
@@ -175,30 +262,48 @@ export default function DedicatedChatPage() {
     };
   }, []);
 
-  // Field context: only values actually stored by the app (preset/custom
-  // polygon, wizard answers, field-memory overrides). Anything not stored
-  // stays null and is sent as unavailable — never a planted default.
-  const [farmerName, setFarmerName] = useState('');
-  const [fieldName, setFieldName] = useState<string | null>(null);
-  const [areaFeddan, setAreaFeddan] = useState<number | null>(null);
-  const [fieldCoords, setFieldCoords] = useState<{ lat: number; lon: number } | null>(null);
+  // Field context comes from the active session's bound snapshot (name,
+  // crop, planting date, coords as entered/stored for THAT field) plus —
+  // for the device-drawn field only — the wizard answers and field-memory
+  // overrides stored on this device. Anything not stored stays omitted
+  // (= unavailable to the model and tools), never a planted default.
   const [wizardData, setWizardData] = useState<any>(null);
   const [fieldMemoryOverrides, setFieldMemoryOverrides] = useState<any>(null);
+  const sessionsRef = useRef<ChatSession[]>([]);
+  sessionsRef.current = sessions;
+  const promptHandledRef = useRef(false);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
 
-  const buildFieldContext = () => {
+  const persistSessions = (next: ChatSession[]) => {
+    const o = ownerRef.current;
+    if (!o) return; // no owner identity: in-memory only, never a shared key
+    try {
+      localStorage.setItem(chatStorageKeys(o).sessions, JSON.stringify(next));
+    } catch {}
+  };
+
+  const buildFieldContext = (snap: FieldSnapshot = field) => {
     const ctx: Record<string, any> = {};
-    if (fieldName) ctx.fieldName = fieldName;
-    if (areaFeddan !== null) ctx.areaFeddan = areaFeddan;
-    if (fieldCoords) { ctx.lat = fieldCoords.lat; ctx.lon = fieldCoords.lon; }
-    if (wizardData) {
-      if (wizardData.previousCrop) ctx.previousCrop = wizardData.previousCrop;
-      if (wizardData.soilType) ctx.soilType = wizardData.soilType;
-      if (wizardData.irrigationType) ctx.irrigationType = wizardData.irrigationType;
-      if (wizardData.subsoilIssue === 'hardpan') ctx.hardpanDetected = true;
-      else if (wizardData.subsoilIssue) ctx.hardpanDetected = false;
-      if (wizardData.subsoilIssue === 'salinity') ctx.salinityRiskLevel = 'moderate';
+    if (snap.source === 'none') return ctx;
+    if (snap.name) ctx.fieldName = snap.name;
+    if (snap.areaFeddan !== null) ctx.areaFeddan = snap.areaFeddan;
+    if (snap.lat !== null && snap.lon !== null) { ctx.lat = snap.lat; ctx.lon = snap.lon; }
+    if (snap.cropId) ctx.currentCropId = snap.cropId;
+    if (snap.plantingDate) ctx.plantingDate = snap.plantingDate;
+    if (snap.accountFieldId) ctx.fieldId = snap.accountFieldId;
+    // Wizard facts: the account field's own blob, or device answers for the
+    // device/sample field. Never another field's answers.
+    const facts = snap.wizard ?? (snap.source !== 'account' ? wizardData : null);
+    if (facts) {
+      if (facts.previousCrop) ctx.previousCrop = facts.previousCrop;
+      if (facts.soilType) ctx.soilType = facts.soilType;
+      if (facts.irrigationType) ctx.irrigationType = facts.irrigationType;
+      if (facts.subsoilIssue === 'hardpan') ctx.hardpanDetected = true;
+      else if (facts.subsoilIssue) ctx.hardpanDetected = false;
+      if (facts.subsoilIssue === 'salinity') ctx.salinityRiskLevel = 'moderate';
     }
-    if (fieldMemoryOverrides && typeof fieldMemoryOverrides === 'object') {
+    // Overrides describe the device-drawn field only.
+    if (snap.source === 'custom' && fieldMemoryOverrides && typeof fieldMemoryOverrides === 'object') {
       ctx.fieldMemory = fieldMemoryOverrides;
       if (typeof fieldMemoryOverrides.salinityRiskLevel === 'string') {
         ctx.salinityRiskLevel = fieldMemoryOverrides.salinityRiskLevel;
@@ -207,162 +312,293 @@ export default function DedicatedChatPage() {
         ctx.hardpanDetected = fieldMemoryOverrides.hardpanDetected;
       }
     }
-    // No weather/anomaly/irrigation values are stored for this page, so they
-    // are deliberately omitted (= unavailable to the model and tools).
     return ctx;
   };
 
-  // Initialize and load sessions & central memory from LocalStorage
+  // The field currently selected on this device, as a snapshot. A device
+  // field tagged to a different owner is ignored entirely (hand-over leak).
+  const deviceFieldSnapshot = (ownerKey: string | null, effectiveLang: Language): FieldOption => {
+    const selected = readSelectedPresetId();
+    if (selected && selected !== 'custom') {
+      const preset = DEMO_FIELDS.find((f) => f.id === selected);
+      if (preset) {
+        return {
+          polygon: preset.polygonBoundary as LatLon[],
+          snapshot: {
+            key: sampleFieldKey(preset.id),
+            source: 'sample',
+            name: effectiveLang === 'en' ? preset.nameEn : preset.nameAr,
+            areaFeddan: Number(calculatePolygonAreaFeddan(preset.polygonBoundary).toFixed(2)),
+            lat: Array.isArray(preset.coordinates) ? preset.coordinates[0] : null,
+            lon: Array.isArray(preset.coordinates) ? preset.coordinates[1] : null,
+            // Sample assumed crop is labelled sample data; no planting date.
+            cropId: preset.assumedCropId || null,
+            plantingDate: null,
+            accountFieldId: null,
+            wizard: null,
+          },
+        };
+      }
+    }
+    if (selected === 'custom') {
+      const tag = readFieldOwner();
+      if (tag && ownerKey && tag !== ownerKey) return { snapshot: NO_FIELD, polygon: null };
+      const stored = readCustomField();
+      if (stored.kind === 'ok') {
+        const centre = polygonCentroid(stored.field.polygon);
+        return {
+          polygon: stored.field.polygon,
+          snapshot: {
+            key: customFieldKey(stored.field.name, stored.field.polygon),
+            source: 'custom',
+            name: stored.field.name,
+            areaFeddan: stored.field.storedAreaFeddan ??
+              Number(calculatePolygonAreaFeddan(stored.field.polygon).toFixed(2)),
+            lat: centre ? centre[0] : null,
+            lon: centre ? centre[1] : null,
+            cropId: stored.field.cropId,
+            plantingDate: stored.field.plantingDate,
+            accountFieldId: null,
+            wizard: null,
+          },
+        };
+      }
+    }
+    return { snapshot: NO_FIELD, polygon: null };
+  };
+
+  const makeSession = (snap: FieldSnapshot, currentLang: Language): ChatSession => ({
+    id: `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    title: currentLang === 'ar' ? 'محادثة جديدة' : 'New chat',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    messages: [{
+      id: `welcome_${Date.now()}`,
+      sender: 'assistant',
+      content: currentLang === 'ar' ? 'أهلاً بك! كيف أساعدك اليوم؟' : 'Welcome! How can I help today?',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    }],
+    fieldKey: snap.key,
+    field: snap,
+  });
+
+  // Initialize: owner-scoped sessions/notes, field-bound context.
   useEffect(() => {
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
       setIsSidebarOpen(true);
     }
-
     const savedLang = localStorage.getItem('blinkfarms_lang');
     const effectiveLang: Language = savedLang === 'en' ? 'en' : 'ar';
     setLang(effectiveLang);
     document.documentElement.lang = effectiveLang;
     document.documentElement.dir = effectiveLang === 'ar' ? 'rtl' : 'ltr';
-    if (!readAuthProfile()) {
+    const profile = readAuthProfile();
+    if (!profile) {
       router.replace('/login?next=%2Fchat');
       return;
     }
+    const ownerKey = ownerScopeKey(profile);
+    ownerRef.current = ownerKey;
+    setOwner(ownerKey);
     setBootReady(true);
 
-    // Local notes (localStorage only — not server/Field Memory)
-    const savedCentralMem = localStorage.getItem('blinkfarms_central_memory');
-    if (savedCentralMem) {
+    if (ownerKey) {
+      const keys = chatStorageKeys(ownerKey);
+      setCentralMemory(parseMemoryNotes(
+        readScopedClaimingLegacy(localStorage, keys.centralMemory, CHAT_LEGACY_KEYS.centralMemory)
+      ));
       try {
-        const parsed = JSON.parse(savedCentralMem);
-        if (Array.isArray(parsed)) setCentralMemory(parsed.filter((x) => typeof x === 'string').slice(0, 20));
+        const decisions = JSON.parse(
+          readScopedClaimingLegacy(localStorage, keys.decisions, CHAT_LEGACY_KEYS.decisions) || '{}'
+        );
+        if (decisions && typeof decisions === 'object') setMemoryDecisions(decisions);
       } catch {}
     }
-    try {
-      const decisions = JSON.parse(localStorage.getItem('blinkfarms_memory_decisions') || '{}');
-      if (decisions && typeof decisions === 'object') setMemoryDecisions(decisions);
-    } catch {}
     try {
       const overrides = JSON.parse(localStorage.getItem('blinkfarms_field_memory_overrides') || 'null');
       if (overrides && typeof overrides === 'object') setFieldMemoryOverrides(overrides);
     } catch {}
+    try {
+      const w = JSON.parse(localStorage.getItem('blinkfarms_wizard_answers') || 'null');
+      if (w && typeof w === 'object') setWizardData(w);
+    } catch {}
 
-    // Read logged in user
-    const savedUser = localStorage.getItem('blinkfarms_auth_user');
-    if (savedUser) {
-      try {
-        const u = JSON.parse(savedUser);
-        if (u.name) setFarmerName(u.name.split(' ')[0]);
-      } catch {}
-    }
+    const device = deviceFieldSnapshot(ownerKey, effectiveLang);
+    setField(device.snapshot);
+    setFieldOptions(device.snapshot.source === 'none' ? [] : [device]);
 
-    // Read Wizard answers
-    const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
-    if (savedWizard) {
+    // Load this owner's sessions; legacy unbound sessions bind to the field
+    // selected now (they predate field binding — documented best effort).
+    let loaded: ChatSession[] = [];
+    if (ownerKey) {
       try {
-        const w = JSON.parse(savedWizard);
-        setWizardData(w);
-        if (Number.isFinite(w.areaFeddan) && w.areaFeddan > 0) setAreaFeddan(w.areaFeddan);
-      } catch {}
-    }
-
-    // Selected field: preset (with its real stored coordinates) or the
-    // user's custom polygon (centroid). No selection => no field context.
-    const savedPresetId = localStorage.getItem('blinkfarms_selected_preset');
-    if (savedPresetId && savedPresetId !== 'custom') {
-      setFieldSource('sample');
-      const p = DEMO_FIELDS.find(f => f.id === savedPresetId);
-      if (p) {
-        setFieldName(savedLang === 'en' ? p.nameEn : p.nameAr);
-        setAreaFeddan(Number(calculatePolygonAreaFeddan(p.polygonBoundary).toFixed(2)));
-        if (Array.isArray(p.coordinates)) setFieldCoords({ lat: p.coordinates[0], lon: p.coordinates[1] });
-      }
-    } else if (savedPresetId === 'custom') {
-      setFieldSource('custom');
-      const savedCustomName = localStorage.getItem('blinkfarms_custom_name');
-      if (savedCustomName) setFieldName(savedCustomName);
-      const savedArea = localStorage.getItem('blinkfarms_custom_area');
-      if (savedArea && Number.isFinite(Number(savedArea)) && Number(savedArea) > 0) setAreaFeddan(Number(savedArea));
-      try {
-        const poly = JSON.parse(localStorage.getItem('blinkfarms_custom_polygon') || 'null');
-        if (Array.isArray(poly) && poly.length >= 3) {
-          const lat = poly.reduce((acc: number, pt: any) => acc + Number(pt[0]), 0) / poly.length;
-          const lon = poly.reduce((acc: number, pt: any) => acc + Number(pt[1]), 0) / poly.length;
-          if (Number.isFinite(lat) && Number.isFinite(lon)) setFieldCoords({ lat, lon });
+        const raw = readScopedClaimingLegacy(
+          localStorage, chatStorageKeys(ownerKey).sessions, CHAT_LEGACY_KEYS.sessions
+        );
+        const parsed = JSON.parse(raw || '[]');
+        if (Array.isArray(parsed)) {
+          loaded = parsed
+            .filter((x) => x && typeof x.id === 'string' && Array.isArray(x.messages))
+            .map((x) => ({
+              ...x,
+              messages: x.messages.filter((m: ChatMessage) => {
+                const text = (m.content || '').trim().toLowerCase();
+                return text !== 'موسيقى' && text !== '[موسيقى]' && text !== 'music' && text !== '[music]' && text.length > 0;
+              }),
+              fieldKey: typeof x.fieldKey === 'string' && x.fieldKey ? x.fieldKey : device.snapshot.key,
+              field: x.field ? parseFieldSnapshot(x.field) : device.snapshot,
+            }));
         }
       } catch {}
     }
+    if (device.snapshot.source !== 'none') {
+      loaded = loaded.map((x) =>
+        x.fieldKey === device.snapshot.key ? { ...x, field: device.snapshot } : x
+      );
+    }
+    if (loaded.length === 0) loaded = [makeSession(device.snapshot, effectiveLang)];
+    setSessions(loaded);
+    persistSessions(loaded);
+    const initial = sessionForField(loaded, device.snapshot.key) || loaded[0];
+    setActiveSessionId(initial.id);
+    if (initial.fieldKey !== device.snapshot.key) setField(initial.field);
 
-    // Load or create initial chat session
-    const savedSessions = localStorage.getItem('blinkfarms_chat_sessions_v2');
-    if (savedSessions) {
-      try {
-        const parsed: ChatSession[] = JSON.parse(savedSessions);
-        if (parsed.length > 0) {
-          const cleaned = parsed.map((s) => ({
-            ...s,
-            messages: s.messages.filter((m) => {
-              const text = (m.content || '').trim().toLowerCase();
-              return text !== 'موسيقى' && text !== '[موسيقى]' && text !== 'music' && text !== '[music]' && text.length > 0;
-            }),
-          }));
-          setSessions(cleaned);
-          setActiveSessionId(cleaned[0].id);
+    // Account fields for the switcher (owner-scoped server-side). Failure is
+    // shown as a short note; the device field keeps working offline.
+    accountApi.listFields()
+      .then(({ status, data }) => {
+        if (status !== 200 || !Array.isArray(data.fields)) {
+          if (status !== 401) setFieldsError(true);
           return;
         }
-      } catch (e) {
-        console.error('Failed to parse sessions', e);
-      }
-    }
-
-    // Create default initial session if none exists
-    createNewSession(effectiveLang);
+        const options = data.fields.map(accountFieldOption);
+        // Device copy of an account field upgrades to that account identity;
+        // its sessions rebind so history stays with the same real field.
+        const match = device.polygon
+          ? options.find((o) => o.polygon && JSON.stringify(o.polygon) === JSON.stringify(device.polygon))
+          : undefined;
+        setFieldOptions(() => {
+          const rest = device.snapshot.source !== 'none' && !match ? [device] : [];
+          return [...options, ...rest];
+        });
+        if (match && device.snapshot.key !== match.snapshot.key) {
+          setField((prev) => (prev.key === device.snapshot.key ? match.snapshot : prev));
+          setSessions((prev) => {
+            const next = prev.map((x) =>
+              x.fieldKey === device.snapshot.key
+                ? { ...x, fieldKey: match.snapshot.key, field: match.snapshot }
+                : x
+            );
+            persistSessions(next);
+            return next;
+          });
+        } else if (match) {
+          setField(match.snapshot);
+        }
+      })
+      .catch(() => setFieldsError(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Handle auto-injected prompt from rotation planner or external links
+  // Auto-injected prompt (?prompt=): handled exactly once, then stripped
+  // from the URL so switching sessions/fields can never resend it.
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || promptHandledRef.current || !activeSessionId) return;
     const urlParams = new URLSearchParams(window.location.search);
     const incomingPrompt = urlParams.get('prompt');
-    if (incomingPrompt && incomingPrompt.trim() && activeSession) {
-      setInputText(incomingPrompt);
-      const timer = setTimeout(() => {
-        handleSendMessage(incomingPrompt);
-      }, 600);
-      return () => clearTimeout(timer);
-    }
+    if (!incomingPrompt || !incomingPrompt.trim()) return;
+    promptHandledRef.current = true;
+    urlParams.delete('prompt');
+    const qs = urlParams.toString();
+    window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
+    const timer = setTimeout(() => { void handleSendMessage(incomingPrompt); }, 600);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessionId]);
 
-  const createNewSession = (currentLang: Language = lang) => {
-    const newId = `session_${Date.now()}`;
-    const welcomeMsg: ChatMessage = {
-      id: `welcome_${Date.now()}`,
-      sender: 'assistant',
-      content: currentLang === 'ar' ? 'أهلاً بك! كيف أساعدك اليوم؟' : 'Welcome! How can I help today?',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    const newSession: ChatSession = {
-      id: newId,
-      title: currentLang === 'ar' ? 'محادثة جديدة' : 'New chat',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      messages: [welcomeMsg],
-    };
-
+  const createNewSession = (currentLang: Language = lang, snap: FieldSnapshot = field) => {
+    const newSession = makeSession(snap, currentLang);
     setSessions((prev) => {
-      const updated = [newSession, ...prev];
-      localStorage.setItem('blinkfarms_chat_sessions_v2', JSON.stringify(updated));
-      return updated;
+      const next = [newSession, ...prev];
+      persistSessions(next);
+      return next;
     });
-    setActiveSessionId(newId);
+    setActiveSessionId(newSession.id);
+    return newSession;
+  };
+
+  // Switch the chat to another field: context, history, notes, and the
+  // server conversation all follow the field-bound session. The device
+  // copy is synced the same way the fields page does it.
+  const switchField = (option: FieldOption) => {
+    const snap = option.snapshot;
+    if (snap.key === field.key) return;
+    if ((snap.source === 'account' || snap.source === 'custom') && option.polygon) {
+      saveCustomField({
+        name: snap.name || (lang === 'ar' ? 'حقلّي' : 'My field'),
+        polygon: option.polygon,
+        areaFeddan: snap.areaFeddan ?? calculatePolygonAreaFeddan(option.polygon),
+        cropId: snap.cropId,
+        plantingDate: snap.plantingDate,
+      });
+    } else if (snap.source === 'sample') {
+      selectSampleField(snap.key.replace(/^sample:/, ''));
+    }
+    setField(snap);
+    setInputText('');
+    setLastFailed(null);
+    setDictationError(null);
+    const existing = sessionForField(sessionsRef.current, snap.key);
+    if (existing) {
+      // Refresh the snapshot with the field's current crop/date.
+      setSessions((prev) => {
+        const next = prev.map((x) => (x.id === existing.id ? { ...x, field: snap } : x));
+        persistSessions(next);
+        return next;
+      });
+      setActiveSessionId(existing.id);
+    } else {
+      createNewSession(lang, snap);
+    }
+  };
+
+  const selectSession = (session: ChatSession) => {
+    if (session.fieldKey !== field.key) {
+      const option = fieldOptions.find((o) => o.snapshot.key === session.fieldKey);
+      if (option) {
+        switchField(option);
+        // The clicked session wins over switchField's most-recent pick, and
+        // its snapshot refreshes to the field's current crop/date.
+        setSessions((prev) => {
+          const next = prev.map((x) =>
+            x.id === session.id ? { ...x, field: option.snapshot } : x
+          );
+          persistSessions(next);
+          return next;
+        });
+      } else {
+        setField(session.field);
+      }
+    }
+    setActiveSessionId(session.id);
+    if (window.innerWidth < 768) setIsSidebarOpen(false);
   };
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
+  const isChatLoading = loadingSessionId !== null && loadingSessionId === activeSession?.id;
 
   // Auto scroll to bottom
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeSession?.messages, isChatLoading]);
+
+  // Composer grows with Shift+Enter lines, capped (then it scrolls).
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [inputText]);
 
   const toggleLang = () => {
     const nextLang = lang === 'ar' ? 'en' : 'ar';
@@ -371,22 +607,24 @@ export default function DedicatedChatPage() {
     document.documentElement.lang = nextLang;
     document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
 
-    const savedPresetId = localStorage.getItem('blinkfarms_selected_preset');
-    if (savedPresetId && savedPresetId !== 'custom') {
-      const p = DEMO_FIELDS.find(f => f.id === savedPresetId);
-      if (p) setFieldName(nextLang === 'en' ? p.nameEn : p.nameAr);
+    if (field.source === 'sample') {
+      const preset = DEMO_FIELDS.find((f) => sampleFieldKey(f.id) === field.key);
+      if (preset) {
+        setField((prev) => ({ ...prev, name: nextLang === 'en' ? preset.nameEn : preset.nameAr }));
+      }
     }
   };
 
   const handleDeleteSession = (sessionIdToDelete: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    const updated = sessions.filter((s) => s.id !== sessionIdToDelete);
-    setSessions(updated);
-    localStorage.setItem('blinkfarms_chat_sessions_v2', JSON.stringify(updated));
-
+    const remaining = sessionsRef.current.filter((x) => x.id !== sessionIdToDelete);
+    setSessions(remaining);
+    persistSessions(remaining);
     if (activeSessionId === sessionIdToDelete) {
-      if (updated.length > 0) {
-        setActiveSessionId(updated[0].id);
+      const next = sessionForField(remaining, field.key) || remaining[0];
+      if (next) {
+        setActiveSessionId(next.id);
+        if (next.fieldKey !== field.key) setField(next.field);
       } else {
         createNewSession();
       }
@@ -409,37 +647,29 @@ export default function DedicatedChatPage() {
         ];
 
   const handleVoiceNewMessage = (userText: string, assistantReply: string) => {
-    if (!activeSession) return;
-
-    const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
-      sender: 'user',
-      content: userText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    const botMsg: ChatMessage = {
-      id: `bot_${Date.now() + 1}`,
-      sender: 'assistant',
-      content: assistantReply,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    let newTitle = activeSession.title;
-    if (activeSession.messages.length <= 1) {
-      newTitle = userText.length > 28 ? userText.substring(0, 28) + '...' : userText;
-    }
-
-    const updatedSession: ChatSession = {
-      ...activeSession,
-      title: newTitle,
-      updatedAt: new Date().toISOString(),
-      messages: [...activeSession.messages, userMsg, botMsg],
-    };
-
-    const newSessionsList = sessions.map((s) => (s.id === activeSession.id ? updatedSession : s));
-    setSessions(newSessionsList);
-    localStorage.setItem('blinkfarms_chat_sessions_v2', JSON.stringify(newSessionsList));
+    const sessionId = activeSession?.id;
+    if (!sessionId) return;
+    const stamp = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setSessions((prev) => {
+      const next = prev.map((x) => {
+        if (x.id !== sessionId) return x;
+        const title = x.messages.length <= 1
+          ? (userText.length > 28 ? userText.substring(0, 28) + '...' : userText)
+          : x.title;
+        return {
+          ...x,
+          title,
+          updatedAt: new Date().toISOString(),
+          messages: [
+            ...x.messages,
+            { id: `u_${Date.now()}`, sender: 'user' as const, content: userText, timestamp: stamp() },
+            { id: `bot_${Date.now() + 1}`, sender: 'assistant' as const, content: assistantReply, timestamp: stamp() },
+          ],
+        };
+      });
+      persistSessions(next);
+      return next;
+    });
   };
 
   const handleSpeakMessage = (msgId: string, text: string) => {
@@ -513,36 +743,37 @@ export default function DedicatedChatPage() {
     }
   };
 
-  const handleSendMessage = async (textToSend?: string) => {
-    const q = textToSend || inputText;
-    if (!q.trim() || isChatLoading || !activeSession) return;
-
+  const handleSendMessage = async (textToSend?: string, opts?: { appendUser?: boolean }) => {
+    const q = (textToSend ?? inputText).trim();
+    const session = activeSession;
+    if (!q || !session || loadingSessionId === session.id) return;
+    // Capture session + field now: switching field/session mid-flight must
+    // not move this turn's context, history, or reply to another field.
+    const sessionId = session.id;
+    const snap = session.field;
+    const appendUser = opts?.appendUser !== false;
     const userMsg: ChatMessage = {
       id: `u_${Date.now()}`,
       sender: 'user',
       content: q,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
-
-    // Update active session locally
-    const currentMessages = [...activeSession.messages, userMsg];
-    let newTitle = activeSession.title;
-    if (activeSession.messages.length <= 1) {
-      newTitle = q.length > 28 ? q.substring(0, 28) + '...' : q;
+    const currentMessages = appendUser ? [...session.messages, userMsg] : session.messages;
+    if (appendUser) {
+      setSessions((prev) => {
+        const next = prev.map((x) => x.id === sessionId ? {
+          ...x,
+          title: x.messages.length <= 1 ? (q.length > 28 ? q.substring(0, 28) + '...' : q) : x.title,
+          updatedAt: new Date().toISOString(),
+          messages: currentMessages,
+        } : x);
+        persistSessions(next);
+        return next;
+      });
+      if (textToSend === undefined) setInputText('');
     }
-
-    const updatedSession: ChatSession = {
-      ...activeSession,
-      title: newTitle,
-      updatedAt: new Date().toISOString(),
-      messages: currentMessages,
-    };
-
-    const newSessionsList = sessions.map((s) => (s.id === activeSession.id ? updatedSession : s));
-    setSessions(newSessionsList);
-    localStorage.setItem('blinkfarms_chat_sessions_v2', JSON.stringify(newSessionsList));
-    setInputText('');
-    setIsChatLoading(true);
+    setLastFailed(null);
+    setLoadingSessionId(sessionId);
 
     const appendBotMessage = (content: string, extra: Partial<ChatMessage> = {}) => {
       const botMsg: ChatMessage = {
@@ -552,10 +783,15 @@ export default function DedicatedChatPage() {
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         ...extra,
       };
-      const finalizedSession = { ...updatedSession, messages: [...currentMessages, botMsg] };
-      const finalSessionsList = sessions.map((s) => (s.id === activeSession.id ? finalizedSession : s));
-      setSessions(finalSessionsList);
-      localStorage.setItem('blinkfarms_chat_sessions_v2', JSON.stringify(finalSessionsList));
+      setSessions((prev) => {
+        const next = prev.map((x) =>
+          x.id === sessionId
+            ? { ...x, updatedAt: new Date().toISOString(), messages: [...x.messages, botMsg] }
+            : x
+        );
+        persistSessions(next);
+        return next;
+      });
     };
 
     try {
@@ -564,36 +800,33 @@ export default function DedicatedChatPage() {
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           message: q,
-          conversationId: serverConversationId(activeSession.id),
+          conversationId: serverConversationId(ownerRef.current, sessionId),
+          fieldId: snap.accountFieldId,
           lang,
-          centralMemory,
+          // Only notes confirmed on THIS field travel with it.
+          centralMemory: notesForField(centralMemory, snap.key),
           history: currentMessages.map((m) => ({
             role: m.sender === 'assistant' ? 'assistant' : 'user',
             content: m.content || '',
           })),
-          context: buildFieldContext(),
+          context: buildFieldContext(snap),
         }),
       });
 
       const data = await res.json().catch(() => ({}));
-      if (data.conversationId) rememberServerConversation(activeSession.id, data.conversationId);
-      // A non-OK response (e.g. 503 model unavailable, 429, 401) is shown as
-      // an error — never rendered as a normal assistant reply, and no memory
-      // or tool results are harvested from it.
+      if (data.conversationId) rememberServerConversation(ownerRef.current, sessionId, data.conversationId);
+      // A non-OK response (e.g. 503, 429, 401) is shown as an error — never
+      // rendered as a normal assistant reply, and nothing is harvested.
       if (!res.ok || !data.reply) {
-        setLastFailed(q);
-        const detail = data.reply || data.error || '';
+        setLastFailed({ sessionId, text: q });
         appendBotMessage(
           lang === 'ar'
-            ? `تعذر الحصول على رد (خطأ ${res.status}). ${detail} حاول مرة أخرى بعد قليل.`
-            : `Could not get a reply (error ${res.status}). ${detail} Please try again shortly.`,
+            ? `تعذر الرد (خطأ ${res.status}). حاول تاني.`
+            : `No reply (error ${res.status}). Try again.`,
           { toolsUsed: Array.isArray(data.invokedTools) ? data.invokedTools : [] }
         );
         return;
       }
-
-      // Proposed memory facts: NOT saved automatically. They are attached to
-      // the message and saved to localStorage only if the user confirms.
       const learnedList: string[] = Array.isArray(data.learnedMemory)
         ? data.learnedMemory.filter((x: any) => typeof x === 'string').slice(0, 3)
         : [];
@@ -603,15 +836,15 @@ export default function DedicatedChatPage() {
         learnedMemory: learnedList,
       });
     } catch (err) {
-      setLastFailed(q);
+      setLastFailed({ sessionId, text: q });
       console.error('Chat error:', err);
       appendBotMessage(
         lang === 'ar'
-          ? 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.'
+          ? 'تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول تاني.'
           : 'Could not reach the server. Check your connection and try again.'
       );
     } finally {
-      setIsChatLoading(false);
+      setLoadingSessionId((prev) => (prev === sessionId ? null : prev));
     }
   };
 
@@ -620,14 +853,25 @@ export default function DedicatedChatPage() {
   const handleMemoryDecision = (item: string, decision: 'confirmed' | 'rejected') => {
     const nextDecisions = { ...memoryDecisions, [item]: decision };
     setMemoryDecisions(nextDecisions);
-    localStorage.setItem('blinkfarms_memory_decisions', JSON.stringify(nextDecisions));
+    if (ownerRef.current) {
+      try {
+        localStorage.setItem(chatStorageKeys(ownerRef.current).decisions, JSON.stringify(nextDecisions));
+      } catch {}
+    }
     if (decision === 'confirmed') {
-      let currentMem: string[] = [];
-      try { currentMem = JSON.parse(localStorage.getItem('blinkfarms_central_memory') || '[]'); } catch {}
-      if (!Array.isArray(currentMem)) currentMem = [];
-      if (!currentMem.includes(item)) currentMem = [...currentMem, item].slice(-20);
-      localStorage.setItem('blinkfarms_central_memory', JSON.stringify(currentMem));
-      setCentralMemory(currentMem);
+      // Tag the note with the field it was confirmed on; it is only ever
+      // sent with that field again.
+      setCentralMemory((prev) => {
+        const next = prev.some((n) => n.text === item)
+          ? prev
+          : [...prev, { text: item, fieldKey: field.key }].slice(-20);
+        if (ownerRef.current) {
+          try {
+            localStorage.setItem(chatStorageKeys(ownerRef.current).centralMemory, JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
     }
   };
 
@@ -705,10 +949,7 @@ export default function DedicatedChatPage() {
             {sessions.map((s) => (
               <div
                 key={s.id}
-                onClick={() => {
-                  setActiveSessionId(s.id);
-                  if (window.innerWidth < 768) setIsSidebarOpen(false);
-                }}
+                onClick={() => selectSession(s)}
                 className={`group flex items-center justify-between p-2.5 rounded-xl cursor-pointer text-xs font-semibold transition-all ${
                   activeSessionId === s.id
                     ? 'bg-[#EDE6D9] text-[#384536] border border-[#384536]/15 font-bold shadow-xs'
@@ -717,7 +958,15 @@ export default function DedicatedChatPage() {
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <MessageCircleIcon className="w-4 h-4 shrink-0" />
-                  <span className="truncate text-xs">{s.title}</span>
+                  <span className="min-w-0">
+                    <span className="truncate text-xs block">{s.title}</span>
+                    {s.field?.name && (
+                      <span className="truncate text-[10px] font-semibold text-[#7E907C] flex items-center gap-1">
+                        <LeafIcon className="w-3 h-3 shrink-0" />
+                        <bdi className="truncate">{s.field.name}</bdi>
+                      </span>
+                    )}
+                  </span>
                 </div>
 
                 <button
@@ -743,7 +992,9 @@ export default function DedicatedChatPage() {
                 {centralMemory.length > 0 && (
                   <button
                     onClick={() => {
-                      localStorage.removeItem('blinkfarms_central_memory');
+                      if (owner) {
+                        try { localStorage.removeItem(chatStorageKeys(owner).centralMemory); } catch {}
+                      }
                       setCentralMemory([]);
                     }}
                     title={lang === 'ar' ? 'مسح الذاكرة' : 'Clear Memory'}
@@ -762,7 +1013,7 @@ export default function DedicatedChatPage() {
                   centralMemory.map((mem, idx) => (
                     <div key={idx} className="text-[10px] text-[#384536] font-medium truncate flex items-center gap-1">
                       <span>•</span>
-                      <span>{mem}</span>
+                      <span className="truncate">{mem.text}</span>
                     </div>
                   ))
                 )}
@@ -802,15 +1053,46 @@ export default function DedicatedChatPage() {
                 <bdi className="text-sm font-black text-[#243023] block truncate">
                   {activeSession?.title || (lang === 'ar' ? 'المساعد' : 'Assistant')}
                 </bdi>
-                <span className="text-[10px] text-[#7E907C] font-semibold block truncate [unicode-bidi:isolate]">
-                  {fieldSource === 'sample'
-                    ? lang === 'ar' ? 'عينة · ' : 'Sample · '
-                    : fieldSource === 'custom'
-                      ? lang === 'ar' ? 'حقلّك · ' : 'Your field · '
-                      : ''}
-                  {fieldName
-                    ? `${fieldName}${areaFeddan !== null ? ` • ${Number(areaFeddan.toFixed(2))} ${lang === 'ar' ? 'فدان' : 'feddans'}` : ''}`
-                    : lang === 'ar' ? 'مفيش حقل مختار' : 'No field selected'}
+                <span className="text-[10px] text-[#7E907C] font-semibold flex items-center gap-1.5 min-w-0">
+                  <LeafIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  {fieldOptions.length > 1 ? (
+                    <select
+                      value={field.key}
+                      onChange={(e) => {
+                        const option = fieldOptions.find((o) => o.snapshot.key === e.target.value);
+                        if (option) switchField(option);
+                      }}
+                      aria-label={lang === 'ar' ? 'بدّل الحقل' : 'Switch field'}
+                      className="bg-transparent font-bold text-[#384536] max-w-[42vw] sm:max-w-[220px] truncate focus:outline-none cursor-pointer min-h-[28px]"
+                    >
+                      {fieldOptions.map((o) => (
+                        <option key={o.snapshot.key} value={o.snapshot.key}>
+                          {o.snapshot.source === 'sample'
+                            ? `${lang === 'ar' ? 'عينة' : 'Sample'} · ${o.snapshot.name ?? ''}`
+                            : o.snapshot.name ?? (lang === 'ar' ? 'حقلّي' : 'My field')}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <bdi className="truncate font-bold text-[#384536]">
+                      {field.source === 'none'
+                        ? lang === 'ar' ? 'مفيش حقل مختار' : 'No field selected'
+                        : `${field.source === 'sample' ? (lang === 'ar' ? 'عينة · ' : 'Sample · ') : ''}${field.name ?? ''}`}
+                    </bdi>
+                  )}
+                  <span className="truncate tabular-nums">
+                    {fieldCropLabel(field.cropId, lang === 'ar')}
+                    {field.plantingDate && (
+                      <> · <span dir="ltr" className="[unicode-bidi:isolate]">{field.plantingDate}</span></>
+                    )}
+                    {field.areaFeddan !== null && (
+                      <> · <span dir="ltr" className="[unicode-bidi:isolate]">{Number(field.areaFeddan.toFixed(2))}</span>{' '}
+                      {lang === 'ar' ? 'فدان' : 'feddans'}</>
+                    )}
+                    {fieldsError && (
+                      <> · {lang === 'ar' ? 'حقول الحساب غير متاحة' : 'account fields unavailable'}</>
+                    )}
+                  </span>
                 </span>
               </div>
             </div>
@@ -836,6 +1118,23 @@ export default function DedicatedChatPage() {
             </Link>
           </div>
         </header>
+
+        {(field.source === 'account' || field.source === 'custom') &&
+          (!field.cropId || !field.plantingDate) && (
+            <div className="shrink-0 px-3 sm:px-6 py-1.5 bg-[#EFDFC8]/60 border-b border-[#384536]/10 flex items-center gap-2 text-[11px] font-bold text-[#7A5A1E]">
+              <LeafIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {lang === 'ar' ? 'ناقص: ' : 'Missing: '}
+                {[
+                  !field.cropId ? (lang === 'ar' ? 'المحصول' : 'crop') : null,
+                  !field.plantingDate ? (lang === 'ar' ? 'تاريخ الزراعة' : 'planting date') : null,
+                ].filter(Boolean).join(' · ')}
+              </span>
+              <Link href="/fields" className="underline underline-offset-4 shrink-0 min-h-[28px] inline-flex items-center">
+                {lang === 'ar' ? 'أكمله' : 'Add'}
+              </Link>
+            </div>
+          )}
 
         {/* Messages List Area (Scrolling ONLY here) */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-8 space-y-3.5 lg:space-y-5 scrollbar-thin">
@@ -1012,16 +1311,18 @@ export default function DedicatedChatPage() {
 
         {/* Fixed Bottom Input Bar */}
         <div className="shrink-0 bg-[#FAF7F2] border-t border-[#384536]/15 p-3 sm:p-4 lg:p-5 shadow-lg z-20">
-          {lastFailed && !isChatLoading && (
+          {lastFailed && lastFailed.sessionId === activeSession?.id && !isChatLoading && (
             <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 text-sm font-bold text-[#A8382B] flex items-center justify-between gap-2 flex-wrap" role="alert">
               <span>{lang === 'ar' ? 'مفيش رد على آخر سؤال.' : 'No reply to your last question.'}</span>
               <button
                 type="button"
                 className="px-3 py-1.5 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] text-xs font-bold active:scale-95 transition-all"
                 onClick={() => {
-                  const q = lastFailed;
+                  const q = lastFailed.text;
                   setLastFailed(null);
-                  void handleSendMessage(q);
+                  // The question is already in the thread; retry must not
+                  // duplicate it in the history sent to the model.
+                  void handleSendMessage(q, { appendUser: false });
                 }}
               >
                 {lang === 'ar' ? 'حاول تاني' : 'Retry'}
@@ -1038,7 +1339,7 @@ export default function DedicatedChatPage() {
               e.preventDefault();
               handleSendMessage();
             }}
-            className="max-w-4xl lg:max-w-5xl mx-auto flex items-center gap-2 lg:gap-3"
+            className="max-w-4xl lg:max-w-5xl mx-auto flex items-end gap-2 lg:gap-3"
           >
             {/* 1. Push-to-talk voice button (batch, not live streaming) */}
             <button
@@ -1067,14 +1368,22 @@ export default function DedicatedChatPage() {
               {isDictating ? <StopIcon className="w-5 h-5" /> : <MicIcon className="w-5 h-5" />}
             </button>
 
-            {/* 3. Text Input Box */}
-            <input
-              type="text"
+            {/* 3. Composer: Enter sends, Shift+Enter adds a line. */}
+            <textarea
+              ref={composerRef}
+              rows={1}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (shouldSendOnEnter(e)) {
+                  e.preventDefault();
+                  void handleSendMessage();
+                }
+              }}
               placeholder={isDictating ? (lang === 'ar' ? 'بيسمعك…' : 'Listening…') : (lang === 'ar' ? 'اسأل عن حقلّك…' : 'Ask about your field…')}
+              aria-label={lang === 'ar' ? 'اكتب سؤالك' : 'Type your question'}
               disabled={isChatLoading}
-              className="flex-1 h-11 lg:h-12 px-4 lg:px-5 rounded-2xl bg-white text-xs sm:text-sm lg:text-base font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-2 focus:ring-[#384536] border border-[#384536]/15 shadow-sm min-w-0 disabled:opacity-60"
+              className="flex-1 min-h-11 lg:min-h-12 max-h-[120px] resize-none overflow-y-auto px-4 lg:px-5 py-2.5 lg:py-3 rounded-2xl bg-white text-xs sm:text-sm lg:text-base leading-relaxed font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-2 focus:ring-[#384536] border border-[#384536]/15 shadow-sm min-w-0 disabled:opacity-60"
             />
 
             {/* 4. Send Message Button */}
@@ -1096,8 +1405,14 @@ export default function DedicatedChatPage() {
         onClose={() => setIsVoiceOverlayOpen(false)}
         lang={lang}
         onNewMessage={handleVoiceNewMessage}
-        centralMemory={centralMemory}
-        farmContext={buildFieldContext()}
+        centralMemory={notesForField(centralMemory, activeSession?.fieldKey ?? field.key)}
+        farmContext={buildFieldContext(activeSession?.field ?? field)}
+        headers={authHeaders()}
+        conversationId={activeSession ? serverConversationId(owner, activeSession.id) : null}
+        fieldId={activeSession?.field.accountFieldId ?? field.accountFieldId}
+        onConversationId={(id) => {
+          if (activeSession) rememberServerConversation(owner, activeSession.id, id);
+        }}
       />
     </div>
   );

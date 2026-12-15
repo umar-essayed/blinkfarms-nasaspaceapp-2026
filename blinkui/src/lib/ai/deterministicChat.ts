@@ -322,6 +322,32 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
     lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
       ? ar ? 'متاحة' : 'available'
       : null);
+  const CROP_LABEL: Record<string, [string, string]> = {
+    wheat: ['قمح', 'Wheat'], maize: ['ذرة', 'Maize'], rice: ['أرز', 'Rice'],
+    clover_berseem: ['برسيم', 'Clover'], sugar_beet: ['بنجر سكر', 'Sugar beet'],
+    potato: ['بطاطس', 'Potato'], tomato: ['طماطم', 'Tomato'], onion: ['بصل', 'Onion'],
+    cotton: ['قطن', 'Cotton'], faba_bean: ['فول بلدي', 'Faba bean'],
+    barley: ['شعير', 'Barley'], sorghum: ['ذرة رفيعة', 'Sorghum'],
+    soybean: ['فول صويا', 'Soybean'], peanut: ['فول سوداني', 'Peanut'],
+    sunflower: ['عباد شمس', 'Sunflower'], garlic: ['ثوم', 'Garlic'],
+    cucumber: ['خيار', 'Cucumber'], pepper: ['فلفل', 'Pepper'],
+    eggplant: ['باذنجان', 'Eggplant'], watermelon: ['بطيخ', 'Watermelon'],
+    alfalfa: ['برسيم حجازي', 'Alfalfa'], sugarcane: ['قصب سكر', 'Sugarcane'],
+    citrus: ['موالح', 'Citrus'], olive: ['زيتون', 'Olive'],
+    date_palm: ['نخيل بلح', 'Date palm'], grape: ['عنب', 'Grape'],
+    mango: ['مانجو', 'Mango'], banana: ['موز', 'Banana'],
+  };
+  const cropId = str(ctx.currentCropId);
+  add('المحصول الحالي', 'Current crop',
+    cropId ? (CROP_LABEL[cropId]?.[ar ? 0 : 1] ?? cropId) : null);
+  const plantingDate = str(ctx.plantingDate);
+  const dap = plantingDate && /^\d{4}-\d{2}-\d{2}$/.test(plantingDate)
+    ? Math.floor((Date.now() - new Date(`${plantingDate}T00:00:00Z`).getTime()) / 86_400_000)
+    : null;
+  add('تاريخ الزراعة', 'Planting date',
+    plantingDate && dap !== null && dap >= 0
+      ? ar ? `${plantingDate} (منذ ${dap} يوم)` : `${plantingDate} (${dap} days ago)`
+      : null);
   add('المحصول السابق', 'Previous crop', str(ctx.previousCrop));
   add('نوع التربة', 'Soil type', str(ctx.soilType));
   add('مستوى الملوحة المسجل', 'Recorded salinity level', str(ctx.salinityRiskLevel));
@@ -863,6 +889,18 @@ export async function deterministicReply(opts: {
         // explain_crop, crop_trial, field_score, field_history, telemetry,
         // update_field (confirmed only — classifyIntents guarantees it).
         sections.push(await runTool(intent));
+        if (intent.kind === 'irrigation') {
+          // One-line clarification when crop/planting date were never
+          // entered: the dose cannot be crop-aware without them.
+          const missing: string[] = [];
+          if (!str(ctx.currentCropId)) missing.push(ar ? 'المحصول الحالي' : 'current crop');
+          if (!str(ctx.plantingDate)) missing.push(ar ? 'تاريخ الزراعة' : 'planting date');
+          if (missing.length) {
+            sections.push(ar
+              ? `ناقص من حقلّك: ${missing.join(' · ')} — أكمله من «حقولي» عشان الحساب يبقى على محصولك.`
+              : `Missing for your field: ${missing.join(' · ')} — add it in My fields so this is computed for your crop.`);
+          }
+        }
         break;
     }
   }
