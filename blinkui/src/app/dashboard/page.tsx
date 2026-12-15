@@ -29,7 +29,8 @@ import {
   type LiveUrgency,
 } from '@/lib/pythonBridgeClient';
 import { mapLiveDecision } from '@/lib/liveDecision';
-import { dirFor, t } from '@/lib/i18n';
+import { dirFor, fmtDisplayDate, t } from '@/lib/i18n';
+import { Alert } from '@/components/ui';
 import {
   fieldCropLabel,
   isFieldCropId,
@@ -1296,6 +1297,7 @@ export default function BlinkFarmsApp() {
 
       {/* Map first, full-bleed; everything below flows in one column. */}
       <main id="main" className="w-full min-w-0">
+        <h1 className="sr-only">{ar ? `حقلّك — ${displayFieldName}` : `Your field — ${displayFieldName}`}</h1>
         {activeTab === 'radar' && (
           <div className="animate-fadeIn">
             <FieldMap
@@ -1324,16 +1326,9 @@ export default function BlinkFarmsApp() {
 
             <div className="mx-auto w-full max-w-5xl space-y-5 px-4 pb-16 pt-5 sm:px-6">
               {fieldNotice && (
-                <p
-                  role={fieldNotice.kind === 'error' ? 'alert' : 'status'}
-                  className={`text-xs font-bold ${
-                    fieldNotice.kind === 'error'
-                      ? 'text-[#A8382B]'
-                      : 'text-[#2F6E3E]'
-                  }`}
-                >
+                <Alert tone={fieldNotice.kind === 'error' ? 'danger' : 'success'}>
                   {fieldNotice.text}
-                </p>
+                </Alert>
               )}
               {/* Setup still missing: one quiet line, no box. */}
               {!checklist.complete && !checklistDismissed && missingSetup.length > 0 && (
@@ -1345,7 +1340,7 @@ export default function BlinkFarmsApp() {
                       {i > 0 && ' · '}
                       <Link
                         href={item.href}
-                        className="font-black text-[#2F6E3E] underline underline-offset-4"
+                        className="inline-flex min-h-11 items-center px-1 font-black text-[#2F6E3E] underline underline-offset-4"
                       >
                         {setupLabel(item.id)}
                       </Link>
@@ -1353,7 +1348,7 @@ export default function BlinkFarmsApp() {
                   ))}
                   <button
                     type="button"
-                    className="ms-auto flex min-h-11 items-center font-black text-[#7E907C] underline underline-offset-4"
+                    className="ms-auto flex min-h-11 min-w-11 items-center justify-center px-2 font-black text-[#576855] underline underline-offset-4"
                     onClick={() => setChecklistDismissed(true)}
                   >
                     {ar ? 'إخفاء' : 'Hide'}
@@ -1381,7 +1376,7 @@ export default function BlinkFarmsApp() {
                 cropNote={
                   selectedPresetId === 'custom'
                     ? fieldCropLabel(customCrop.cropId, ar)
-                      ? `${fieldCropLabel(customCrop.cropId, ar)}${customCrop.plantingDate ? ` · ${customCrop.plantingDate}` : ''}`
+                      ? `${fieldCropLabel(customCrop.cropId, ar)}${customCrop.plantingDate ? ` · ${fmtDisplayDate(customCrop.plantingDate, lang) ?? customCrop.plantingDate}` : ''}`
                       : null
                     : activePreset
                       ? `${fieldCropLabel(activePreset.assumedCropId, ar) ?? ''} · ${ar ? 'افتراض عينة' : 'sample assumption'}`
@@ -1407,7 +1402,7 @@ export default function BlinkFarmsApp() {
 
               {selectedPresetId === 'custom' && !customCrop.cropId && telemetryStatus === 'ready' && (
                 <p className="text-xs font-bold text-[#576855]">
-                  <Link href="/fields" className="font-black text-[#2F6E3E] underline underline-offset-4">
+                  <Link href="/fields" className="inline-flex min-h-11 items-center px-1 font-black text-[#2F6E3E] underline underline-offset-4">
                     {ar ? 'أضف محصول الحقل وتاريخ الزراعة' : 'Add the field crop and planting date'}
                   </Link>{' '}
                   {ar ? 'عشان قرار الري واحتياج المحصول للمية يتحسبوا.' : 'so irrigation and crop water demand can be computed.'}

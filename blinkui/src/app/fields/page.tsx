@@ -32,6 +32,8 @@ import {
   readDeviceFieldState,
 } from '@/lib/fieldSync';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
+import { ErrorState, Toast } from '@/components/ui';
+import { fmtDisplayDate } from '@/lib/i18n';
 import { CheckIcon, LayersIcon, LeafIcon } from '@/components/Icons';
 
 // Sample labels in the data repeat «عينة / مفترض» in every field; the
@@ -106,19 +108,10 @@ export default function FieldsPage() {
 
   if (!ready) return <PageLoading lang={lang} />;
 
-  // Numeric date only, rendered inside a dir=ltr span — a locale month
-  // name inside RTL text is what scrambled dates in r3.
-  const fmtDate = (iso: string | null) => {
-    if (!iso) return null;
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime())
-      ? null
-      : d.toLocaleDateString('en-GB', {
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        });
-  };
+  // Arabic month name in the Arabic UI («3 نوفمبر 2026»), rendered in a
+  // <bdi> so RTL order stays correct (r13; the old en-GB numeric date
+  // read as a foreign format next to Arabic labels).
+  const fmtDate = (iso: string | null) => fmtDisplayDate(iso, lang);
 
   const openSample = (id: string) => {
     selectSampleField(id);
@@ -280,9 +273,20 @@ export default function FieldsPage() {
       ? calculatePolygonAreaFeddan(polygon)
       : f.areaFeddan;
   };
+  // The current field appears once: the drawn-field card above is its
+  // full copy (crop/date/edit/delete), so the account list below omits
+  // the mirrored record instead of repeating it (r13).
+  const currentAccountId =
+    custom.kind === 'ok' ? custom.field.accountFieldId : null;
+  const listFields = (accountFields ?? []).filter(
+    (f) => f.id !== currentAccountId
+  );
+  const currentAccountField = currentAccountId
+    ? accountFields?.find((f) => f.id === currentAccountId) ?? null
+    : null;
   // Plain derivation, not a hook: this sits after the ready-gate return.
   const visibleFields = (() => {
-    const list = [...(accountFields ?? [])];
+    const list = [...listFields];
     const q = query.trim().toLowerCase();
     const filtered = q
       ? list.filter((f) =>
@@ -322,12 +326,12 @@ export default function FieldsPage() {
         </div>
 
         {notice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-[#384536] px-4 py-3 text-[#FAF7F2] shadow-sm"
+          <Toast
+            onDismiss={() => setNotice(null)}
+            dismissLabel={ar ? 'اقفل الإشعار' : 'Dismiss notice'}
           >
-            <p className="text-xs font-bold min-w-0 flex-1"><bdi>{notice.msg}</bdi></p>
+            <span className="flex flex-wrap items-center gap-3">
+              <bdi>{notice.msg}</bdi>
             {notice.undo && (
               <button
                 type="button"
@@ -337,15 +341,8 @@ export default function FieldsPage() {
                 {ar ? 'تراجع' : 'Undo'}
               </button>
             )}
-            <button
-              type="button"
-              aria-label={ar ? 'اقفل الإشعار' : 'Dismiss notice'}
-              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-2xl text-[#FAF7F2] text-sm font-black active:scale-95 transition-all shrink-0"
-              onClick={() => setNotice(null)}
-            >
-              ×
-            </button>
-          </div>
+            </span>
+          </Toast>
         )}
 
         <section aria-labelledby="mine" className="mt-6">
@@ -364,12 +361,11 @@ export default function FieldsPage() {
           )}
 
           {custom.kind === 'corrupt' && (
-            <div className="mt-2 border-t border-[#384536]/10 pt-4" role="alert">
-              <p className="font-black text-lg text-[#A8382B]">{ar ? 'بيانات الحقل تالفة' : 'Field data is corrupt'}</p>
-              <p className="mt-1 text-xs font-bold text-[#576855]">
-                {ar ? 'مش هيتعرض ولا يتبني عليه أرقام.' : 'It will not be shown or used.'}
-              </p>
-              <div className="mt-4 flex gap-2 flex-wrap">
+            <ErrorState
+              className="mt-2"
+              title={ar ? 'بيانات الحقل تالفة' : 'Field data is corrupt'}
+              detail={ar ? 'مش هيتعرض ولا يتبني عليه أرقام.' : 'It will not be shown or used.'}
+              action={<>
                 <button
                   type="button"
                   className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
@@ -382,15 +378,21 @@ export default function FieldsPage() {
                   {ar ? 'امسحها' : 'Clear it'}
                 </button>
                 <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'ارسم من جديد' : 'Draw again'}</Link>
-              </div>
-            </div>
+              </>}
+            />
           )}
 
           {custom.kind === 'ok' && (
             <article className="mt-2 border-t border-[#384536]/10 pt-4">
               <div className="flex items-start justify-between gap-3">
-                <h3 className="font-black text-xl min-w-0">
+                <h3 className="font-black text-xl min-w-0 flex flex-wrap items-center gap-2">
                   <bdi>{custom.field.name || (ar ? 'حقلّي' : 'My field')}</bdi>
+                  {selected === 'custom' && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#2F6E3E] px-2.5 py-1 text-[11px] font-black text-[#FAF7F2]">
+                      <CheckIcon className="w-3.5 h-3.5" size={14} />
+                      {ar ? 'الحالي' : 'Current'}
+                    </span>
+                  )}
                 </h3>
                 <p className="inline-flex items-baseline gap-1.5 shrink-0">
                   <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-3xl font-black text-[#2F6E3E]">
@@ -408,7 +410,7 @@ export default function FieldsPage() {
                 {fmtDate(custom.field.savedAt) ? (
                   <>
                     {' · '}
-                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{fmtDate(custom.field.savedAt)}</span>
+                    <bdi className="tabular-nums">{fmtDate(custom.field.savedAt)}</bdi>
                   </>
                 ) : (
                   ar ? ' · تاريخ الحفظ غير مسجل' : ' · save date not recorded'
@@ -445,6 +447,12 @@ export default function FieldsPage() {
                   {cropSaved ? (ar ? 'اتحفظ' : 'Saved') : ar ? 'احفظ المحصول' : 'Save crop'}
                 </button>
               </div>
+              {dateDraft && fmtDate(dateDraft) && (
+                <p className="mt-1.5 text-[11px] font-bold text-[#576855]">
+                  {ar ? 'تاريخ الزراعة: ' : 'Planting date: '}
+                  <bdi>{fmtDate(dateDraft)}</bdi>
+                </p>
+              )}
               <div className="mt-4 flex gap-2 flex-wrap">
                 <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all" onClick={openCustom}>
                   {ar ? 'افتح' : 'Open'}
@@ -479,16 +487,21 @@ export default function FieldsPage() {
           )}
         </section>
 
-        {accountFields && accountFields.length > 0 && (
+        {accountFields && listFields.length > 0 && (
           <section aria-labelledby="account-fields" className="mt-8">
             <h2 id="account-fields" className="text-sm font-black">
               {ar ? 'حقول حسابك' : 'Your account fields'}
               <span className="text-xs font-bold text-[#576855]">
                 {' · '}
-                <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{accountFields.length}</span>
+                <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{listFields.length}</span>
+                {currentAccountField
+                  ? ar
+                    ? ' · الحالي ظاهر فوق'
+                    : ' · current shown above'
+                  : ''}
               </span>
             </h2>
-            {accountFields.length > 3 && (
+            {listFields.length > 3 && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <input
                   type="search"
@@ -512,12 +525,22 @@ export default function FieldsPage() {
             )}
             <p className="sr-only" role="status" aria-live="polite">
               {ar
-                ? `ظاهر ${visibleFields.length} من ${accountFields.length} حقل`
-                : `Showing ${visibleFields.length} of ${accountFields.length} fields`}
+                ? `ظاهر ${visibleFields.length} من ${listFields.length} حقل`
+                : `Showing ${visibleFields.length} of ${listFields.length} fields`}
             </p>
             {visibleFields.length === 0 ? (
               <div className="mt-3 border-t border-[#384536]/10 pt-4">
-                <p className="font-black">{ar ? 'لا حقل مطابق لبحثك' : 'No field matches your search'}</p>
+                <p className="font-black">
+                  {currentAccountField &&
+                  (currentAccountField.name.toLowerCase().includes(query.trim().toLowerCase()) ||
+                    (fieldCrop(currentAccountField) ?? '').toLowerCase().includes(query.trim().toLowerCase()))
+                    ? ar
+                      ? 'ده الحقل الحالي — ظاهر فوق في «حقلّي المرسوم»'
+                      : 'That is the current field — shown above under “My drawn field”'
+                    : ar
+                      ? 'لا حقل مطابق لبحثك'
+                      : 'No field matches your search'}
+                </p>
                 <button
                   type="button"
                   className="mt-3 inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] text-xs font-bold active:scale-95 transition-all"
@@ -556,7 +579,7 @@ export default function FieldsPage() {
                           {planting && (
                             <>
                               {ar ? 'زراعة ' : 'Planted '}
-                              <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{planting}</span>
+                              <bdi className="tabular-nums">{planting}</bdi>
                             </>
                           )}
                         </p>
@@ -624,11 +647,7 @@ export default function FieldsPage() {
           </section>
         )}
 
-        {deleteError && (
-          <p className="mt-4 text-xs font-bold text-[#A8382B]" role="alert">
-            {deleteError}
-          </p>
-        )}
+        {deleteError && <ErrorState className="mt-4" title={deleteError} />}
 
         <details
           className="mt-8 group"

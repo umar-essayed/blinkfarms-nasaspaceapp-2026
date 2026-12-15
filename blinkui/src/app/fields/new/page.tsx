@@ -30,6 +30,9 @@ import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppN
 import { areaUnitLabel, formatAreaValue } from '@/lib/units';
 import { useAreaUnit } from '@/lib/useAreaUnit';
 import { CheckIcon, CrosshairIcon, MapIcon, MapPinIcon, TrashIcon } from '@/components/Icons';
+import KeyboardPointsPanel from '@/components/KeyboardPointsPanel';
+import { Alert, ErrorState } from '@/components/ui';
+import { fmtDisplayDate } from '@/lib/i18n';
 
 const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   ssr: false,
@@ -243,6 +246,39 @@ export default function NewFieldPage() {
     router.push(goalRoute(readOnboarding().goal));
   };
 
+  // Keyboard drawing (r13): same draft/polygon state as tapping, so
+  // the map, the resumable draft, and saving all behave identically.
+  const keyboardPoints = polygon ?? draftPoints;
+  const handleKeyboardChange = (next: LatLon[]) => {
+    setPolygon(null);
+    setDraftPoints(next);
+    setSaveError(null);
+  };
+  const handleKeyboardConfirm = (): string | null => {
+    const v = validatePolygonBoundary(keyboardPoints);
+    if (!v.valid) {
+      return v.error === 'self_intersecting'
+        ? ar
+          ? 'الحدود متقاطعة مع نفسها — رتّب النقاط حول الأرض.'
+          : 'The boundary crosses itself — order the points around the field.'
+        : v.error === 'too_few_points'
+          ? ar
+            ? '3 نقاط على الأقل.'
+            : 'At least 3 points.'
+          : ar
+            ? 'المساحة مش معقولة — راجع الإحداثيات.'
+            : 'Implausible area — check the coordinates.';
+    }
+    setPolygon(v.ring);
+    setDraftPoints([]);
+    setSaveError(null);
+    return null;
+  };
+  // The pinned save bar only earns its overlay once there is something
+  // to act on; while drawing (<3 points) it covered the map's bottom
+  // controls for a disabled button (r13).
+  const saveBarVisible = Boolean(polygon) || draftPoints.length >= 3;
+
   const steps = [
     { Icon: MapPinIcon, label: ar ? 'وصّل لأرضك' : 'Find your land' },
     { Icon: MapIcon, label: ar ? 'انقر الزوايا' : 'Tap corners' },
@@ -251,7 +287,7 @@ export default function NewFieldPage() {
   const activeStep = polygon ? 2 : draftPoints.length > 0 ? 1 : 0;
 
   return (
-    <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-60 md:pb-10 overflow-x-hidden">
+    <div dir={ar ? 'rtl' : 'ltr'} className={`min-h-dvh bg-[#F8F5EE] text-[#243023] md:pb-10 overflow-x-hidden ${saveBarVisible ? 'pb-60' : 'pb-28'}`}>
       <AppHeader active="fields" lang={lang} />
       <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -276,10 +312,11 @@ export default function NewFieldPage() {
         </div>
 
         {resumed && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-[#EFDFC8]/70 px-4 py-2.5" role="status">
-            <p className="text-sm font-extrabold text-[#384536]">
-              {ar ? 'مسودتك محفوظة على الجهاز — كمّل من مكان ما وقفت.' : 'Your draft is saved on this device — pick up where you left off.'}
-            </p>
+          <Alert tone="info" className="mt-3">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 font-extrabold">
+                {ar ? 'مسودتك محفوظة على الجهاز — كمّل من مكان ما وقفت.' : 'Your draft is saved on this device — pick up where you left off.'}
+              </span>
             <button
               type="button"
               onClick={discardDraft}
@@ -288,7 +325,8 @@ export default function NewFieldPage() {
               <TrashIcon className="w-4 h-4" size={16} />
               {ar ? 'ابدأ من جديد' : 'Start over'}
             </button>
-          </div>
+            </span>
+          </Alert>
         )}
 
         {/* Find your land: GPS + place search, visible before the map */}
@@ -328,7 +366,7 @@ export default function NewFieldPage() {
               </button>
             </div>
             {searchError && (
-              <p role="alert" className="mt-1.5 text-xs font-bold text-[#A8382B]">{searchError}</p>
+              <Alert tone="danger" className="mt-1.5">{searchError}</Alert>
             )}
             {results !== null && results.length === 0 && !searchError && (
               <p role="status" className="mt-1.5 text-xs font-bold text-[#576855]">
@@ -363,13 +401,11 @@ export default function NewFieldPage() {
           </form>
         </div>
         {locateError && (
-          <p role="alert" className="mt-2 rounded-[14px] bg-red-50 px-3 py-2 text-xs font-bold text-red-800">
-            {locateError}
-          </p>
+          <Alert tone="danger" className="mt-2">{locateError}</Alert>
         )}
 
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <div className="lg:col-span-9 min-w-0 -mx-3 sm:mx-0 overflow-hidden">
+          <div className="lg:col-span-9 min-w-0 -mx-3 sm:mx-0 scroll-mb-56">
             <SplitFieldMap
               key={mapKey}
               lat={center[0]}
@@ -380,6 +416,7 @@ export default function NewFieldPage() {
               boundaryProvenance="user_drawn"
               initialMode="draw"
               initialDraft={initialDraft}
+              draftPoints={draftPoints}
               onDraftChange={setDraftPoints}
               focusPoint={focusPoint}
               hideCoordsReadout
@@ -387,9 +424,21 @@ export default function NewFieldPage() {
               onCustomPolygonChange={(coords) => setPolygon(coords)}
               onBoundaryClear={() => setPolygon(null)}
             />
+            <div className="px-3 sm:px-0">
+              <KeyboardPointsPanel
+                ar={ar}
+                points={keyboardPoints}
+                confirmed={Boolean(polygon)}
+                canSave={canSave}
+                saving={saving}
+                onChange={handleKeyboardChange}
+                onConfirm={handleKeyboardConfirm}
+                onSave={() => void save()}
+              />
+            </div>
           </div>
 
-          <section className="lg:col-span-3 space-y-3" aria-label={ar ? 'حفظ الحقل' : 'Save the field'}>
+          <section className="lg:col-span-3 space-y-3 [&_input]:scroll-mb-56 [&_select]:scroll-mb-56 [&_button]:scroll-mb-56" aria-label={ar ? 'حفظ الحقل' : 'Save the field'}>
             <div className="rounded-[24px] bg-[#EFDFC8]/50 px-5 py-4 text-center" role="status">
               {boundaryInvalid ? (
                 <p className="flex items-center justify-center gap-2 text-sm font-extrabold text-[#A8382B]" role="alert">
@@ -487,11 +536,17 @@ export default function NewFieldPage() {
               <input
                 id="field-planting-date"
                 type="date"
+                lang={ar ? 'ar-EG' : 'en-GB'}
                 className="bf-input min-h-[52px] w-full text-base"
                 value={plantingDate}
                 max={new Date().toISOString().slice(0, 10)}
                 onChange={(e) => setPlantingDate(e.target.value)}
               />
+              {plantingDate && fmtDisplayDate(plantingDate, lang) && (
+                <p className="mt-1 text-[11px] font-semibold text-[#576855]">
+                  <bdi>{fmtDisplayDate(plantingDate, lang)}</bdi>
+                </p>
+              )}
             </div>
 
             <button
@@ -505,11 +560,7 @@ export default function NewFieldPage() {
               {saving ? (ar ? 'بيحفظ…' : 'Saving…') : ar ? 'احفظ وافتح حقلّي' : 'Save and open my field'}
             </button>
 
-            {saveError && (
-              <p role="alert" className="rounded-[14px] bg-red-50 px-3 py-2 text-xs font-bold text-red-800">
-                {saveError}
-              </p>
-            )}
+            {saveError && <ErrorState title={saveError} />}
 
             {confirmLeave ? (
               <div className="flex gap-2" role="alert">
@@ -536,7 +587,9 @@ export default function NewFieldPage() {
         </div>
       </main>
 
-      {/* Pinned mobile save bar — always there, real area, disabled until drawn */}
+      {/* Pinned mobile save bar — appears once 3+ corners exist, so it
+          never covers the map's bottom controls while drawing (r13). */}
+      {saveBarVisible && (
       <div className="fixed inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] z-40 flex items-center gap-3 rounded-[20px] border border-[rgba(56,69,54,0.15)] bg-[#FAF7F2]/95 p-3 shadow-[0_10px_30px_rgba(56,69,54,0.18)] backdrop-blur md:hidden">
         <p className="min-w-0 flex-1 text-sm font-black text-[#243023]" role="status">
           {area && polygon ? (
@@ -567,6 +620,7 @@ export default function NewFieldPage() {
           {saving ? (ar ? 'بيحفظ…' : 'Saving…') : ar ? 'احفظ' : 'Save'}
         </button>
       </div>
+      )}
       <MobileNav active="fields" lang={lang} />
     </div>
   );

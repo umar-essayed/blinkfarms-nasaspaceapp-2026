@@ -84,7 +84,7 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
         aria-label={hasDetails
           ? (ar ? `${label} — ${statusText}. التفاصيل` : `${label} — ${statusText}. Details`)
           : `${label} — ${statusText}`}
-        className={`inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-full text-[11px] font-bold transition-all select-none active:scale-95 ${
+        className={`inline-flex items-center gap-1.5 px-2.5 min-h-[44px] rounded-full text-[11px] font-bold transition-all select-none active:scale-95 ${
           isExpanded
             ? 'bg-[#384536] text-[#FAF7F2]'
             : 'bg-[#EDE6D9]/80 hover:bg-[#E2D8C6] text-[#384536]'
@@ -93,14 +93,14 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
         {getToolIcon(tool.name)}
         <span dir="auto" className="truncate">{label}</span>
         {statusText && (
-          <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold shrink-0 ${isExpanded ? 'text-[#EFDFC8]' : statusClasses}`}>
+          <span className={`inline-flex items-center gap-0.5 text-[11px] font-bold shrink-0 ${isExpanded ? 'text-[#EFDFC8]' : statusClasses}`}>
             {status === 'success' && <CheckIcon className="h-3 w-3" />}
             {status === 'error' && <AlertTriangleIcon className="h-3 w-3" />}
             {statusText}
           </span>
         )}
         {hasDetails && (
-          <span aria-hidden="true" className="text-[9px] opacity-70">{isExpanded ? '▲' : '▼'}</span>
+          <span aria-hidden="true" className="text-[11px] opacity-70">{isExpanded ? '▲' : '▼'}</span>
         )}
       </button>
 

@@ -502,6 +502,7 @@ export type ConceptId =
   | 'esi'
   | 'et0'
   | 'etc'
+  | 'kc'
   | 'availableWater'
   | 'depletion'
   | 'irrigationDepth'
@@ -522,6 +523,10 @@ export interface Concept {
   unitEn: string;
   explainAr: string;
   explainEn: string;
+  /** One short visible line for first appearance in details (r13);
+      the full explain stays in the tooltip/glossary. */
+  shortAr?: string;
+  shortEn?: string;
 }
 
 export const CONCEPTS: Record<ConceptId, Concept> = {
@@ -534,6 +539,8 @@ export const CONCEPTS: Record<ConceptId, Concept> = {
     unitEn: 'unitless · -1 to 1',
     explainAr: 'كل ما الرقم قرب من 1 النبات أخضر وكثيف أكثر، وقرب الصفر تربة عارية. خضرة بس، مش تشخيص صحة.',
     explainEn: 'Closer to 1 means denser green vegetation; near 0 is bare soil. Greenness only, not a health diagnosis.',
+    shortAr: 'قرب 1 = نبات أخضر وكثيف، قرب 0 = تربة عارية',
+    shortEn: 'Near 1 = dense green crop, near 0 = bare soil',
   },
   esi: {
     id: 'esi',
@@ -544,6 +551,8 @@ export const CONCEPTS: Record<ConceptId, Concept> = {
     unitEn: 'unitless · 0 to 1',
     explainAr: 'نسبة ما يتبخر فعليًا لما يمكن أن يتبخر. أقل من 0.5 يعني النبات عطشان وبيقفل مسامه.',
     explainEn: 'Actual vs possible evaporation. Below 0.5 the crop is thirsty and closing its stomata.',
+    shortAr: 'أقل من 0.5 = النبات عطشان، وكل ما قرب من 1 ارتاح',
+    shortEn: 'Below 0.5 = thirsty; closer to 1 = comfortable',
   },
   et0: {
     id: 'et0',
@@ -554,6 +563,8 @@ export const CONCEPTS: Record<ConceptId, Concept> = {
     unitEn: 'mm/day',
     explainAr: 'كمية الماء التي يفقدها سطح نباتي مرجعي في اليوم بسبب الجو. أساس حساب احتياج أي محصول.',
     explainEn: 'Water a reference grass surface loses per day to the weather. The base for any crop water need.',
+    shortAr: 'ماء يفقده سطح مرجعي في اليوم بسبب الجو',
+    shortEn: 'Water a reference surface loses per day to weather',
   },
   etc: {
     id: 'etc',
@@ -564,6 +575,20 @@ export const CONCEPTS: Record<ConceptId, Concept> = {
     unitEn: 'mm/day',
     explainAr: 'احتياج محصولك الفعلي من الماء في اليوم = ET0 × معامل المحصول Kc حسب عمره.',
     explainEn: 'Your crop’s actual daily water use = ET0 × crop coefficient Kc for its growth stage.',
+    shortAr: 'احتياج محصولك اليومي = ET0 × معامل المحصول Kc',
+    shortEn: 'Your crop’s daily need = ET0 × crop coefficient Kc',
+  },
+  kc: {
+    id: 'kc',
+    abbr: 'Kc',
+    nameAr: 'معامل المحصول',
+    nameEn: 'Crop coefficient',
+    unitAr: 'بلا وحدة',
+    unitEn: 'unitless',
+    explainAr: 'رقم يربط احتياج محصولك بالبخر المرجعي حسب نوعه وعمره: صغير في أول العمر ويكبر مع النمو. ETc = ET0 × Kc.',
+    explainEn: 'Links your crop’s need to reference evaporation by crop type and growth stage: small early, larger as it grows. ETc = ET0 × Kc.',
+    shortAr: 'معامل المحصول حسب عمره — ETc = ET0 × Kc',
+    shortEn: 'Crop coefficient by growth stage — ETc = ET0 × Kc',
   },
   availableWater: {
     id: 'availableWater',
@@ -687,4 +712,42 @@ export function conceptTooltip(id: ConceptId, ar: boolean): string {
   return ar
     ? `${c.nameAr} ${c.abbr} (${c.unitAr}): ${c.explainAr}`
     : `${c.nameEn} ${c.abbr} (${c.unitEn}): ${c.explainEn}`;
+}
+
+/** Short visible explanation for a term's first appearance (r13). */
+export function conceptShort(id: ConceptId, ar: boolean): string {
+  const c = CONCEPTS[id];
+  return (ar ? c.shortAr : c.shortEn) ?? (ar ? c.explainAr : c.explainEn);
+}
+
+export type CoordinateParse =
+  | { ok: true; point: LatLon }
+  | { ok: false; error: 'empty' | 'not_a_number' | 'out_of_range' };
+
+/**
+ * Parse one typed corner for the keyboard drawing alternative (r13).
+ * Accepts Arabic-Indic digits and the Arabic decimal separator, since
+ * an Arabic keyboard produces them; rejects anything non-numeric or
+ * outside lat/lon ranges instead of guessing a point.
+ */
+export function parseCoordinatePair(latRaw: string, lonRaw: string): CoordinateParse {
+  const norm = (raw: string) =>
+    raw
+      .trim()
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/٫/g, '.')
+      .replace(/,/g, '.');
+  const latText = norm(latRaw);
+  const lonText = norm(lonRaw);
+  if (!latText || !lonText) return { ok: false, error: 'empty' };
+  const numeric = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+  if (!numeric.test(latText) || !numeric.test(lonText)) {
+    return { ok: false, error: 'not_a_number' };
+  }
+  const lat = Number(latText);
+  const lon = Number(lonText);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return { ok: false, error: 'out_of_range' };
+  }
+  return { ok: true, point: [Number(lat.toFixed(6)), Number(lon.toFixed(6))] };
 }

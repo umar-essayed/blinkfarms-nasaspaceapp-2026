@@ -325,13 +325,13 @@ export default function LiveVoiceOverlay({
           )}
           {userTranscript && !listening && (
             <div className="p-2.5 rounded-2xl bg-[#253024]/80 border border-[#EFDFC8]/15 text-xs sm:text-sm font-medium">
-              <span className="text-[#EFDFC8] font-bold block text-[10px] mb-0.5">{ar ? 'كلامك:' : 'You said:'}</span>
+              <span className="text-[#EFDFC8] font-bold block text-[11px] mb-0.5">{ar ? 'كلامك:' : 'You said:'}</span>
               {userTranscript}
             </div>
           )}
           {assistantReply && (
             <div className="p-3 rounded-2xl bg-white/95 text-xs sm:text-sm text-[#243023] leading-relaxed max-h-36 overflow-y-auto shadow-md text-start">
-              <span className="text-[#384536] font-bold block text-[10px] mb-0.5">{ar ? 'الرد:' : 'Reply:'}</span>
+              <span className="text-[#384536] font-bold block text-[11px] mb-0.5">{ar ? 'الرد:' : 'Reply:'}</span>
               {assistantReply}
             </div>
           )}
@@ -343,7 +343,7 @@ export default function LiveVoiceOverlay({
               <p>{errorMessage}</p>
               <button
                 onClick={startTalking}
-                className="mt-2 px-4 py-2 rounded-full bg-[#FAF7F2] text-[#243023] text-xs font-bold active:scale-95 transition-all inline-flex items-center gap-1.5"
+                className="mt-2 inline-flex min-h-11 items-center px-4 py-2 rounded-full bg-[#FAF7F2] text-[#243023] text-xs font-bold active:scale-95 transition-all gap-1.5"
               >
                 <RefreshIcon className="w-3.5 h-3.5" />
                 {ar ? 'حاول تاني' : 'Try again'}
