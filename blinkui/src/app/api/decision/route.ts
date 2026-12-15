@@ -13,8 +13,12 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const MAX_BODY_BYTES = 16 * 1024;
-// First uncached live call fetches three upstreams (~8s locally); cached ~ms.
-const ENGINE_TIMEOUT_MS = 25_000;
+// First uncached live call fetches three upstreams; when SoilGrids times
+// out inside the engine the honest partial answer takes ~25s (measured
+// r8 E2E: engine 25.16s vs the old 25s proxy timeout -> 502, and the
+// dashboard showed an error instead of the partial data). The proxy must
+// outlast the engine's own upstream timeouts; cached calls are ~ms.
+const ENGINE_TIMEOUT_MS = 45_000;
 const RATE_LIMIT_PER_MINUTE = 60;
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 

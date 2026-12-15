@@ -1,20 +1,23 @@
 'use client';
 
-// Fields: the user's own drawn field (stored on this device only) plus
-// clearly-labelled illustrative samples. Empty / corrupt states are explicit;
-// samples never masquerade as official boundaries or measurements.
+// Fields: the user's account fields (server-saved, switchable), the field
+// currently loaded on this device, plus clearly-labelled illustrative
+// samples. Empty / corrupt states are explicit; samples never masquerade
+// as official boundaries or measurements.
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { DEMO_FIELDS, calculatePolygonAreaFeddan } from '@/lib/fieldPresets';
+import { DEMO_FIELDS, calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
 import {
   clearCustomField,
   readCustomField,
   readSelectedPresetId,
+  saveCustomField,
   selectSampleField,
   type CustomFieldResult,
 } from '@/lib/flow';
+import { accountApi, type AccountField } from '@/lib/accountClient';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { CheckIcon, LayersIcon, LeafIcon } from '@/components/Icons';
 
@@ -37,11 +40,18 @@ export default function FieldsPage() {
   const [custom, setCustom] = useState<CustomFieldResult>({ kind: 'none' });
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [accountFields, setAccountFields] = useState<AccountField[] | null>(null);
 
   useEffect(() => {
     if (!ready) return;
     setCustom(readCustomField());
     setSelected(readSelectedPresetId());
+    accountApi
+      .listFields()
+      .then(({ status, data }) => {
+        if (status === 200 && Array.isArray(data.fields)) setAccountFields(data.fields);
+      })
+      .catch(() => undefined);
   }, [ready]);
 
   if (!ready) return <PageLoading lang={lang} />;
@@ -65,6 +75,27 @@ export default function FieldsPage() {
     selectSampleField('custom');
     router.push('/dashboard');
   };
+  // Load an account field onto this device (dashboard/chat read the device
+  // copy) and open it. Switching fields never deletes the others.
+  const openAccountField = (field: AccountField) => {
+    const polygon = Array.isArray(field.polygon) ? (field.polygon as LatLon[]) : null;
+    if (polygon && polygon.length >= 3) {
+      saveCustomField({
+        name: field.name,
+        polygon,
+        areaFeddan: field.areaFeddan ?? calculatePolygonAreaFeddan(polygon),
+      });
+    } else {
+      selectSampleField('custom');
+    }
+    router.push('/dashboard');
+  };
+  const isCurrentAccountField = (field: AccountField) =>
+    selected === 'custom' &&
+    custom.kind === 'ok' &&
+    custom.field.name === field.name &&
+    Array.isArray(field.polygon) &&
+    JSON.stringify(custom.field.polygon) === JSON.stringify(field.polygon);
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
@@ -74,14 +105,18 @@ export default function FieldsPage() {
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">{ar ? 'حقولي' : 'My fields'}</h1>
             <p className="mt-1 text-xs font-bold text-[#576855]">
-              {ar ? 'على الجهاز ده بس.' : 'On this device only.'}
+              {accountFields && accountFields.length > 0
+                ? ar
+                  ? 'محفوظة في حسابك.'
+                  : 'Saved to your account.'
+                : ar
+                  ? 'على الجهاز ده بس.'
+                  : 'On this device only.'}
             </p>
           </div>
-          {custom.kind === 'ok' && (
-            <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all shrink-0">
-              {ar ? 'حقل جديد' : 'New field'}
-            </Link>
-          )}
+          <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all shrink-0">
+            {ar ? 'حقل جديد' : 'New field'}
+          </Link>
         </div>
 
         <section aria-labelledby="mine" className="mt-6">
@@ -187,6 +222,56 @@ export default function FieldsPage() {
             </article>
           )}
         </section>
+
+        {accountFields && accountFields.length > 0 && (
+          <section aria-labelledby="account-fields" className="mt-8">
+            <h2 id="account-fields" className="text-sm font-black">
+              {ar ? 'حقول حسابك' : 'Your account fields'}
+            </h2>
+            <ul className="mt-2 divide-y divide-[#384536]/10">
+              {accountFields.map((f) => {
+                const polygon = Array.isArray(f.polygon) ? (f.polygon as LatLon[]) : null;
+                const area =
+                  polygon && polygon.length >= 3
+                    ? calculatePolygonAreaFeddan(polygon)
+                    : f.areaFeddan;
+                const current = isCurrentAccountField(f);
+                return (
+                  <li key={f.id} className="py-4 flex items-center gap-4 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-black leading-snug">
+                        <bdi>{f.name}</bdi>
+                        {current && (
+                          <span className="text-xs font-black text-[#2F6E3E]">
+                            {' '}
+                            {ar ? 'الحالي' : 'Current'}
+                          </span>
+                        )}
+                      </h3>
+                      {area !== null && area !== undefined && (
+                        <p className="mt-1 inline-flex items-baseline gap-1.5">
+                          <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-2xl font-black text-[#2F6E3E]">
+                            {area.toFixed(2)}
+                          </span>
+                          <span className="text-sm font-bold text-[#576855]">
+                            {ar ? 'فدان' : 'feddan'}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="shrink-0 inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"
+                      onClick={() => openAccountField(f)}
+                    >
+                      {ar ? 'افتح' : 'Open'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         <section aria-labelledby="samples" className="mt-8">
           <h2 id="samples" className="text-sm font-black">{ar ? 'عينات' : 'Samples'}</h2>

@@ -19,6 +19,7 @@ import {
   type UserGoal,
 } from '@/lib/flow';
 import { PageLoading, useAppGate } from '@/components/AppNav';
+import { accountApi } from '@/lib/accountClient';
 import {
   CheckIcon,
   CompassIcon,
@@ -83,6 +84,9 @@ export default function OnboardingPage() {
   };
   const finish = (dest: string) => {
     persist({ ...state, status: 'done', step: ONBOARDING_STEP_COUNT - 1 });
+    // Mirror completion on the account so it survives this device.
+    // Best-effort: the device state above already routes correctly.
+    void accountApi.completeOnboarding().catch(() => undefined);
     router.push(dest);
   };
   const restart = () =>

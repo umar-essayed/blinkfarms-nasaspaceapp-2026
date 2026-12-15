@@ -47,6 +47,8 @@ export const accountApi = {
     api<{ success: boolean; user?: AccountUser; error?: string }>('/api/auth/supabase', {
       method: 'POST', body: JSON.stringify({ accessToken }),
     }),
+  listFields: () =>
+    api<{ success: boolean; fields?: AccountField[] }>('/api/fields'),
   createField: (field: Record<string, unknown>) =>
     api<{ success: boolean; field?: AccountField }>('/api/fields', {
       method: 'POST', body: JSON.stringify(field),

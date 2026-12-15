@@ -127,6 +127,20 @@ export function calculatePolygonAreaHectares(coords: readonly LatLon[] | undefin
   return calculatePolygonAreaSquareMeters(coords) / HECTARE_M2;
 }
 
+/**
+ * Vertex-average centre of a drawn ring — the point analytics must use for
+ * a user field. Returns null for anything that is not a valid ring, so
+ * callers can never silently fall back to a default location.
+ */
+export function polygonCentroid(coords: readonly LatLon[] | undefined | null): LatLon | null {
+  const ring = normalizePolygonBoundary(coords);
+  if (ring.length < 3) return null;
+  if (ring.some(([lat, lon]) => !isValidCoordinate(lat, lon))) return null;
+  const lat = ring.reduce((s, p) => s + p[0], 0) / ring.length;
+  const lon = ring.reduce((s, p) => s + p[1], 0) / ring.length;
+  return [Number(lat.toFixed(6)), Number(lon.toFixed(6))];
+}
+
 type Segment = readonly [LatLon, LatLon];
 
 function orientation(a: LatLon, b: LatLon, c: LatLon): number {

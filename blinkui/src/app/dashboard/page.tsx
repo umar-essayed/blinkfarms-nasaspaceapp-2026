@@ -18,6 +18,7 @@ import {
   FieldPreset,
   UserPriorities,
   deriveFieldMemoryFromCoords,
+  polygonCentroid,
 } from '@/lib/fieldPresets';
 import { simulateRotationStrategies } from '@/lib/fieldShiftEngine';
 import {
@@ -237,7 +238,17 @@ export default function BlinkFarmsApp() {
         if (savedCustomPoly) {
           try {
             const poly = JSON.parse(savedCustomPoly);
-            if (Array.isArray(poly) && poly.length >= 3) setCustomPolygon(poly);
+            if (Array.isArray(poly) && poly.length >= 3) {
+              setCustomPolygon(poly);
+              // Analytics must run at the drawn field, not the default
+              // map-start point: a field drawn anywhere else in Egypt
+              // previously got Tanta weather/soil/decision numbers.
+              const centre = polygonCentroid(poly);
+              if (centre) {
+                setCurrentLat(centre[0]);
+                setCurrentLon(centre[1]);
+              }
+            }
           } catch {
             /* ignore */
           }
@@ -433,7 +444,8 @@ export default function BlinkFarmsApp() {
     setSelectedPresetId(preset.id);
     setCustomPolygon(null);
     localStorage.setItem('blinkfarms_selected_preset', preset.id);
-    localStorage.removeItem('blinkfarms_custom_polygon');
+    // Selecting a sample must not delete the user's drawn boundary:
+    // it stays stored and reopenable from /fields.
     setCurrentLat(preset.coordinates[0]);
     setCurrentLon(preset.coordinates[1]);
     setCurrentFieldName(lang === 'ar' ? preset.nameAr : preset.nameEn);
