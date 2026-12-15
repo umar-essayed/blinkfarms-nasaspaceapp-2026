@@ -4,6 +4,7 @@ import { AGENT_TOOL_DEFINITIONS, executeAgentTool, ToolInvocationResult } from '
 import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
 import { appendMessage, createConversation, getConversation, getField } from '@/lib/server/store';
 import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
+import { deriveChatTitle } from '@/lib/chatTitle';
 
 // Server-only key. Never expose to the client. Read per request so setting
 // GROQ_API_KEY in the server environment enables Groq/Whisper without a
@@ -214,7 +215,9 @@ export async function POST(request: Request) {
           : typeof body.context?.fieldId === 'string' ? body.context.fieldId
           : null;
         const created = await createConversation(session.user.id, {
-          title: message.slice(0, 80),
+          // Same deterministic title the client derives; '' when the first
+          // message is a greeting (the client mirrors the later name).
+          title: deriveChatTitle(message) ?? '',
           fieldId: requestedFieldId,
         });
         // A fieldId owned by someone else must not silently fork or attach:

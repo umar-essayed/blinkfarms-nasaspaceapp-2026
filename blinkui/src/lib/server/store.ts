@@ -264,6 +264,21 @@ export async function appendMessage(ownerId: string, conversationId: string,
   });
   return true;
 }
+/** Rename only the owner's own conversation; foreign id is a no-op false. */
+export async function renameConversation(
+  ownerId: string, id: string, title: string
+): Promise<boolean> {
+  const db = await getDb();
+  const owned = await db.query(
+    'SELECT id FROM chat_conversations WHERE id = $1 AND owner_id = $2',
+    [id, ownerId]);
+  if (!owned.length) return false;
+  await db.query(
+    'UPDATE chat_conversations SET title = $1, updated_at = $2 WHERE id = $3 AND owner_id = $4',
+    [title.slice(0, 160), nowIso(), id, ownerId]);
+  return true;
+}
+
 export async function deleteConversation(ownerId: string, id: string): Promise<boolean> {
   const db = await getDb();
   const rows = await db.query(
