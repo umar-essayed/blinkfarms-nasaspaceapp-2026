@@ -25,6 +25,7 @@ import {
   type CustomFieldResult,
 } from '@/lib/flow';
 import { accountApi, type AccountField } from '@/lib/accountClient';
+import { areaUnitLabel, formatAreaValue, readAreaUnit, type AreaUnit } from '@/lib/units';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { CheckIcon, LayersIcon, LeafIcon } from '@/components/Icons';
 
@@ -51,9 +52,12 @@ export default function FieldsPage() {
   const [cropDraft, setCropDraft] = useState('');
   const [dateDraft, setDateDraft] = useState('');
   const [cropSaved, setCropSaved] = useState(false);
+  // Area display unit chosen in /profile (device preference, feddan default).
+  const [areaUnit, setAreaUnit] = useState<AreaUnit>('feddan');
 
   useEffect(() => {
     if (!ready) return;
+    setAreaUnit(readAreaUnit());
     const stored = readCustomField();
     setCustom(stored);
     if (stored.kind === 'ok') {
@@ -227,9 +231,9 @@ export default function FieldsPage() {
                 </h3>
                 <p className="inline-flex items-baseline gap-1.5 shrink-0">
                   <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-3xl font-black text-[#2F6E3E]">
-                    {calculatePolygonAreaFeddan(custom.field.polygon).toFixed(2)}
+                    {formatAreaValue(calculatePolygonAreaFeddan(custom.field.polygon), areaUnit)}
                   </span>
-                  <span className="text-sm font-bold text-[#576855]">{ar ? 'فدان' : 'feddan'}</span>
+                  <span className="text-sm font-bold text-[#576855]">{areaUnitLabel(areaUnit, ar)}</span>
                 </p>
               </div>
               <p className="text-[11px] text-[#7E907C] font-medium mt-2 leading-relaxed">
@@ -343,10 +347,10 @@ export default function FieldsPage() {
                       {area !== null && area !== undefined && (
                         <p className="mt-1 inline-flex items-baseline gap-1.5">
                           <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-2xl font-black text-[#2F6E3E]">
-                            {area.toFixed(2)}
+                            {formatAreaValue(area, areaUnit)}
                           </span>
                           <span className="text-sm font-bold text-[#576855]">
-                            {ar ? 'فدان' : 'feddan'}
+                            {areaUnitLabel(areaUnit, ar)}
                           </span>
                         </p>
                       )}
@@ -393,9 +397,9 @@ export default function FieldsPage() {
                   </p>
                   <p className="mt-1 inline-flex items-baseline gap-1.5">
                     <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-2xl font-black text-[#2F6E3E]">
-                      {calculatePolygonAreaFeddan(f.polygonBoundary).toFixed(2)}
+                      {formatAreaValue(calculatePolygonAreaFeddan(f.polygonBoundary), areaUnit)}
                     </span>
-                    <span className="text-sm font-bold text-[#576855]">{ar ? 'فدان' : 'feddan'}</span>
+                    <span className="text-sm font-bold text-[#576855]">{areaUnitLabel(areaUnit, ar)}</span>
                   </p>
                 </div>
                 <button
