@@ -36,6 +36,8 @@ import {
   readOnboarding,
   setupChecklist,
 } from '@/lib/flow';
+import { accountApi } from '@/lib/accountClient';
+import { clearChatLocalData, ownerScopeKey } from '@/lib/chatScope';
 import { PageLoading } from '@/components/AppNav';
 import { supabase } from '@/lib/supabaseClient';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
@@ -706,7 +708,11 @@ export default function BlinkFarmsApp() {
         fieldName={displayFieldName}
         dataStatus={telemetryStatus}
         onLogout={() => {
+          // End the server session and clear chat-local data so the next
+          // user on this device inherits nothing (see chatScope contract).
+          void accountApi.logout().catch(() => undefined);
           void supabase?.auth.signOut().catch(() => undefined);
+          try { clearChatLocalData(localStorage, ownerScopeKey(currentUser)); } catch {}
           localStorage.removeItem('blinkfarms_auth_user');
           setCurrentUser(null);
           setIsProfileModalOpen(false);

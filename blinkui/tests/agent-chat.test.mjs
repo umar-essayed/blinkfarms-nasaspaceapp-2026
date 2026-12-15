@@ -333,3 +333,28 @@ test('fieldFacts: out-of-range values are unavailable, not facts', () => {
 test('extractNumbers: sign is part of the number', () => {
   assert.deepEqual(extractNumbers('خسارة -450 جنيه وربح 450'), [-450, 450]);
 });
+
+test('deterministic: field status shows current crop + planting date from context', async () => {
+  const r = await det('حالة الحقل', {
+    fieldName: 'حقل أ', areaFeddan: 3, currentCropId: 'wheat', plantingDate: '2026-11-15',
+  });
+  assert.match(r.reply, /قمح/);
+  assert.match(r.reply, /2026-11-15/);
+  assert.ok(!/المحصول الحالي/.test(r.reply.split('غير متاح:')[1] || ''));
+});
+
+test('deterministic: irrigation asks one-line clarification when crop/date missing', async () => {
+  const r = await det('أروي النهاردة؟', { fieldName: 'حقل أ' });
+  assert.match(r.reply, /ناقص من حقلّك: المحصول الحالي · تاريخ الزراعة/);
+  const full = await det('أروي النهاردة؟', { currentCropId: 'wheat', plantingDate: '2026-11-15' });
+  assert.ok(!/ناقص من حقلّك/.test(full.reply));
+});
+
+test('deterministic: two fields, same question, context never mixes', async () => {
+  const a = await det('حالة الحقل', { fieldName: 'حقل القمح', currentCropId: 'wheat', plantingDate: '2026-11-15' });
+  const b = await det('حالة الحقل', { fieldName: 'حقل الذرة', currentCropId: 'maize', plantingDate: '2026-06-01' });
+  assert.match(a.reply, /حقل القمح/);
+  assert.ok(!/ذرة|2026-06-01/.test(a.reply));
+  assert.match(b.reply, /حقل الذرة/);
+  assert.ok(!/قمح|2026-11-15/.test(b.reply));
+});
