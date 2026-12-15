@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Language } from '@/lib/types';
+import { CheckIcon, LeafIcon, MapIcon, MapPinIcon } from '@/components/Icons';
 import {
   DEMO_FIELDS,
   DEMO_FIELD_PROVENANCE,
@@ -42,7 +43,7 @@ interface FarmSetupGatewayProps {
 }
 
 const CROP_OPTIONS = [
-  { id: '', ar: 'اختر المحصول الحالي أو السابق', en: 'Select current or previous crop' },
+  { id: '', ar: 'المحصول', en: 'Crop' },
   { id: 'wheat', ar: 'قمح', en: 'Wheat' },
   { id: 'maize', ar: 'ذرة شامية', en: 'Maize' },
   { id: 'berseem', ar: 'برسيم', en: 'Berseem clover' },
@@ -79,7 +80,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
 
   const handleGps = () => {
     if (!navigator.geolocation) {
-      setFormError(ar ? 'المتصفح لا يدعم تحديد الموقع. أدخل الإحداثيات يدويًا.' : 'Geolocation is not supported. Enter coordinates manually.');
+      setFormError(ar ? 'لا يدعم الموقع.' : 'No geolocation.');
       return;
     }
     setIsGpsLocating(true);
@@ -90,7 +91,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
         const lat = Number(pos.coords.latitude.toFixed(6));
         const lon = Number(pos.coords.longitude.toFixed(6));
         if (!validateCoordinates(lat, lon).valid) {
-          setFormError(ar ? 'رجع الـ GPS بإحداثيات غير صالحة.' : 'GPS returned invalid coordinates.');
+          setFormError(ar ? 'إحداثيات غير صالحة.' : 'Invalid coordinates.');
           return;
         }
         setCustomLat(String(lat));
@@ -98,16 +99,16 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
         const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
         setGpsNote(
           ar
-            ? `تم ملء نقطة الموقع فقط${accuracy ? ` (دقة تقريبية ±${accuracy} م)` : ''}. لم يتم إنشاء حدود أو مساحة — ارسم الحدود على الخريطة بعد الحفظ.`
-            : `Point filled only${accuracy ? ` (approx. ±${accuracy} m)` : ''}. No boundary or area was created — draw the boundary on the map after saving.`,
+            ? `نقطة فقط${accuracy ? ` (±${accuracy} م)` : ''} — الحدود بعدين.`
+            : `Point only${accuracy ? ` (±${accuracy} m)` : ''} — boundary later.`,
         );
       },
       (geoError) => {
         setIsGpsLocating(false);
         setFormError(
           ar
-            ? `فشل تحديد الموقع: ${geoError.message || 'تم رفض الإذن أو انتهت المهلة'}. أدخل الإحداثيات يدويًا.`
-            : `Location failed: ${geoError.message || 'permission denied or timed out'}. Enter coordinates manually.`,
+            ? `فشل الموقع: ${geoError.message || 'مرفوض'}`
+            : `Location failed: ${geoError.message || 'denied'}`,
         );
       },
       { timeout: 10_000, maximumAge: 60_000 },
@@ -118,7 +119,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
     e.preventDefault();
     const name = customName.trim();
     if (!name) {
-      setFormError(ar ? 'اكتب اسمًا للحقل عشان تقدر تميّزه بعدين.' : 'Give the field a name so you can recognise it later.');
+      setFormError(ar ? 'اسم الحقل؟' : 'Field name?');
       return;
     }
     // No silent fallback to a default city: bad input is an error, full stop.
@@ -129,8 +130,8 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
     if (!coords.valid) {
       setFormError(
         ar
-          ? 'إحداثيات غير صالحة: خط العرض رقم بين -90 و90، وخط الطول رقم بين -180 و180.'
-          : 'Invalid coordinates: latitude must be -90..90 and longitude -180..180.',
+          ? 'إحداثيات غير صالحة.'
+          : 'Invalid coordinates.',
       );
       return;
     }
@@ -138,13 +139,13 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
     if (!area.valid) {
       setFormError(
         ar
-          ? 'مساحة غير صالحة: اكتب مساحة الحقل المعلنة بالفدان (أكبر من صفر). دي مساحة بتعلنها بنفسك، وهنقارنها بمساحة المضلع لما ترسم الحدود.'
-          : 'Invalid area: enter your declared field area in feddan (greater than zero). It will be compared with the polygon area once you draw the boundary.',
+          ? 'مساحة غير صالحة.'
+          : 'Invalid area.',
       );
       return;
     }
     if (!currentCropId) {
-      setFormError(ar ? 'اختر المحصول الحالي أو السابق (أو «لا أعرف بعد»).' : 'Select the current or previous crop (or “Not sure yet”).');
+      setFormError(ar ? 'اختر المحصول.' : 'Pick a crop.');
       return;
     }
     setFormError(null);
@@ -166,13 +167,8 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" className="mx-auto h-11 w-11 object-contain" />
           <h2 className="text-lg font-bold tracking-tight sm:text-2xl">
-            {ar ? 'إعداد حقلك' : 'Set up your field'}
+            {ar ? 'حقلّك' : 'Your field'}
           </h2>
-          <p className="mx-auto max-w-md text-xs leading-relaxed text-[#576855] sm:text-sm">
-            {ar
-              ? 'ابدأ بنقطة موقع ومساحة تعلنها بنفسك، وبعدها ارسم حدود الأرض على الخريطة. أو جرّب عينة توضيحية الأول.'
-              : 'Start with a location point and an area you declare, then draw the boundary on the map. Or try an illustrative sample first.'}
-          </p>
           <div className="flex items-center justify-center pt-1">
             <div className="flex items-center rounded-2xl border border-[#384536]/10 bg-[#EDE6D9] p-1 text-xs font-bold">
               <button
@@ -181,7 +177,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
                 aria-pressed={tab === 'custom'}
                 className={`min-h-11 rounded-xl px-4 transition ${tab === 'custom' ? 'bg-[#384536] text-[#FAF7F2] shadow-sm' : 'text-[#576855]'}`}
               >
-                {ar ? 'حقلي' : 'My field'}
+                <span className="inline-flex items-center gap-1.5"><MapIcon className="w-4 h-4" size={16} />{ar ? 'حقلي' : 'My field'}</span>
               </button>
               <button
                 type="button"
@@ -189,7 +185,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
                 aria-pressed={tab === 'presets'}
                 className={`min-h-11 rounded-xl px-4 transition ${tab === 'presets' ? 'bg-[#384536] text-[#FAF7F2] shadow-sm' : 'text-[#576855]'}`}
               >
-                {ar ? 'عينات توضيحية' : 'Illustrative samples'}{' '}
+                {ar ? 'عينات' : 'Samples'}{' '}
                 <span dir="ltr" className="bf-num">({DEMO_FIELDS.length})</span>
               </button>
             </div>
@@ -199,11 +195,9 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
         <div className="flex-1 overflow-y-auto px-5 py-4 sm:px-8">
           {tab === 'presets' ? (
             <div className="space-y-3">
-              <p className="rounded-2xl bg-amber-50 px-3 py-2 text-xs font-bold leading-relaxed text-amber-900">
-                {ar
-                  ? `${DEMO_FIELD_PROVENANCE.labelAr}. المضلعات مرسومة يدويًا للتجربة قرب المناطق المذكورة، و${DEMO_FIELD_PROVENANCE.memoryLabelAr}. المساحة المعروضة محسوبة من مضلع العينة نفسه.`
-                  : `${DEMO_FIELD_PROVENANCE.labelEn}. Polygons are hand-drawn examples near the named regions, and sample memory is assumed, not measured. Shown area is computed from the sample polygon itself.`}
-              </p>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-900">
+                {ar ? DEMO_FIELD_PROVENANCE.labelAr : DEMO_FIELD_PROVENANCE.labelEn}
+              </span>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {DEMO_FIELDS.map((preset) => {
                   const feddan = calculatePolygonAreaFeddan(preset.polygonBoundary);
@@ -221,14 +215,14 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
                           {ar ? preset.cropNameAr : preset.cropNameEn}
                         </span>
                         <span className="mt-1 block text-[11px] font-semibold text-[#576855]">
-                          {ar ? 'مساحة مضلع العينة: ' : 'Sample polygon area: '}
+                          
                           <span dir="ltr" className="bf-num">{feddan.toFixed(2)}</span>
                           {ar ? ' فدان (' : ' feddan ('}
                           <span dir="ltr" className="bf-num">{preset.areaHa.toFixed(2)}</span>
                           {ar ? ' هكتار)' : ' ha)'}
                         </span>
                       </span>
-                      <span aria-hidden className="shrink-0 text-xs font-bold text-[#384536]"></span>
+                      <LeafIcon className="w-5 h-5 shrink-0 text-[#384536]" size={20} />
                     </button>
                   );
                 })}
@@ -242,14 +236,14 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
                 disabled={isGpsLocating}
                 className="flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[#384536]/15 bg-[#EDE6D9] px-4 py-3 text-sm font-bold text-[#384536] shadow-xs transition active:scale-[0.98] disabled:opacity-60"
               >
-                <span aria-hidden></span>
+                <MapPinIcon className="w-5 h-5" size={20} />
                 {isGpsLocating
                   ? ar
-                    ? 'جارٍ تحديد نقطة موقعك…'
-                    : 'Locating your point…'
+                    ? 'جارٍ التحديد…'
+                    : 'Locating…'
                   : ar
-                    ? 'استخدم موقعي الحالي (نقطة فقط)'
-                    : 'Use my current location (point only)'}
+                    ? 'موقعي الحالي'
+                    : 'My location'}
               </button>
               {gpsNote && (
                 <p role="status" className="rounded-2xl bg-emerald-50 px-3 py-2 text-xs font-bold leading-relaxed text-emerald-900">
@@ -259,14 +253,14 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
 
               <div className="space-y-1.5">
                 <label htmlFor="farm-name" className="block text-xs font-bold text-[#576855]">
-                  {ar ? 'اسم الحقل *' : 'Field name *'}
+                  {ar ? 'الاسم *' : 'Name *'}
                 </label>
                 <input
                   id="farm-name"
                   type="text"
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
-                  placeholder={ar ? 'مثال: أرض الترعة الشمالية' : 'e.g. North canal field'}
+                  placeholder={ar ? 'أرض الترعة' : 'Canal plot'}
                   autoComplete="off"
                   className="min-h-11 w-full rounded-2xl border border-[#384536]/15 bg-[#FAF7F2] px-4 py-2.5 text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                 />
@@ -275,7 +269,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <label htmlFor="farm-lat" className="block text-xs font-bold text-[#576855]">
-                    {ar ? 'خط العرض (Lat) *' : 'Latitude *'}
+                    {ar ? 'Lat *' : 'Lat *'}
                   </label>
                   <input
                     id="farm-lat"
@@ -292,7 +286,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="farm-lon" className="block text-xs font-bold text-[#576855]">
-                    {ar ? 'خط الطول (Lon) *' : 'Longitude *'}
+                    {ar ? 'Lon *' : 'Lon *'}
                   </label>
                   <input
                     id="farm-lon"
@@ -312,7 +306,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <label htmlFor="farm-area" className="block text-xs font-bold text-[#576855]">
-                    {ar ? 'المساحة المعلنة (فدان) *' : 'Declared area (feddan) *'}
+                    {ar ? 'فدان *' : 'Feddan *'}
                   </label>
                   <input
                     id="farm-area"
@@ -325,15 +319,10 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
                     placeholder={ar ? 'مثال: 12.5' : 'e.g. 12.5'}
                     className="min-h-11 w-full rounded-xl border border-[#384536]/15 bg-[#FAF7F2] px-3 py-2 font-mono text-base text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
                   />
-                  <p className="text-[11px] leading-relaxed text-[#7E907C]">
-                    {ar
-                      ? 'مساحة بتعلنها بنفسك، مش قياس. بعد رسم الحدود هنقارنها بمساحة المضلع.'
-                      : 'Your declared area, not a measurement. It will be compared with the drawn polygon area.'}
-                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="farm-crop" className="block text-xs font-bold text-[#576855]">
-                    {ar ? 'المحصول الحالي أو السابق *' : 'Current or previous crop *'}
+                    {ar ? 'المحصول *' : 'Crop *'}
                   </label>
                   <select
                     id="farm-crop"
@@ -360,13 +349,8 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
                 type="submit"
                 className="min-h-[52px] w-full rounded-2xl bg-[#384536] px-4 py-3 text-sm font-bold text-[#FAF7F2] shadow-md transition hover:bg-[#2F3C2E] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#384536] focus-visible:ring-offset-2"
               >
-                {ar ? 'حفظ النقطة والمتابعة لرسم الحدود ' : 'Save point and continue to draw the boundary '}
+                <span className="inline-flex items-center gap-2"><CheckIcon className="w-5 h-5" size={20} />{ar ? 'احفظ وارسم' : 'Save and draw'}</span>
               </button>
-              <p className="text-center text-[11px] leading-relaxed text-[#7E907C]">
-                {ar
-                  ? 'الخطوة الجاية على الخريطة: ارسم حدود أرضك بنفسك (3 نقاط على الأقل). من غير رسم، مفيش حدود.'
-                  : 'Next step on the map: draw your own boundary (at least 3 points). Without drawing, there is no boundary.'}
-              </p>
             </form>
           )}
         </div>

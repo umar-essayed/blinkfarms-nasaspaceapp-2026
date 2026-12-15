@@ -33,7 +33,7 @@ declare global {
 // - Fake demo sign-in and the hardcoded Google client id / unverified JWT
 //   decode stay removed; Google renders only when NEXT_PUBLIC_GOOGLE_CLIENT_ID
 //   is set, Supabase button only when configured. No invented claims: the
-//   original "NASA observatories" subtitle is replaced with an honest line.
+//   original observatory subtitle is replaced with an honest line.
 // - Real client validation with Arabic field errors (original relied on
 //   browser bubbles only), show/hide password kept from the original.
 
@@ -219,18 +219,18 @@ function LoginForm() {
         : await accountApi.login(email.trim(), password);
       if (!data.success || !data.user) {
         const messages: Record<string, [string, string]> = {
-          invalid_credentials: ['بيانات الدخول غير صحيحة، تأكد من البريد وكلمة المرور', 'Invalid email or password'],
-          email_already_registered: ['هذا البريد مسجل مسبقاً، جرّب تسجيل الدخول بدل إنشاء حساب', 'User already registered. Please sign in'],
+          invalid_credentials: ['البريد أو كلمة المرور غلط', 'Invalid email or password'],
+          email_already_registered: ['البريد مسجل — سجّل دخول', 'Already registered — sign in'],
           invalid_email_or_password: ['بريد غير صحيح أو كلمة مرور أقل من 8 أحرف', 'Invalid email or password under 8 characters'],
-          rate_limited: ['محاولات كثيرة، انتظر شوية ثم حاول مرة أخرى', 'Too many attempts, please wait and retry'],
+          rate_limited: ['محاولات كتير — استنى شوية', 'Too many attempts — wait a bit'],
         };
-        const msg = messages[data.error || ''] || ['حدث خطأ أثناء المصادقة، حاول مرة أخرى', 'Authentication error, please retry'];
+        const msg = messages[data.error || ''] || ['حصل خطأ، حاول تاني', 'Something failed, retry'];
         setAuthError(ar ? msg[0] : msg[1]);
         return;
       }
       handleSuccessfulAuth(data.user as AccountUser & UserProfile);
     } catch {
-      setAuthError(ar ? 'تعذر الاتصال بالخادم، تأكد من الإنترنت وحاول مرة أخرى' : 'Could not reach the server, check your connection and retry');
+      setAuthError(ar ? 'مفيش اتصال بالخادم' : 'Could not reach the server');
     } finally {
       setIsLoading(false);
     }
@@ -301,17 +301,12 @@ function LoginForm() {
           <h1 className="text-lg sm:text-xl lg:text-2xl font-black text-[#243023] tracking-tight">
             {isRegisterMode
               ? ar
-                ? 'إنشاء حساب مزارع جديد'
-                : 'Create Farmer Account'
+                ? 'حساب جديد'
+                : 'New account'
               : ar
                 ? 'تسجيل الدخول'
                 : 'Sign In'}
           </h1>
-          <p className="text-xs lg:text-sm text-[#576855]">
-            {ar
-              ? 'سجّل دخولك لمتابعة حقلك وبياناته'
-              : 'Sign in to follow your field and its data'}
-          </p>
         </div>
 
         {/* Tab Switcher (original) */}
@@ -368,9 +363,6 @@ function LoginForm() {
                   className="flex justify-center items-center w-full max-w-[260px] overflow-hidden"
                 />
               </div>
-              <p className="text-[11px] text-center text-[#7E907C]">
-                {ar ? 'تسجيل سريع ومباشر بحساب Google' : 'Direct one-click sign in with Google'}
-              </p>
             </div>
             <div className="flex items-center gap-2.5" aria-hidden="true">
               <div className="h-px flex-1 bg-[#384536]/10" />
@@ -387,7 +379,7 @@ function LoginForm() {
           {isRegisterMode && (
             <div>
               <label htmlFor="login-name" className={labelCls}>
-                {ar ? 'اسم المزارع أو الحقل (اختياري)' : 'Farmer or Field Name (optional)'}
+                {ar ? 'الاسم (اختياري)' : 'Name (optional)'}
               </label>
               <input
                 id="login-name"
@@ -397,7 +389,7 @@ function LoginForm() {
                 disabled={busy}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={ar ? 'مثال: مزرعة الحاج عبد الله' : 'e.g. Green Valley Farm'}
+                placeholder={ar ? 'اسمك أو مزرعتك' : 'Your name or farm'}
                 className={inputCls}
               />
             </div>
@@ -405,7 +397,7 @@ function LoginForm() {
 
           <div>
             <label htmlFor="login-email" className={labelCls}>
-              {ar ? 'البريد الإلكتروني' : 'Email Address'}
+              {ar ? 'البريد' : 'Email'}
             </label>
             <input
               id="login-email"
@@ -518,12 +510,11 @@ function LoginForm() {
 
       {/* Footer (original) */}
       <footer className="w-full max-w-sm sm:max-w-md mx-auto text-center text-[11px] text-[#7E907C] font-medium shrink-0 space-y-1">
-        <p>BlinkFarms — NASA Space Apps Challenge 2026</p>
         <Link
           href="/"
           className="inline-flex items-center min-h-[44px] px-2 font-bold text-[#576855] hover:text-[#243023] underline underline-offset-4"
         >
-          {ar ? 'الصفحة الرئيسية وحدود المنتج' : 'Home and product limits'}
+          {ar ? 'الرئيسية' : 'Home'}
         </Link>
       </footer>
     </main>

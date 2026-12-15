@@ -10,7 +10,7 @@ import type { Language } from './types';
 
 const ar = {
   appName: 'BlinkFarms',
-  tagline: 'بيانات الحقل بمصدرها ووقتها، أو «غير متاح»',
+  tagline: 'بيانات بمصدرها ووقتها — أو غير متاح',
   tabRadar: 'الحقل',
   tabRotation: 'الدورة',
   tabChat: 'المساعد',
@@ -25,7 +25,7 @@ const ar = {
   // Data availability states
   statusLoading: 'جاري جلب بيانات الحقل…',
   statusReady: 'بيانات مرجعة من المحرك',
-  statusDegraded: 'بيانات متدهورة — الأرقام محجوبة',
+  statusDegraded: '⚠️ بيانات ناقصة — الأرقام محجوبة',
   statusError: 'تعذر جلب البيانات',
   statusNotConfigured: 'المصدر غير مهيأ',
   statusUnavailable: 'غير متاح',
@@ -40,28 +40,23 @@ const ar = {
   userInput: 'مدخلاتك',
   historical: 'أرشيف',
   live: 'رصد حديث',
-  degradedNote:
-    'المحرك رجّع بيانات تركيبية احتياطية، فحجبنا الأرقام بدل عرضها كأنها قياس. جرّب تاني أو راجع تهيئة المحرك.',
-  errorNote:
-    'مفيش رد صالح من محرك الحساب. الخريطة والحقل لسه ظاهرين، لكن قرارات الري والرش مش هتتعرض من غير بيانات.',
-  notConfiguredNote:
-    'مصدر البيانات ده مش مهيأ بمفتاح/حساب لسه، فمفيش أرقام تتعرض منه.',
+  degradedNote: '⚠️ بيانات احتياطية — الأرقام محجوبة. جرّب تاني.',
+  errorNote: '⚠️ المحرك لا يرد — القرارات محجوبة.',
+  notConfiguredNote: '⚠️ المصدر غير مهيأ — لا أرقام.',
   emptyNote: 'لسه مفيش بيانات للحقل ده.',
-  modelEstimateNote:
-    'مؤشرات النبات دي مخرجات نموذج حسابي، مش قياس ميداني معاير. اعتبرها إشارة للمراجعة، مش حكم نهائي.',
-  weatherDelayedNote:
-    'بيانات الطقس اليومية بتوصل متأخرة عن يومها؛ التاريخ المعروض هو تاريخ الرصد الفعلي، مش النهاردة بالضرورة.',
+  modelEstimateNote: '📐 مؤشرات نموذج — ليست قياسًا ميدانيًا.',
+  weatherDelayedNote: '🕐 طقس تاريخي متأخر — التاريخ المعروض تاريخ الرصد.',
 
   // Dashboard decisions
   decisionsTitle: 'قرارات الحقل',
-  irrigationToday: 'ري اليوم (من المحرك)',
+  irrigationToday: '💧 ري اليوم',
   irrigationDepth: 'عمق المياه',
   perFeddan: 'م³/فدان',
   totalForField: 'إجمالي الحقل',
   sprayWindow: 'نافذة الرش',
   spraySafe: 'الظروف المقاسة تسمح',
   sprayUnsafe: 'الظروف المقاسة لا تسمح',
-  sprayUnknown: 'مش محسوبة — بيانات طقس غير كافية',
+  sprayUnknown: 'غير محسوبة',
   wind: 'الرياح',
   humidity: 'الرطوبة النسبية',
   rain: 'المطر',
@@ -72,17 +67,17 @@ const ar = {
   deltaEsi: 'تغير ESI في ٧ أيام',
   ndvi: 'NDVI (مرجع من المحرك)',
   rootMoisture: 'رطوبة منطقة الجذور (نموذج)',
-  alertActive: 'المحرك رافع تنبيه إجهاد',
-  alertNone: 'المحرك مش رافع تنبيه إجهاد حاليًا',
+  alertActive: '⚠️ تنبيه إجهاد',
+  alertNone: '✅ لا تنبيه إجهاد',
   indicatorsTitle: 'مؤشرات المحرك',
-  details: 'التفاصيل والمصادر',
+  details: 'المصادر',
   equations: 'المعادلات',
 
   // Weather card
-  weatherTitle: 'طقس الحقل اليومي',
+  weatherTitle: '🌤️ طقس الحقل',
   weatherLoading: 'جاري جلب طقس الحقل…',
   weatherError: 'تعذر جلب الطقس',
-  weatherEstimated: 'تقدير مناخي — المصدر المباشر لم يرد',
+  weatherEstimated: '📐 تقدير مناخي',
   tempMean: 'متوسط الحرارة',
   tempHighLow: 'العظمى / الصغرى',
   solar: 'الإشعاع الشمسي',
@@ -90,19 +85,17 @@ const ar = {
   hideProvenance: 'إخفاء المصدر',
 
   // Rotation banner
-  rotationLocalSim:
-    'محرك الحساب لم يرد، فالمعروض محاكاة محلية تقديرية داخل المتصفح — مش نتيجة خادم ولا أرقام معتمدة.',
+  rotationLocalSim: '⚠️ محاكاة محلية تقديرية — المحرك لا يرد.',
   rotationLoading: 'جاري حساب استراتيجيات الدورة…',
 
-  disclaimer:
-    'أداة دعم قرار استرشادية. أي رقم بلا مصدر وحالة وتاريخ لا يُعرض، والقرار النهائي للمزارع والمرشد المحلي.',
+  disclaimer: '⚠️ إرشادي فقط — القرار النهائي للمزارع.',
 };
 
 export type Dictionary = typeof ar;
 
 const en: Dictionary = {
   appName: 'BlinkFarms',
-  tagline: 'Field data with its source and time, or “unavailable”',
+  tagline: 'Data with source & time — or unavailable',
   tabRadar: 'Field',
   tabRotation: 'Rotation',
   tabChat: 'Assistant',
@@ -116,7 +109,7 @@ const en: Dictionary = {
 
   statusLoading: 'Loading field data…',
   statusReady: 'Data returned by the engine',
-  statusDegraded: 'Degraded data — numbers withheld',
+  statusDegraded: '⚠️ Incomplete data — numbers withheld',
   statusError: 'Could not load data',
   statusNotConfigured: 'Source not configured',
   statusUnavailable: 'Unavailable',
@@ -131,27 +124,22 @@ const en: Dictionary = {
   userInput: 'Your input',
   historical: 'Historical',
   live: 'Recent observation',
-  degradedNote:
-    'The engine returned synthetic fallback data, so numbers are withheld instead of shown as measurements. Retry or check the engine configuration.',
-  errorNote:
-    'No valid response from the calculation engine. The map and field still show, but irrigation/spray decisions need real data.',
-  notConfiguredNote:
-    'This data source is not configured with a key/account yet, so it has no numbers to show.',
+  degradedNote: '⚠️ Fallback data — numbers withheld. Retry.',
+  errorNote: '⚠️ Engine not responding — decisions withheld.',
+  notConfiguredNote: '⚠️ Source not configured — no numbers.',
   emptyNote: 'No data for this field yet.',
-  modelEstimateNote:
-    'Plant indicators are model outputs, not calibrated field measurements. Treat them as a prompt to check, not a final verdict.',
-  weatherDelayedNote:
-    'Daily weather arrives with a delay; the date shown is the actual observation date, not necessarily today.',
+  modelEstimateNote: '📐 Model indicators — not field measurements.',
+  weatherDelayedNote: '🕐 Delayed historical weather — date shown is observation date.',
 
   decisionsTitle: 'Field decisions',
-  irrigationToday: 'Irrigation today (from engine)',
+  irrigationToday: '💧 Irrigation today',
   irrigationDepth: 'Water depth',
   perFeddan: 'm³/feddan',
   totalForField: 'Field total',
   sprayWindow: 'Spray window',
   spraySafe: 'Measured conditions allow it',
   sprayUnsafe: 'Measured conditions do not allow it',
-  sprayUnknown: 'Not computed — insufficient weather data',
+  sprayUnknown: 'Not computed',
   wind: 'Wind',
   humidity: 'Relative humidity',
   rain: 'Rain',
@@ -162,28 +150,26 @@ const en: Dictionary = {
   deltaEsi: '7-day ESI change',
   ndvi: 'NDVI (returned by engine)',
   rootMoisture: 'Root-zone moisture (model)',
-  alertActive: 'Engine is raising a stress alert',
-  alertNone: 'Engine is not raising a stress alert right now',
+  alertActive: '⚠️ Stress alert',
+  alertNone: '✅ No stress alert',
   indicatorsTitle: 'Engine indicators',
-  details: 'Details & sources',
+  details: 'Sources',
   equations: 'Equations',
 
-  weatherTitle: 'Daily field weather',
+  weatherTitle: '🌤️ Field weather',
   weatherLoading: 'Loading field weather…',
   weatherError: 'Could not load weather',
-  weatherEstimated: 'Climatology estimate — live source did not respond',
+  weatherEstimated: '📐 Climate estimate',
   tempMean: 'Mean temperature',
   tempHighLow: 'High / low',
   solar: 'Solar radiation',
   showProvenance: 'Source & state',
   hideProvenance: 'Hide source',
 
-  rotationLocalSim:
-    'The calculation engine did not respond, so this is a local in-browser simulation estimate — not a server result or certified figures.',
+  rotationLocalSim: '⚠️ Local simulation estimate — engine not responding.',
   rotationLoading: 'Computing rotation strategies…',
 
-  disclaimer:
-    'Decision-support guidance only. Any number without a source, state, and date is not shown; the final call is the farmer’s and local advisor’s.',
+  disclaimer: '⚠️ Guidance only — final call is the farmer’s.',
 };
 
 export const I18N: Record<Language, Dictionary> = { ar, en };

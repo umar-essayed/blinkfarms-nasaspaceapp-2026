@@ -39,6 +39,21 @@ export interface DeterministicReply {
   invokedTools: ToolResultLike[];
 }
 
+/**
+ * User-visible text never names the upstream weather provider or any
+ * competition: generic descriptive labels only (source + age stay).
+ */
+export function cleanVisible(text: string, lang: ChatLang): string {
+  const ar = lang === 'ar';
+  return (text || '')
+    .replace(/fetch_nasa_drought_telemetry/gi, ar ? 'بيانات الحقل' : 'field data')
+    .replace(/NASA\s*POWER/gi, ar ? 'طقس تاريخي' : 'historical weather')
+    .replace(/Space\s*Apps(\s*Challenge)?/gi, '')
+    .replace(/\bNASA\b/gi, ar ? 'بيانات مناخية' : 'climate data')
+    .replace(/ناسا/g, 'بيانات مناخية')
+    .replace(/[ \t]{2,}/g, ' ');
+}
+
 const num = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null;
 const str = (v: unknown): string | null =>
@@ -134,10 +149,10 @@ function parseSalinity(q: string): string | null {
 }
 
 const PROVENANCE_LABEL: Record<string, [string, string]> = {
-  local_model_estimate: ['تقدير نموذج محلي من معاملات الكتالوج، ليس قياسًا ميدانيًا', 'local model estimate from catalog parameters, not a field measurement'],
-  python_engine_estimate: ['تقدير محرك Python من المدخلات الممررة', 'Python engine estimate from the provided inputs'],
-  python_engine: ['محرك Python', 'Python engine'],
-  internal_estimate_not_official: ['جدول إرشادات داخلي تقديري — ليست رسمية وليست من وزارة الزراعة', 'internal estimated guidance table — not official, not from the Ministry of Agriculture'],
+  local_model_estimate: ['📐 تقدير نموذج محلي — ليس قياسًا', '📐 local model estimate — not a measurement'],
+  python_engine_estimate: ['📐 تقدير المحرك', '📐 engine estimate'],
+  python_engine: ['⚙️ المحرك', '⚙️ engine'],
+  internal_estimate_not_official: ['📐 إرشادات داخلية تقديرية — ليست رسمية', '📐 internal estimated guidance — not official'],
 };
 
 const FIELD_LABEL: Record<string, [string, string]> = {
@@ -179,7 +194,7 @@ const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', '
 /** Format a tool result: summary first, then its actual numbers/fields + source. */
 export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
   const ar = lang === 'ar';
-  const lines: string[] = [ar ? tool.summaryAr : tool.summaryEn];
+  const lines: string[] = [cleanVisible(ar ? tool.summaryAr : tool.summaryEn, lang)];
   const out = tool.output && typeof tool.output === 'object' ? tool.output : {};
   const unavailableKeys: string[] = [];
   const rows: string[] = [];
@@ -196,7 +211,7 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
       } else if (typeof v === 'boolean') {
         rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${v ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no'}**`);
       } else if (typeof v === 'string' && v.trim() && v.length <= 600) {
-        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: ${v.trim()}`);
+        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: ${cleanVisible(v.trim(), lang)}`);
       } else if (v && typeof v === 'object' && !Array.isArray(v) && depth < 1) {
         walk(v, depth + 1);
       }
@@ -209,8 +224,8 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
   }
   const prov = typeof out.provenance === 'string' ? PROVENANCE_LABEL[out.provenance] : null;
   if (prov) lines.push(ar ? `المصدر: ${prov[0]}.` : `Source: ${prov[1]}.`);
-  else if (typeof out.provenance === 'string') lines.push(ar ? `المصدر: ${out.provenance}.` : `Source: ${out.provenance}.`);
-  return lines.join('\n');
+  else if (typeof out.provenance === 'string') lines.push(ar ? `المصدر: ${cleanVisible(out.provenance, lang)}.` : `Source: ${cleanVisible(out.provenance, lang)}.`);
+  return cleanVisible(lines.join('\n'), lang);
 }
 
 /** Available vs unavailable field facts, exactly as passed by the app. */
@@ -229,18 +244,18 @@ export function fieldFacts(ctx: Record<string, any>, lang: ChatLang): { availabl
   add('المساحة (فدان)', 'Area (feddans)', num(ctx.areaFeddan) !== null ? String(ctx.areaFeddan) : null);
   add('إحداثيات الحقل', 'Field coordinates',
     lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
-      ? ar ? 'متاحة وممررة للأدوات (لا تُعرض رقميًا)' : 'available, passed to tools (not shown numerically)'
+      ? ar ? 'متاحة' : 'available'
       : null);
   add('المحصول السابق', 'Previous crop', str(ctx.previousCrop));
   add('نوع التربة', 'Soil type', str(ctx.soilType));
   add('مستوى الملوحة المسجل', 'Recorded salinity level', str(ctx.salinityRiskLevel));
   add('ملوحة مقاسة EC (dS/m)', 'Measured salinity EC (dS/m)', num(ctx.ecSalinity) !== null ? String(ctx.ecSalinity) : null);
   add('نظام الري', 'Irrigation system', str(ctx.irrigationType));
-  add('طبقة صماء (من إجاباتك، بلا عمق مقاس)', 'Hardpan (from your answers, no measured depth)',
+  add('طبقة صماء (من إجاباتك)', 'Hardpan (your answers)',
     typeof ctx.hardpanDetected === 'boolean'
       ? ctx.hardpanDetected ? (ar ? 'مشتبه بها' : 'suspected') : ar ? 'غير مشتبه بها' : 'not suspected'
       : null);
-  add('ملخص الطقس الممرر', 'Provided weather summary', str(ctx.weatherSummary));
+  add('ملخص الطقس', 'Weather summary', str(ctx.weatherSummary) ? cleanVisible(str(ctx.weatherSummary)!, lang) : null);
   add('رطوبة التربة الحالية θ', 'Current soil moisture θ', num(ctx.thetaCurrent) !== null ? String(ctx.thetaCurrent) : null);
   add('NDVI الحالي', 'Current NDVI', num(ctx.currentNDVI) !== null ? String(ctx.currentNDVI) : null);
   add('مؤشر الإجهاد ESI', 'Stress index ESI', num(ctx.currentESI) !== null ? String(ctx.currentESI) : null);
@@ -252,25 +267,25 @@ function disclosureFooter(lang: ChatLang, disclosure: DeterministicDisclosure): 
   if (lang === 'ar') {
     const why =
       disclosure === 'not_configured'
-        ? 'نموذج المحادثة غير مهيأ على الخادم'
+        ? 'النموذج غير مهيأ'
         : disclosure === 'groq_unreachable'
           ? 'تعذر الوصول لنموذج المحادثة'
-          : 'رُفض رد النموذج لأنه احتوى أرقامًا لا مصدر لها في بيانات الحقل/الأدوات';
-    return `\n\n— وضع حتمي (قواعد + أدوات، بدون نموذج لغوي) لأن ${why}. الأرقام أعلاه من بيانات الحقل الممررة أو الأدوات المذكورة فقط، و«غير متاح» تعني غياب البيانات فعلًا.`;
+          : 'رُفض رد بلا مصدر';
+    return `\n\n— ⚙️ وضع حتمي (${why}). الأرقام من الأدوات فقط.`;
   }
   const why =
     disclosure === 'not_configured'
-      ? 'the chat model is not configured on the server'
+      ? 'model not configured'
       : disclosure === 'groq_unreachable'
-        ? 'the chat model is unreachable'
-        : 'the model reply was rejected for numbers with no source in field data/tools';
-  return `\n\n— Deterministic mode (rules + tools, no language model) because ${why}. Numbers above come only from the provided field data or the named tools; "unavailable" means the data is genuinely missing.`;
+        ? 'model unreachable'
+        : 'unsourced reply rejected';
+  return `\n\n— ⚙️ Deterministic mode (${why}). Numbers from tools only.`;
 }
 
 const CAPABILITIES_AR =
-  'أقدر أجاوب من بيانات حقلّك الممررة والأدوات عن: حالة الحقل وبياناته المتاحة/غير المتاحة، جرعة الري (لو قياسات الرطوبة متاحة)، عطش/بيانات الحقل من المحرك، خطة الدورة الزراعية، سيناريو «ماذا لو» (نقص مياه %/حرارة/محصول بديل)، تجربة محصول مع الملوحة، مواعيد/تسميد/آفات/اقتصاديات محصول (إرشادات داخلية تقديرية، ليست رسمية)، درجة صحة الحقل، وتاريخ الحقل. أي بيانات غائبة هقول «غير متاح» صراحة بدل التخمين.';
+  'اسألني عن:\n💧 الري · 🌡️ العطش/الرطوبة · 🔄 الدورة · 🧪 تجربة محصول · 📅 المواعيد/التسميد/الآفات · 🏅 درجة الحقل · 📜 تاريخه\nالناقص = «غير متاح»، من غير تخمين.';
 const CAPABILITIES_EN =
-  'I can answer from your provided field data and tools about: field status (available vs unavailable data), irrigation dose (when moisture inputs exist), thirst/telemetry from the engine, rotation plan, what-if scenarios (water cut % / heatwave / alternate crop), crop trials under salinity, planting/fertilizer/pests/economics per crop (internal estimates, not official), field health score, and field history. Missing data is stated as unavailable, never guessed.';
+  'Ask me:\n💧 irrigation · 🌡️ thirst/moisture · 🔄 rotation · 🧪 crop trial · 📅 planting/fertilizer/pests · 🏅 field score · 📜 history\nMissing = "unavailable", never guessed.';
 
 export async function deterministicReply(opts: {
   message: string;
@@ -292,14 +307,14 @@ export async function deterministicReply(opts: {
     return { reply: formatToolResult(tool, lang) + disclosureFooter(lang, disclosure), intent, invokedTools };
   };
   const plain = (intent: string, text: string): DeterministicReply => ({
-    reply: text + disclosureFooter(lang, disclosure),
+    reply: cleanVisible(text, lang) + disclosureFooter(lang, disclosure),
     intent,
     invokedTools,
   });
 
   // Greeting / help — short, no field recitation.
   if (/^\s*(السلام عليكم|سلام|أهلا|اهلا|مرحبا|صباح الخير|مساء الخير|hi|hello|hey)(?=\s|$|[!،.؟?])/.test(q) && q.length <= 40) {
-    return plain('greeting', ar ? `أهلاً بك! ${CAPABILITIES_AR}` : `Hello! ${CAPABILITIES_EN}`);
+    return plain('greeting', ar ? `أهلاً 👋\n${CAPABILITIES_AR}` : `Hello 👋\n${CAPABILITIES_EN}`);
   }
   if (/تقدر تعمل|بتعمل ايه|بتعمل إيه|مساعدة|help|what can you do/.test(q)) {
     return plain('help', ar ? CAPABILITIES_AR : CAPABILITIES_EN);
@@ -326,8 +341,8 @@ export async function deterministicReply(opts: {
     const heat = parseHeatwaveC(q);
     if (pct === null && heat === null && !crop) {
       return plain('what_if_clarify', ar
-        ? 'غير متاح تشغيل «ماذا لو» بدون سيناريو محدد. حدّد واحدًا على الأقل: نقص مياه بنسبة (مثال: ماذا لو قللت المياه ٢٠٪؟)، أو ارتفاع حرارة (مثال: +٢ درجة)، أو محصول بديل بالاسم.'
-        : 'A what-if run is unavailable without a specific scenario. Give at least one lever: water cut percent (e.g. "what if water drops 20%?"), heatwave (e.g. +2°C), or an alternate crop by name.');
+        ? 'حدّد السيناريو: 💧 نقص مياه ٪ (مثال ٢٠٪) أو 🌡️ +درجات أو 🌾 محصول بديل.'
+        : 'Name the scenario: 💧 water cut % (e.g. 20%), 🌡️ +degrees, or 🌾 alternate crop.');
     }
     return runTool('what_if', 'simulate_what_if_scenario', {
       water_cut_percent: pct ?? 0,
@@ -367,8 +382,8 @@ export async function deterministicReply(opts: {
   if (topic) {
     if (!crop) {
       return plain('guidance_no_crop', ar
-        ? 'غير متاح: لم تذكر محصولًا، ولا توجد عندي أسعار رسمية أو إرشادات عامة بلا محصول. اذكر المحصول بالاسم (مثال: تسميد القمح؟) وسأرجع بالإرشادات الداخلية التقديرية مع وصفها بأنها ليست رسمية.'
-        : 'Unavailable: no crop was named, and I have no official prices or crop-less guidance. Name the crop (e.g. "wheat fertilization?") and I will return the internal estimated guidance, labelled not official.');
+        ? 'غير متاح بلا محصول. اذكره بالاسم — مثال: «تسميد القمح؟» (إرشادات داخلية تقديرية، ليست رسمية).'
+        : 'Unavailable without a crop. Name it — e.g. "wheat fertilization?" (internal estimate, not official).');
     }
     return runTool('guidance', 'query_ithmar_knowledge_base', { crop_name: crop, topic });
   }
@@ -410,12 +425,12 @@ export async function deterministicReply(opts: {
     const summary = str(ctx.weatherSummary);
     if (summary) {
       return plain('weather_provided', ar
-        ? `ملخص الطقس الممرر من حالة الحقل: ${summary}\nالمصدر: بيانات التطبيق الممررة؛ تاريخ هذا الملخص غير متاح عندي، فلا أعامله كتوقع لحظي.`
-        : `Weather summary provided by field state: ${summary}\nSource: app-provided data; its date is unavailable to me, so I do not treat it as a live forecast.`);
+        ? `🌤️ ${cleanVisible(summary, lang)}\nالمصدر: بيانات التطبيق · التاريخ: غير متاح`
+        : `🌤️ ${cleanVisible(summary, lang)}\nSource: app data · date: unavailable`);
     }
     return plain('weather_unavailable', ar
-      ? 'غير متاح: لا يوجد ملخص طقس ممرر لحقلك في هذه المحادثة، ولن أخترع توقعًا. افتح بطاقة الطقس في التطبيق أولًا ثم اسألني، أو اسأل عن بيانات الحقل من المحرك.'
-      : 'Unavailable: no weather summary was provided for your field in this chat, and I will not invent a forecast. Open the weather card in the app first, or ask for engine telemetry.');
+      ? '🌤️ غير متاح هنا — افتح بطاقة الطقس في التطبيق.'
+      : '🌤️ Unavailable here — open the weather card in the app.');
   }
 
   // Telemetry / thirst / vegetation.
@@ -427,10 +442,10 @@ export async function deterministicReply(opts: {
   if (/حالة الحقل|بيانات الحقل|ملخص الحقل|field status|field data|summary/.test(q)) {
     const { available, unavailable } = fieldFacts(ctx, lang);
     const parts: string[] = [];
-    parts.push(ar ? 'بيانات الحقل الممررة فعليًا من التطبيق:' : 'Field data actually provided by the app:');
-    parts.push(available.length ? available.join('\n') : ar ? '• لا شيء ممرر بعد.' : '• Nothing provided yet.');
+    parts.push(ar ? '🌾 بيانات الحقل:' : '🌾 Field data:');
+    parts.push(available.length ? available.join('\n') : ar ? '• لا بيانات بعد.' : '• No data yet.');
     if (unavailable.length) {
-      parts.push(ar ? `غير متاح (لم يُمرَّر): ${unavailable.join('، ')}.` : `Unavailable (not provided): ${unavailable.join(', ')}.`);
+      parts.push(ar ? `غير متاح: ${unavailable.join('، ')}.` : `Unavailable: ${unavailable.join(', ')}.`);
     }
     return plain('field_status', parts.join('\n'));
   }
@@ -442,22 +457,22 @@ export async function deterministicReply(opts: {
     const salinity = str(ctx.salinityRiskLevel);
     const ec = num(ctx.ecSalinity);
     lines.push(ar
-      ? `• نوع التربة: ${soilType ? `**${soilType}** (مسجل في حالة الحقل)` : 'غير متاح (لم يُسجَّل)'}`
-      : `• Soil type: ${soilType ? `**${soilType}** (recorded in field state)` : 'unavailable (not recorded)'}`);
+      ? `• التربة: ${soilType ? `**${soilType}**` : 'غير متاح'}`
+      : `• Soil: ${soilType ? `**${soilType}**` : 'unavailable'}`);
     lines.push(ar
-      ? `• مستوى الملوحة المسجل: ${salinity ? `**${salinity}**` : 'غير متاح'}${ec !== null ? `، وEC المقاسة/المسجلة **${ec} dS/m**` : '، وEC غير متاحة'}`
-      : `• Recorded salinity level: ${salinity ? `**${salinity}**` : 'unavailable'}${ec !== null ? `, recorded EC **${ec} dS/m**` : ', EC unavailable'}`);
+      ? `• الملوحة: ${salinity ? `**${salinity}**` : 'غير متاح'} · EC: ${ec !== null ? `**${ec} dS/m**` : 'غير متاح'}`
+      : `• Salinity: ${salinity ? `**${salinity}**` : 'unavailable'} · EC: ${ec !== null ? `**${ec} dS/m**` : 'unavailable'}`);
     lines.push(ar
       ? `• الطبقة الصماء: ${typeof ctx.hardpanDetected === 'boolean'
           ? ctx.hardpanDetected
-            ? 'مشتبه بها من إجاباتك، بدون عمق مقاس — التأكد يحتاج فحصًا ميدانيًا'
-            : 'غير مشتبه بها حسب إجاباتك، لا قياس ميداني'
-          : 'غير متاح (لم تُسجَّل إجابة عنها)'}`
+            ? 'مشتبه بها (إجاباتك) — بلا عمق مقاس'
+            : 'غير مشتبه بها (إجاباتك)'
+          : 'غير متاح'}`
       : `• Hardpan: ${typeof ctx.hardpanDetected === 'boolean'
           ? ctx.hardpanDetected
-            ? 'suspected from your answers, no measured depth — needs a field check'
-            : 'not suspected per your answers, not a field measurement'
-          : 'unavailable (no recorded answer)'}`);
+            ? 'suspected (your answers) — no measured depth'
+            : 'not suspected (your answers)'
+          : 'unavailable'}`);
     return plain('soil', lines.join('\n'));
   }
 
@@ -469,6 +484,6 @@ export async function deterministicReply(opts: {
   // Unknown: honest scope, no invented answer.
   const { unavailable } = fieldFacts(ctx, lang);
   return plain('unknown', ar
-    ? `غير متاح عندي إجابة موثقة عن هذا السؤال في الوضع الحتمي، ولن أخمن. ${CAPABILITIES_AR}${unavailable.length ? `\nبيانات ناقصة حاليًا تحدّ الإجابات: ${unavailable.join('، ')}.` : ''}`
-    : `I have no grounded answer to that in deterministic mode, and I will not guess. ${CAPABILITIES_EN}${unavailable.length ? `\nCurrently missing data limiting answers: ${unavailable.join(', ')}.` : ''}`);
+    ? `غير متاح — لن أخمن.\n${CAPABILITIES_AR}${unavailable.length ? `\nناقص: ${unavailable.join('، ')}.` : ''}`
+    : `Unavailable — no guessing.\n${CAPABILITIES_EN}${unavailable.length ? `\nMissing: ${unavailable.join(', ')}.` : ''}`);
 }

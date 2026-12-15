@@ -400,10 +400,10 @@ export default function DedicatedChatPage() {
           'إزاي أعالج انضغاط باطن التربة؟',
         ]
       : [
-          'Should I irrigate today? What data do you need to answer?',
-          'Best 3-year crop succession to save water after my crop?',
-          'Are weather & wind conditions safe for spraying today?',
-          'How do I biologically remediate subsoil compaction?',
+          'Should I irrigate today?',
+          'Rotation after my crop?',
+          'Safe to spray today?',
+          'Fix subsoil compaction?',
         ];
 
   const handleVoiceNewMessage = (userText: string, assistantReply: string) => {
@@ -692,12 +692,12 @@ export default function DedicatedChatPage() {
           {/* Sessions List */}
           <div className="flex-1 overflow-y-auto py-2.5 space-y-1.5 scrollbar-none">
             <span className="text-[10px] font-bold text-[#7E907C] px-2 block mb-1">
-              {lang === 'ar' ? 'المحادثات السابقة' : 'Past Chats'}
+              {lang === 'ar' ? 'المحادثات' : 'Chats'}
             </span>
 
             {sessions.length === 0 && (
               <p className="px-2 py-2 text-[10px] font-bold text-[#7E907C] leading-relaxed">
-                {lang === 'ar' ? 'مفيش محادثات محفوظة على الجهاز ده لسه.' : 'No chats saved on this device yet.'}
+                {lang === 'ar' ? 'مفيش محادثات لسه.' : 'No chats yet.'}
               </p>
             )}
             {sessions.map((s) => (
@@ -732,11 +732,11 @@ export default function DedicatedChatPage() {
 
           {/* Sidebar Bottom: Cross-Session Central Memory Box */}
           <div className="pt-3 border-t border-[#384536]/10 space-y-2.5 shrink-0">
-            <div className="p-3 rounded-2xl bg-[#EDE6D9]/60 space-y-1.5 border border-[#384536]/10">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-bold text-[#243023]">
                 <div className="flex items-center gap-1.5">
                   <span aria-hidden="true">🧠</span>
-                  <span>{lang === 'ar' ? 'ملاحظات محلية (على هذا الجهاز)' : 'Local notes (this device)'}</span>
+                  <span>{lang === 'ar' ? 'ملاحظات الجهاز' : 'Device notes'}</span>
                 </div>
                 {centralMemory.length > 0 && (
                   <button
@@ -754,7 +754,7 @@ export default function DedicatedChatPage() {
               <div className="space-y-1 max-h-24 overflow-y-auto">
                 {centralMemory.length === 0 ? (
                   <p className="text-[10px] text-[#7E907C] italic">
-                    {lang === 'ar' ? 'لا ملاحظات محفوظة على الجهاز ده.' : 'No notes saved on this device.'}
+                    {lang === 'ar' ? 'مفيش ملاحظات.' : 'No notes.'}
                   </p>
                 ) : (
                   centralMemory.map((mem, idx) => (
@@ -772,7 +772,7 @@ export default function DedicatedChatPage() {
               className="w-full py-2 px-3 rounded-xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold flex items-center justify-center gap-2 transition-all border border-[#384536]/10 shadow-xs"
             >
               <span aria-hidden="true">🛰️</span>
-              <span>{lang === 'ar' ? 'الرجوع للرادار' : 'Back to Radar'}</span>
+              <span>{lang === 'ar' ? 'الرادار' : 'Radar'}</span>
             </Link>
           </div>
         </div>
@@ -783,47 +783,47 @@ export default function DedicatedChatPage() {
          ========================================================================= */}
       <main className="flex-1 flex flex-col h-full min-h-0 overflow-hidden min-w-0 bg-[#F8F5EE]">
         {/* Top Header Bar */}
-        <header className="h-14 sm:h-16 px-4 sm:px-6 bg-[#FAF7F2] border-b border-[#384536]/10 flex items-center justify-between shrink-0 shadow-xs">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-14 sm:h-16 px-3 sm:px-6 bg-[#FAF7F2] border-b border-[#384536]/10 flex items-center gap-2 shrink-0 shadow-xs">
+          <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
             <button
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              className="p-2 rounded-xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] text-xs font-bold transition-all active:scale-95 shadow-xs shrink-0"
+              className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] text-xs font-bold transition-all active:scale-95 shadow-xs shrink-0"
               title={lang === 'ar' ? 'المحادثات والذاكرة' : 'Toggle Sidebar'}
               aria-label={lang === 'ar' ? 'المحادثات والذاكرة' : 'Toggle sidebar'}
             >
               ☰
             </button>
 
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2.5 flex-1 min-w-0">
               <img src="/blink-ai-logo.png" alt="BlinkAI" className="w-8 h-8 rounded-full object-cover border border-[#384536]/30 shrink-0 shadow-sm" />
-              <div className="truncate">
+              <div className="flex-1 min-w-0">
                 <span className="text-sm font-black text-[#243023] block truncate">
-                  BlinkAI — {activeSession?.title || (lang === 'ar' ? 'مساعدك الزراعي' : 'Advisor')}
+                  {activeSession?.title || (lang === 'ar' ? 'المساعد' : 'Assistant')}
                 </span>
                 <span className="text-[10px] text-[#7E907C] font-semibold block truncate [unicode-bidi:isolate]">
                   {fieldSource === 'sample'
-                    ? lang === 'ar' ? 'سياق عينة توضيحية · ' : 'Sample-field context · '
+                    ? lang === 'ar' ? 'عينة · ' : 'Sample · '
                     : fieldSource === 'custom'
-                      ? lang === 'ar' ? 'سياق حقلّك المرسوم · ' : 'Your drawn field · '
+                      ? lang === 'ar' ? 'حقلّك · ' : 'Your field · '
                       : ''}
                   {fieldName
                     ? `${fieldName}${areaFeddan !== null ? ` • ${areaFeddan} ${lang === 'ar' ? 'فدان' : 'feddans'}` : ''}`
-                    : lang === 'ar' ? 'لم يتم اختيار حقل بعد — بيانات الحقل غير متاحة' : 'No field selected yet — field data unavailable'}
+                    : lang === 'ar' ? 'مفيش حقل مختار' : 'No field selected'}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={toggleLang}
-              className="text-xs font-bold px-3 py-1.5 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] active:scale-95 transition-all"
+              className="inline-flex items-center min-h-[44px] text-xs font-bold px-3 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] active:scale-95 transition-all"
             >
               {lang === 'ar' ? 'English' : 'عربي'}
             </button>
             <Link
               href="/dashboard"
-              className="text-xs font-bold p-2 rounded-full bg-[#EDE6D9] text-[#576855] hover:bg-[#384536] hover:text-white active:scale-95 transition-all flex items-center justify-center w-8 h-8"
+              className="text-xs font-bold rounded-full bg-[#EDE6D9] text-[#576855] hover:bg-[#384536] hover:text-white active:scale-95 transition-all flex items-center justify-center w-11 h-11"
               title={lang === 'ar' ? 'الرجوع للرادار' : 'Back to Radar'}
               aria-label={lang === 'ar' ? 'الرجوع للرادار' : 'Back to Radar'}
             >
@@ -861,7 +861,7 @@ export default function DedicatedChatPage() {
                     <div className="mb-2 pb-2 border-b border-[#384536]/8 space-y-1.5">
                       <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#576855]">
                         <span aria-hidden="true">⚡</span>
-                        <span>{lang === 'ar' ? 'الأدوات والمحركات المفعلة:' : 'Invoked Engines & Tools:'}</span>
+                        <span>{lang === 'ar' ? 'الأدوات:' : 'Tools:'}</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {m.toolsUsed.map((tool, idx) => (
@@ -890,16 +890,16 @@ export default function DedicatedChatPage() {
                             
                             {decision === 'confirmed' ? (
                               <span className="text-[#2F6E3E]">
-                                {lang === 'ar' ? `محفوظة محليًا على هذا الجهاز: ${item}` : `Saved locally on this device: ${item}`}
+                                {lang === 'ar' ? `اتحفظت: ${item}` : `Saved: ${item}`}
                               </span>
                             ) : decision === 'rejected' ? (
                               <span className="text-[#576855]">
-                                {lang === 'ar' ? `لم تُحفظ: ${item}` : `Not saved: ${item}`}
+                                {lang === 'ar' ? `ما اتحفظتش: ${item}` : `Not saved: ${item}`}
                               </span>
                             ) : (
                               <>
                                 <span className="text-[#576855]">
-                                  {lang === 'ar' ? `أحفظ محليًا؟ ${item}` : `Save locally? ${item}`}
+                                  {lang === 'ar' ? `أحفظ؟ ${item}` : `Save? ${item}`}
                                 </span>
                                 <button
                                   onClick={() => handleMemoryDecision(item, 'confirmed')}
@@ -966,7 +966,7 @@ export default function DedicatedChatPage() {
                     <div className="w-1.5 h-1.5 rounded-full bg-[#384536] animate-bounce" style={{ animationDelay: '300ms' }} />
                   </div>
                   <span className="text-[11px] font-semibold text-[#576855] animate-pulse">
-                    {lang === 'ar' ? 'جاري تجهيز الرد…' : 'Preparing a reply…'}
+                    {lang === 'ar' ? 'بيجهّز الرد…' : 'Replying…'}
                   </span>
                 </div>
               </div>
@@ -983,18 +983,16 @@ export default function DedicatedChatPage() {
                 <p className="mt-4 text-sm sm:text-base font-black text-[#243023]">
                   {lang === 'ar' ? 'اسأل عن حقلّك' : 'Ask about your field'}
                 </p>
-                <p className="mt-1 text-[11px] font-semibold text-[#7E907C] max-w-sm leading-relaxed">
-                  {lang === 'ar'
-                    ? 'الردود مبنية على بيانات الحقل المتاحة ومصادرها — ولو البيانات ناقصة هيقولك.'
-                    : 'Answers use the field data available, with sources — and say so when data is missing.'}
+                <p className="mt-1 text-[11px] font-semibold text-[#7E907C]">
+                  {lang === 'ar' ? 'بمصدرها — أو «غير متاح».' : 'Sourced — or “unavailable”.'}
                 </p>
-                <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-xl">
+                <div className="mt-6 flex flex-wrap justify-center gap-2 w-full max-w-xl">
                   {QUICK_PROMPTS.map((prompt, idx) => (
                     <button
                       key={idx}
                       type="button"
                       onClick={() => handleSendMessage(prompt)}
-                      className="rounded-2xl bg-white hover:bg-[#EDE6D9] border border-[#384536]/10 text-[#576855] hover:text-[#243023] text-xs sm:text-sm font-semibold px-4 py-3 text-start shadow-xs active:scale-95 transition-all"
+                      className="inline-flex items-center min-h-[44px] rounded-full bg-[#EDE6D9]/70 hover:bg-[#EDE6D9] text-[#384536] text-xs sm:text-sm font-bold px-4 active:scale-95 transition-all"
                     >
                       {prompt}
                     </button>
@@ -1011,7 +1009,7 @@ export default function DedicatedChatPage() {
         <div className="shrink-0 bg-[#FAF7F2] border-t border-[#384536]/15 p-3 sm:p-4 lg:p-5 shadow-lg z-20">
           {lastFailed && !isChatLoading && (
             <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 text-sm font-bold text-[#A8382B] flex items-center justify-between gap-2 flex-wrap" role="alert">
-              <span>{lang === 'ar' ? 'آخر سؤال ما وصلوش رد.' : 'Your last question got no reply.'}</span>
+              <span>{lang === 'ar' ? 'مفيش رد على آخر سؤال.' : 'No reply to your last question.'}</span>
               <button
                 type="button"
                 className="px-3 py-1.5 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] text-xs font-bold active:scale-95 transition-all"
@@ -1041,18 +1039,18 @@ export default function DedicatedChatPage() {
             <button
               type="button"
               onClick={() => setIsVoiceOverlayOpen(true)}
-              className="h-10 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] border border-[#384536]/15 text-xs lg:text-sm font-black flex items-center gap-1.5 lg:gap-2 shadow-xs transition-all active:scale-95 shrink-0"
+              className="h-11 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] border border-[#384536]/15 text-xs lg:text-sm font-black flex items-center gap-1.5 lg:gap-2 shadow-xs transition-all active:scale-95 shrink-0"
               title={lang === 'ar' ? 'محادثة صوتية بالضغط والتحدث (تسجيل دفعة واحدة)' : 'Push-to-talk voice chat (batch recording)'}
             >
               <span aria-hidden="true">🎙️</span>
-              <span>{lang === 'ar' ? 'صوت' : 'Voice'}</span>
+              <span className="hidden sm:inline">{lang === 'ar' ? 'صوت' : 'Voice'}</span>
             </button>
 
             {/* 2. Microphone Dictation Button (Speech to Text directly into input) */}
             <button
               type="button"
               onClick={handleToggleDictation}
-              className={`h-10 w-10 lg:h-12 lg:w-12 rounded-2xl border text-sm lg:text-base transition-all active:scale-95 shrink-0 flex items-center justify-center ${
+              className={`h-11 w-11 lg:h-12 lg:w-12 rounded-2xl border text-sm lg:text-base transition-all active:scale-95 shrink-0 flex items-center justify-center ${
                 isDictating
                   ? 'bg-[#A8382B] text-white animate-pulse border-[#A8382B] shadow-md ring-2 ring-[#A8382B]/30'
                   : 'bg-[#EDE6D9] text-[#384536] border-[#384536]/15 hover:bg-[#E3D9C9] shadow-xs'
@@ -1067,16 +1065,16 @@ export default function DedicatedChatPage() {
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder={isDictating ? (lang === 'ar' ? 'جاري الاستماع لصوتك...' : 'Listening...') : (lang === 'ar' ? 'اسأل عن ري أرضك، الطقس، أو الدورة الزراعية...' : 'Ask about irrigation, weather, or crops...')}
+              placeholder={isDictating ? (lang === 'ar' ? 'بيسمعك…' : 'Listening…') : (lang === 'ar' ? 'اسأل عن حقلّك…' : 'Ask about your field…')}
               disabled={isChatLoading}
-              className="flex-1 h-10 lg:h-12 px-4 lg:px-5 rounded-2xl bg-white text-xs sm:text-sm lg:text-base font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-2 focus:ring-[#384536] border border-[#384536]/15 shadow-sm min-w-0 disabled:opacity-60"
+              className="flex-1 h-11 lg:h-12 px-4 lg:px-5 rounded-2xl bg-white text-xs sm:text-sm lg:text-base font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-2 focus:ring-[#384536] border border-[#384536]/15 shadow-sm min-w-0 disabled:opacity-60"
             />
 
             {/* 4. Send Message Button */}
             <button
               type="submit"
               disabled={isChatLoading || !inputText.trim()}
-              className="h-10 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-[#384536] hover:bg-[#253024] disabled:opacity-40 text-[#FAF7F2] shadow-sm active:scale-95 transition-all shrink-0 flex items-center justify-center font-bold text-xs lg:text-sm"
+              className="h-11 lg:h-12 px-3.5 lg:px-5 rounded-2xl bg-[#384536] hover:bg-[#253024] disabled:opacity-40 text-[#FAF7F2] shadow-sm active:scale-95 transition-all shrink-0 flex items-center justify-center font-bold text-xs lg:text-sm"
               title={lang === 'ar' ? 'إرسال' : 'Send'}
             >
               <SendIcon className="w-4 h-4 lg:w-5 lg:h-5 rtl:rotate-180" />

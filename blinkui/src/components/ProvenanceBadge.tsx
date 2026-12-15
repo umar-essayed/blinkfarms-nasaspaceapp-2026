@@ -1,6 +1,7 @@
 import React from 'react';
 import { DataState, QualityStatus } from '@/lib/provenanceTypes';
 import { t } from '@/lib/i18n';
+import { cleanVisible } from '@/lib/ai/deterministicChat';
 import type { Language } from '@/lib/types';
 
 /**
@@ -51,15 +52,15 @@ export default function ProvenanceBadge({
   const label: Record<BadgeState, string> = {
     LIVE: d.live,
     DELAYED: lang === 'ar' ? 'متأخر' : 'Delayed',
-    FORECAST: lang === 'ar' ? 'توقعات نموذج' : 'Model forecast',
+    FORECAST: lang === 'ar' ? '📐 توقعات' : '📐 Forecast',
     HISTORICAL: d.historical,
     ESTIMATED: d.estimate,
     SIMULATED: d.simulation,
     USER_INPUT: d.userInput,
-    DEGRADED: d.statusDegraded,
+    DEGRADED: lang === 'ar' ? '⚠️ بيانات ناقصة' : '⚠️ Incomplete',
     NOT_CONFIGURED: d.statusNotConfigured,
     UNAVAILABLE: d.statusUnavailable,
-    LOADING: d.statusLoading,
+    LOADING: lang === 'ar' ? '⏳ جاري الجلب…' : '⏳ Loading…',
   };
 
   // Numeric date only, inside a dir=ltr span — a locale month name inside
@@ -85,14 +86,14 @@ export default function ProvenanceBadge({
         )}
       </span>
       {source && (
-        <span className="text-[11px] text-[#576855] font-medium">
-          {d.source}: {source}
-          {resolution ? ` (${resolution})` : ''}
+        <span className="text-[11px] text-[#576855] font-medium" title={d.source}>
+          📍 {cleanVisible(source, lang)}
+          {resolution ? ` (${cleanVisible(resolution, lang)})` : ''}
         </span>
       )}
       {dateLabel && (
-        <span className="text-[11px] text-[#576855] font-medium">
-          {d.observationDate}:{' '}
+        <span className="text-[11px] text-[#576855] font-medium" title={d.observationDate}>
+          🕐{' '}
           <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{dateLabel}</span>
         </span>
       )}

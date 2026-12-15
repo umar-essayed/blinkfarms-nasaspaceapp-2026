@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { cleanVisible } from '@/lib/ai/deterministicChat';
 
 interface MarkdownMessageProps {
   content: string;
@@ -103,7 +104,7 @@ function parseWidget(rawToken: string):
   return null;
 }
 
-const UNVERIFIED_LABEL = 'قيمة وردت في نص الرد — ليست قياسًا موثقًا من حساس أو مصدر رسمي';
+const UNVERIFIED_LABEL = '⚠️ قيمة من نص الرد — ليست قياسًا موثقًا';
 
 export default function MarkdownMessage({ content }: MarkdownMessageProps) {
   const renderInlineWidget = (rawToken: string, key: number) => {
@@ -114,7 +115,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
       const radius = 24;
       const circ = 2 * Math.PI * radius;
       const offset = circ - (w.value / 100) * circ;
-      const verdict = w.value >= 75 ? 'مرتفعة حسب الرقم المذكور' : w.value >= 50 ? 'متوسطة حسب الرقم المذكور' : 'منخفضة حسب الرقم المذكور';
+      const verdict = w.value >= 75 ? 'مرتفعة' : w.value >= 50 ? 'متوسطة' : 'منخفضة';
       return (
         <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 flex items-center justify-between gap-3 shadow-xs not-prose">
           <div className="flex items-center gap-3">
@@ -129,7 +130,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-[#7E907C] font-bold block">مؤشر صحة مذكور في الرد</span>
+              <span className="text-[10px] text-[#7E907C] font-bold block">🏅 مؤشر صحة (من الرد)</span>
               <span className="text-xs font-bold text-[#384536]">{verdict}</span>
               <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
             </div>
@@ -142,7 +143,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
       return (
         <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#243023]"> رطوبة مذكورة في الرد</span>
+            <span className="font-bold text-[#243023]">💧 رطوبة (من الرد)</span>
             <span className="font-mono font-bold text-[#384536]">{w.value}%</span>
           </div>
           <div className="relative w-full h-2 rounded-full bg-[#EDE6D9] overflow-hidden flex">
@@ -157,14 +158,14 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
       return (
         <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#243023]"> حالة رش مذكورة في الرد</span>
+            <span className="font-bold text-[#243023]">🌫️ رش (من الرد)</span>
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
               w.safe ? 'bg-[#EDE6D9] text-[#2F6E3E] border-[#2F6E3E]/30' : 'bg-[#A8382B]/10 text-[#A8382B] border-[#A8382B]/30'
             }`}>
-              {w.safe ? 'ذُكر أنها آمنة' : 'ذُكر أنها غير آمنة '}
+              {w.safe ? '✅ آمنة؟' : '⚠️ غير آمنة؟'}
             </span>
           </div>
-          <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL} — تحقق من الطقس الفعلي قبل الرش</span>
+          <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL} — تحقق قبل الرش</span>
         </div>
       );
     }
@@ -174,12 +175,12 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
     return (
       <div key={key} className="my-2.5 p-3.5 rounded-2xl bg-white border border-[#384536]/15 space-y-2 shadow-xs not-prose text-[#243023]">
         <div>
-          <span className="text-[10px] text-[#384536] font-bold block">ترشيح دورة مذكور في الرد</span>
+          <span className="text-[10px] text-[#384536] font-bold block">🔄 دورة (من الرد)</span>
           <span className="text-xs font-bold text-[#243023]">{w.crop}</span>
         </div>
         <div className="space-y-1.5 pt-1 text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[#576855] text-[11px] font-bold"> المكسب المذكور:</span>
+            <span className="text-[#576855] text-[11px] font-bold">💰 المكسب:</span>
             <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
               <div className={`h-full rounded-full ${w.profitK >= 0 ? 'bg-[#2F6E3E]' : 'bg-[#A8382B]'}`} style={{ width: `${profitWidth}%` }} />
             </div>
@@ -188,7 +189,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[#576855] text-[11px] font-bold"> توفير المياه المذكور:</span>
+            <span className="text-[#576855] text-[11px] font-bold">💧 توفير المياه:</span>
             <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
               <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.waterPct}%` }} />
             </div>
@@ -201,7 +202,7 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
   };
 
   const widgetRegex = /(\[WIDGET:[A-Z_]+:[^\]]+\])/g;
-  const segments = content.split(widgetRegex);
+  const segments = cleanVisible(content, /[\u0600-\u06FF]/.test(content) ? 'ar' : 'en').split(widgetRegex);
 
   return (
     <div className="prose prose-sm sm:prose-base lg:prose-lg dark:prose-invert max-w-none text-inherit leading-relaxed font-sans">

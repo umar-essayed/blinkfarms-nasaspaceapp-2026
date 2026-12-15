@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import type { Language, UserPriorities, FieldMemoryState } from '@/lib/types';
+import { CheckIcon, CompassIcon, DropletsIcon, LeafIcon, RefreshIcon } from '@/components/Icons';
 import {
   calculatePolygonAreaFeddan,
   isValidCoordinate,
@@ -116,41 +117,41 @@ export default function AgronomicWizard({
         return cropCategory
           ? null
           : ar
-            ? 'اختر تصنيف المحصول المستهدف قبل المتابعة.'
-            : 'Choose a target crop category before continuing.';
+            ? 'اختر المحصول.'
+            : 'Pick a crop.';
       case 2:
         return primaryPriority
           ? null
           : ar
-            ? 'اختر هدفك الأساسي؛ هو اللي بيحدد أوزان ترتيب البدائل.'
-            : 'Choose your primary objective; it sets the ranking weights.';
+            ? 'اختر هدفك.'
+            : 'Pick a goal.';
       case 3:
         return previousCrop
           ? null
           : ar
-            ? 'اختر المحصول السابق أو الحالي، أو «لا أعرف».'
-            : 'Choose the previous/current crop, or “Not sure”.';
+            ? 'اختر المحصول السابق.'
+            : 'Pick previous crop.';
       case 4:
-        if (!irrigationType) return ar ? 'اختر طريقة الري (أو «لا أعرف»).' : 'Choose the irrigation method (or “Not sure”).';
-        if (!soilType) return ar ? 'اختر نوع التربة حسب معرفتك (أو «لا أعرف»).' : 'Choose the soil type as you know it (or “Not sure”).';
-        if (!subsoilIssue) return ar ? 'حدد إن كان فيه مشكلة معروفة تحت التربة، أو «لا أعرف».' : 'Say whether a subsoil issue is known, or “Not sure”.';
+        if (!irrigationType) return ar ? 'طريقة الري؟' : 'Irrigation?';
+        if (!soilType) return ar ? 'نوع التربة؟' : 'Soil?';
+        if (!subsoilIssue) return ar ? 'مشكلة تحت التربة؟' : 'Subsoil issue?';
         return null;
       case 5:
         if (!coordsValid) {
           return ar
-            ? 'إحداثيات الحقل غير صالحة أو غير موجودة. ارجع لإعداد الحقل وصحح النقطة الأول.'
-            : 'Field coordinates are missing or invalid. Go back to field setup and fix the point first.';
+            ? 'إحداثيات غير صالحة.'
+            : 'Invalid coordinates.';
         }
         if (!areaValidation.valid) {
           return ar
-            ? 'اكتب مساحة صحيحة بالفدان (أكبر من صفر).'
-            : 'Enter a valid area in feddan (greater than zero).';
+            ? 'مساحة غير صالحة.'
+            : 'Invalid area.';
         }
-        if (!marketTarget) return ar ? 'اختر وجهة التسويق المفضلة.' : 'Choose the preferred market destination.';
+        if (!marketTarget) return ar ? 'وجهة التسويق؟' : 'Market?';
         if (hasLargeAreaMismatch && !areaMismatchAcknowledged) {
           return ar
-            ? 'المساحة المكتوبة مختلفة جدًا عن مساحة المضلع المرسوم. استخدم مساحة المضلع أو أكّد إن المساحة المكتوبة مقصودة.'
-            : 'The entered area differs greatly from the drawn polygon area. Use the polygon area or confirm the entered area is intended.';
+            ? 'المساحة مختلفة عن المضلع — أكّدها.'
+            : 'Area differs from polygon — confirm it.';
         }
         return null;
       default:
@@ -215,8 +216,8 @@ export default function AgronomicWizard({
       setSubmitState('error');
       setSubmitError(
         ar
-          ? `فشل حفظ إعداد الحقل محليًا${err instanceof Error && err.message ? `: ${err.message}` : ''}. إجاباتك لسه موجودة — راجعها وحاول تاني.`
-          : `Saving the local field setup failed${err instanceof Error && err.message ? `: ${err.message}` : ''}. Your answers are still here — review and retry.`,
+          ? `فشل الحفظ${err instanceof Error && err.message ? `: ${err.message}` : ''}`
+          : `Save failed${err instanceof Error && err.message ? `: ${err.message}` : ''}`,
       );
     }
   };
@@ -224,19 +225,19 @@ export default function AgronomicWizard({
   const boundaryLabel =
     boundary.length < 3
       ? ar
-        ? 'لا توجد حدود مرسومة بعد — ارسمها من الخريطة'
-        : 'No boundary drawn yet — draw it on the map'
+        ? 'لا حدود بعد'
+        : 'No boundary yet'
       : boundaryProvenance === 'user_drawn'
         ? ar
-          ? `حدود رسمها المستخدم (${boundary.length} نقاط)`
-          : `User-drawn boundary (${boundary.length} points)`
+          ? `حدودك (${boundary.length})`
+          : `Your boundary (${boundary.length})`
         : boundaryProvenance === 'illustrative_sample'
           ? ar
-            ? `مضلع عينة توضيحية — ليس رسميًا (${boundary.length} نقاط)`
-            : `Illustrative sample polygon — not official (${boundary.length} points)`
+            ? `عينة توضيحية (${boundary.length})`
+            : `Illustrative sample (${boundary.length})`
           : ar
-            ? `مضلع بمصدر غير مؤكد (${boundary.length} نقاط)`
-            : `Polygon of unverified origin (${boundary.length} points)`;
+            ? `مصدر غير مؤكد (${boundary.length})`
+            : `Unverified origin (${boundary.length})`;
 
   const optionClass = (selected: boolean) =>
     `flex min-h-[64px] w-full items-center justify-between gap-3 rounded-[22px] px-5 py-4 text-start transition active:scale-[0.98] ${
@@ -254,7 +255,7 @@ export default function AgronomicWizard({
               {currentStep}/{TOTAL_STEPS}
             </span>
             <h3 className="text-base font-bold text-[#243023] sm:text-lg">
-              {ar ? 'إعداد الحقل لتخطيط الدورة' : 'Field setup for rotation planning'}
+              {ar ? 'إعداد الحقل' : 'Field setup'}
             </h3>
           </div>
           {onCancel && (
@@ -282,17 +283,12 @@ export default function AgronomicWizard({
             className="h-full rounded-full bg-[#384536] transition-all duration-300"
           />
         </div>
-        <p className="text-[11px] font-semibold text-[#576855]">
-          {ar
-            ? 'ده تقدم تعبئة النموذج المحلي بس — مفيش سحب بيانات أقمار أو تاريخ حقل بيحصل هنا.'
-            : 'This is local form progress only — no satellite history is fetched here.'}
-        </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#243023]">
           <span className="font-bold">
-             {fieldName || (ar ? 'حقل بدون اسم' : 'Unnamed field')}{' '}
+             {fieldName || (ar ? 'حقل' : 'Field')}{' '}
             <span dir="ltr" className="font-semibold text-[#576855] tabular-nums [unicode-bidi:isolate]">
-              {coordsValid ? `(${lat!.toFixed(4)}, ${lon!.toFixed(4)})` : ar ? '(إحداثيات غير صالحة)' : '(invalid coordinates)'}
+              {coordsValid ? `(${lat!.toFixed(4)}, ${lon!.toFixed(4)})` : ar ? '(؟)' : '(?)'}
             </span>
           </span>
           <span className="font-semibold text-[#576855]">
@@ -300,7 +296,7 @@ export default function AgronomicWizard({
             {polygonAreaFeddan !== null && (
               <>
                 {' · '}
-                {ar ? 'مساحة المضلع' : 'Polygon area'}{' '}<span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>{' '}{ar ? 'فدان' : 'feddan'}
+                {ar ? 'المضلع' : 'Polygon'}{' '}<span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>{' '}{ar ? 'فدان' : 'feddan'}
               </>
             )}
           </span>
@@ -310,18 +306,13 @@ export default function AgronomicWizard({
       {currentStep === 1 && (
         <section className="space-y-4">
           <div>
-            <h4 className="text-base font-bold text-[#243023] sm:text-lg">
-              {ar ? 'ما تصنيف المحصول الذي تستهدفه؟' : 'Which crop category are you targeting?'}
+            <h4 className="flex items-center gap-2 text-lg font-black text-[#243023]">
+              <LeafIcon className="w-6 h-6 text-[#384536]" size={24} />{ar ? 'محصولك الجاي؟' : 'Next crop?'}
             </h4>
-            <p className="mt-1 text-xs leading-relaxed text-[#576855]">
-              {ar
-                ? 'الاختيار بيضيّق قائمة البدائل اللي المخطط بيرتبها. مش ضمان ملاءمة لأرضك.'
-                : 'This narrows the options the planner ranks. It is not a guarantee of suitability for your land.'}
-            </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {[
-              { id: 'all', ar: 'كل التصنيفات', en: 'All categories', tagAr: 'قائمة أوسع للترتيب', tagEn: 'Widest ranking list' },
+              { id: 'all', ar: 'كل التصنيفات', en: 'All categories', tagAr: 'الكل', tagEn: 'All' },
               { id: 'cereals', ar: 'حبوب', en: 'Cereals', tagAr: 'قمح، ذرة، شعير، أرز', tagEn: 'Wheat, maize, barley, rice' },
               { id: 'vegetables', ar: 'خضروات', en: 'Vegetables', tagAr: 'بطاطس، طماطم، بصل', tagEn: 'Potato, tomato, onion' },
               { id: 'fruits', ar: 'فاكهة وبساتين', en: 'Fruits & orchards', tagAr: 'موالح، نخيل، زيتون', tagEn: 'Citrus, dates, olive' },
@@ -350,22 +341,17 @@ export default function AgronomicWizard({
       {currentStep === 2 && (
         <section className="space-y-4">
           <div>
-            <h4 className="text-base font-bold text-[#243023] sm:text-lg">
-              {ar ? 'ما هدفك الأساسي من الدورة؟' : 'What is your primary objective?'}
+            <h4 className="flex items-center gap-2 text-lg font-black text-[#243023]">
+              <CompassIcon className="w-6 h-6 text-[#384536]" size={24} />{ar ? 'هدفك؟' : 'Your goal?'}
             </h4>
-            <p className="mt-1 text-xs leading-relaxed text-[#576855]">
-              {ar
-                ? 'الهدف بيتحول لأوزان ترتيب معلنة تحت كل اختيار. الأوزان تفضيل منك، مش قياس من الأرض.'
-                : 'Your objective becomes the ranking weights shown under each option. Weights are your preference, not a field measurement.'}
-            </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {(
               [
-                { id: 'profit', ar: 'أعلى عائد مالي', en: 'Highest financial return', descAr: 'وزن الربح 55% في الترتيب', descEn: 'Profit weight 55% in ranking' },
-                { id: 'water', ar: 'ترشيد مياه الري', en: 'Water conservation', descAr: 'وزن المياه 55% في الترتيب', descEn: 'Water weight 55% in ranking' },
-                { id: 'soil', ar: 'تحسين التربة', en: 'Soil improvement', descAr: 'وزن صحة التربة 55% في الترتيب', descEn: 'Soil-health weight 55% in ranking' },
-                { id: 'resilience', ar: 'الصمود للملوحة والحرارة', en: 'Salinity & heat resilience', descAr: 'وزن مخاطر المناخ 45% في الترتيب', descEn: 'Climate-risk weight 45% in ranking' },
+                { id: 'profit', ar: 'أعلى عائد', en: 'Top return', descAr: 'ربح 55%', descEn: 'Profit 55%' },
+                { id: 'water', ar: 'توفير المياه', en: 'Save water', descAr: 'مياه 55%', descEn: 'Water 55%' },
+                { id: 'soil', ar: 'تحسين التربة', en: 'Soil improvement', descAr: 'تربة 55%', descEn: 'Soil 55%' },
+                { id: 'resilience', ar: 'صمود', en: 'Resilience', descAr: 'مناخ 45%', descEn: 'Climate 45%' },
               ] as const
             ).map((p) => (
               <button key={p.id} type="button" aria-pressed={primaryPriority === p.id} onClick={() => setPrimaryPriority(p.id)} className={optionClass(primaryPriority === p.id)}>
@@ -387,14 +373,9 @@ export default function AgronomicWizard({
       {currentStep === 3 && (
         <section className="space-y-4">
           <div>
-            <h4 className="text-base font-bold text-[#243023] sm:text-lg">
-              {ar ? 'ما المحصول السابق أو المزروع حاليًا؟' : 'What is the previous or current crop?'}
+            <h4 className="flex items-center gap-2 text-lg font-black text-[#243023]">
+              <RefreshIcon className="w-6 h-6 text-[#384536]" size={24} />{ar ? 'المحصول السابق؟' : 'Previous crop?'}
             </h4>
-            <p className="mt-1 text-xs leading-relaxed text-[#576855]">
-              {ar
-                ? 'معلومة بتقولها بنفسك وبتساعد المخطط يتجنب تكرار نفس العائلة النباتية مباشرة.'
-                : 'Information you report yourself; it helps the planner avoid repeating the same plant family back-to-back.'}
-            </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {[
@@ -421,20 +402,15 @@ export default function AgronomicWizard({
       {currentStep === 4 && (
         <section className="space-y-5">
           <div>
-            <h4 className="text-base font-bold text-[#243023] sm:text-lg">
-              {ar ? 'الري والتربة حسب معرفتك بالحقل' : 'Irrigation and soil, as you know the field'}
+            <h4 className="flex items-center gap-2 text-lg font-black text-[#243023]">
+              <DropletsIcon className="w-6 h-6 text-[#384536]" size={24} />{ar ? 'الري والتربة' : 'Water & soil'}
             </h4>
-            <p className="mt-1 text-xs leading-relaxed text-[#576855]">
-              {ar
-                ? 'دي مدخلات بتعلنها بنفسك، مش مسح تربة ولا تشخيص. «لا أعرف» اختيار صالح ومش هيتحول لتشخيص مخترع.'
-                : 'These are inputs you declare, not a soil survey or diagnosis. “Not sure” is valid and will not become an invented diagnosis.'}
-            </p>
           </div>
 
           {(
             [
               {
-                label: ar ? 'طريقة الري *' : 'Irrigation method *',
+                label: ar ? 'الري *' : 'Irrigation *',
                 value: irrigationType,
                 set: setIrrigationType,
                 options: [
@@ -447,7 +423,7 @@ export default function AgronomicWizard({
                 ],
               },
               {
-                label: ar ? 'نوع التربة *' : 'Soil type *',
+                label: ar ? 'التربة *' : 'Soil *',
                 value: soilType,
                 set: setSoilType,
                 options: [
@@ -459,13 +435,13 @@ export default function AgronomicWizard({
                 ],
               },
               {
-                label: ar ? 'مشكلة معروفة تحت التربة *' : 'Known subsoil issue *',
+                label: ar ? 'تحت التربة *' : 'Subsoil *',
                 value: subsoilIssue,
                 set: setSubsoilIssue,
                 options: [
-                  { id: 'none', ar: 'لا توجد مشكلة معروفة', en: 'None known' },
-                  { id: 'hardpan', ar: 'طبقة صماء معروفة', en: 'Known hardpan' },
-                  { id: 'salinity', ar: 'ملوحة معروفة', en: 'Known salinity' },
+                  { id: 'none', ar: 'سليم', en: 'None' },
+                  { id: 'hardpan', ar: 'طبقة صماء', en: 'Hardpan' },
+                  { id: 'salinity', ar: 'ملوحة', en: 'Salinity' },
                   { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
                 ],
               },
@@ -497,13 +473,13 @@ export default function AgronomicWizard({
 
       {currentStep === 5 && (
         <section className="space-y-5">
-          <h4 className="text-base font-bold text-[#243023] sm:text-lg">
-            {ar ? 'المساحة والتسويق والمراجعة' : 'Area, market, and review'}
+          <h4 className="flex items-center gap-2 text-lg font-black text-[#243023]">
+            <CheckIcon className="w-6 h-6 text-[#384536]" size={24} />{ar ? 'المساحة والتسويق' : 'Area & market'}
           </h4>
 
           <div className="rounded-[24px] border border-[#384536]/10 bg-white/80 p-5 shadow-[0_8px_30px_rgba(56,69,54,0.06)] backdrop-blur">
             <label htmlFor="wizard-area" className="mb-1.5 block text-xs font-bold text-[#576855]">
-              {ar ? 'مساحة الحقل (فدان) *' : 'Field area (feddan) *'}
+              {ar ? 'فدان *' : 'Feddan *'}
             </label>
             <input
               id="wizard-area"
@@ -516,7 +492,7 @@ export default function AgronomicWizard({
                 setAreaInput(e.target.value);
                 setAreaMismatchAcknowledged(false);
               }}
-              placeholder={ar ? 'مثال: 12.5' : 'e.g. 12.5'}
+              placeholder="12.5"
               dir="ltr"
               className="min-h-[56px] w-full rounded-[16px] border border-[#384536]/15 bg-[#F8F5EE] px-4 py-3 text-start text-base tabular-nums text-[#243023] [unicode-bidi:isolate] focus:outline-none focus:ring-2 focus:ring-[#2F6E3E]"
             />
@@ -524,8 +500,8 @@ export default function AgronomicWizard({
               <div className="mt-2 space-y-2">
                 <p className="text-xs leading-relaxed text-[#576855]">
                   {ar
-                    ? `مساحة المضلع المعروض ${polygonAreaFeddan.toFixed(2)} فدان. لو المساحة المكتوبة مختلفة، الأرقام اللي بعد كده هتستخدم المكتوبة — فاختار بوعي.`
-                    : `Displayed polygon area is ${polygonAreaFeddan.toFixed(2)} feddan. If the entered area differs, later numbers use the entered one — choose deliberately.`}
+                    ? `المضلع: ${polygonAreaFeddan.toFixed(2)} فدان`
+                    : `Polygon: ${polygonAreaFeddan.toFixed(2)} feddan`}
                 </p>
                 <button
                   type="button"
@@ -535,7 +511,7 @@ export default function AgronomicWizard({
                   }}
                   className="min-h-11 rounded-full bg-[#EFDFC8]/70 px-4 text-xs font-bold text-[#384536] transition active:scale-95"
                 >
-                  {ar ? 'استخدم مساحة المضلع' : 'Use polygon area'}
+                  {ar ? 'مساحة المضلع' : 'Polygon area'}
                 </button>
                 {hasLargeAreaMismatch && (
                   <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-[16px] bg-[#EFDFC8]/50 px-4 py-3 text-xs font-bold leading-relaxed text-[#8A5A10] [unicode-bidi:isolate]">
@@ -547,8 +523,8 @@ export default function AgronomicWizard({
                     />
                     <span>
                       {ar
-                        ? `أؤكد إن المساحة المكتوبة (${areaValidation.valid ? areaValidation.areaFeddan : '—'} فدان) مقصودة رغم اختلافها عن المضلع (${polygonAreaFeddan.toFixed(2)} فدان).`
-                        : `I confirm the entered area (${areaValidation.valid ? areaValidation.areaFeddan : '—'} feddan) is intended despite differing from the polygon (${polygonAreaFeddan.toFixed(2)} feddan).`}
+                        ? `المكتوبة (${areaValidation.valid ? areaValidation.areaFeddan : '—'}) مقصودة، مش المضلع (${polygonAreaFeddan.toFixed(2)}).`
+                        : `Entered (${areaValidation.valid ? areaValidation.areaFeddan : '—'}) intended, not polygon (${polygonAreaFeddan.toFixed(2)}).`}
                     </span>
                   </label>
                 )}
@@ -556,20 +532,20 @@ export default function AgronomicWizard({
             ) : (
               <p className="mt-2 text-xs leading-relaxed text-[#576855]">
                 {ar
-                  ? 'مفيش مضلع حدود لسه، فدي مساحة معلنة منك. ارسم الحدود على الخريطة عشان تقارنها بمساحة محسوبة.'
-                  : 'No boundary polygon yet, so this is your declared area. Draw the boundary on the map to compare it with a computed area.'}
+                  ? 'مساحة معلنة — لا مضلع بعد.'
+                  : 'Declared area — no polygon yet.'}
               </p>
             )}
           </div>
 
           <div>
             <span className="mb-2 block text-xs font-bold text-[#576855]">
-              {ar ? 'وجهة التسويق المفضلة *' : 'Preferred market destination *'}
+              {ar ? 'التسويق *' : 'Market *'}
             </span>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {(
                 [
-                  { id: 'local', ar: 'سوق محلي', en: 'Local market' },
+                  { id: 'local', ar: 'محلي', en: 'Local' },
                   { id: 'export', ar: 'تصدير', en: 'Export' },
                 ] as const
               ).map((option) => (
@@ -588,21 +564,17 @@ export default function AgronomicWizard({
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 text-[11px] text-[#576855]">
-              {ar ? 'تفضيل بيتسجل مع الإعداد، مش عقد بيع ولا سعر مضمون.' : 'A recorded preference, not a sales contract or guaranteed price.'}
-            </p>
           </div>
 
-          <div className="rounded-[24px] bg-[#EFDFC8]/40 p-5">
-            <h5 className="text-sm font-bold text-[#243023]">
-              {ar ? 'إيه اللي هيحصل عند الحفظ؟ (محلي فقط)' : 'What happens on save? (local only)'}
-            </h5>
-            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[#576855]">
-              <li>✓ {ar ? 'التحقق من إجاباتك وإحداثيات الحقل والمساحة.' : 'Validate your answers, field coordinates, and area.'}</li>
-              <li>✓ {ar ? 'تحويل هدفك لأوزان ترتيب معلنة.' : 'Convert your objective into declared ranking weights.'}</li>
-              <li>✓ {ar ? 'تسجيل المحصول السابق ومشكلة التربة اللي أعلنتها بنفسك فقط.' : 'Record only the previous crop and subsoil issue you reported.'}</li>
-              <li>✕ {ar ? 'مش هيتم سحب تاريخ أقمار ولا بناء ذاكرة حقل من بيانات غير موجودة.' : 'No satellite history is fetched and no field memory is built from data that does not exist.'}</li>
-            </ul>
+          <div className="flex flex-wrap gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EFDFC8]/60 px-3 py-1.5 text-[11px] font-bold text-[#384536]">
+              <CheckIcon className="w-3.5 h-3.5" size={14} />
+              {ar ? 'حفظ محلي' : 'Local save'}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EFDFC8]/60 px-3 py-1.5 text-[11px] font-bold text-[#384536]">
+              <LeafIcon className="w-3.5 h-3.5" size={14} />
+              {ar ? 'إجاباتك بس' : 'Your answers only'}
+            </span>
           </div>
         </section>
       )}
@@ -619,7 +591,7 @@ export default function AgronomicWizard({
       )}
       {submitState === 'done' && (
         <p role="status" className="rounded-[18px] bg-[#2F6E3E]/10 px-4 py-3 text-sm font-bold leading-relaxed text-[#2F6E3E]">
-          {ar ? 'تم حفظ إعداد الحقل محليًا.' : 'Field setup saved locally.'}
+          {ar ? 'اتحفظ ✓' : 'Saved ✓'}
         </p>
       )}
 
@@ -656,15 +628,15 @@ export default function AgronomicWizard({
           >
             {submitState === 'submitting'
               ? ar
-                ? 'جارٍ الحفظ محليًا…'
-                : 'Saving locally…'
+                ? 'جارٍ الحفظ…'
+                 : 'Saving…'
               : submitState === 'error'
                 ? ar
-                  ? 'حاول الحفظ تاني'
-                  : 'Retry save'
+                  ? 'حاول تاني'
+                  : 'Retry'
                 : ar
-                  ? 'حفظ إعداد الحقل محليًا '
-                  : 'Save field setup locally '}
+                  ? 'احفظ'
+                  : 'Save'}
           </button>
         )}
       </div>

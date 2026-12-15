@@ -119,12 +119,11 @@ export default function SettingsPage() {
     router.push('/');
   };
 
-  // Original dashboard card: white rounded-3xl, soft shadow, cream inner rows.
-  const section =
-    'rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 shadow-[0_4px_24px_rgba(56,69,54,0.04)] space-y-4';
+  // Round 6: fluid sections split by hairlines, no cards.
+  const section = 'border-t border-[#384536]/10 pt-5 space-y-4';
   const h2 = 'text-sm font-black text-[#243023]';
   const pill =
-    'inline-flex items-center justify-center px-4 py-2 rounded-2xl text-xs font-bold active:scale-95 transition-all';
+    'inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl text-xs font-bold active:scale-95 transition-all';
   const pillGhost = `${pill} bg-white hover:bg-[#EDE6D9] text-[#243023] border border-[#384536]/10 shadow-xs`;
   const pillSoft = `${pill} bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] border border-[#384536]/10 shadow-sm`;
 
@@ -136,7 +135,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[#243023]">{ar ? 'الإعدادات' : 'Settings'}</h1>
           <p className="mt-1 text-xs font-bold text-[#576855]">
-            {ar ? 'كل حاجة هنا محفوظة على الجهاز ده حاليًا.' : 'Everything here is stored on this device for now.'}
+            {ar ? 'على الجهاز ده بس حاليًا.' : 'On this device only, for now.'}
           </p>
         </div>
 
@@ -149,14 +148,14 @@ export default function SettingsPage() {
               [ar ? 'الاسم' : 'Name', profile?.name || (ar ? 'غير مسجل' : 'Not recorded')],
               [ar ? 'البريد' : 'Email', profile?.email || (ar ? 'غير مسجل' : 'Not recorded')],
               [
-                ar ? 'طريقة الدخول' : 'Sign-in method',
+                ar ? 'الدخول' : 'Sign-in',
                 profile?.authProvider === 'google'
                   ? 'Google'
                   : profile?.authProvider === 'supabase'
                     ? 'Supabase'
                     : ar
-                      ? 'بريد وكلمة سر (حساب BlinkFarms)'
-                      : 'Email & password (BlinkFarms account)',
+                      ? 'بريد وكلمة سر'
+                      : 'Email & password',
               ],
             ].map(([k, v]) => (
               <div key={k} className="py-3 flex items-baseline justify-between gap-3">
@@ -165,13 +164,13 @@ export default function SettingsPage() {
               </div>
             ))}
           </dl>
-          <button type="button" className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all" onClick={logout}>
+          <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all" onClick={logout}>
             {ar ? 'تسجيل الخروج' : 'Sign out'}
           </button>
         </section>
 
         <section className={section} aria-labelledby="pref">
-          <h2 id="pref" className={h2}>{ar ? 'التفضيلات والإعداد' : 'Preferences & setup'}</h2>
+          <h2 id="pref" className={h2}>{ar ? 'التفضيلات' : 'Preferences'}</h2>
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <span className="text-sm font-bold">{ar ? 'اللغة' : 'Language'}</span>
             <div className="flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold border border-[#384536]/10 shadow-sm" role="group" aria-label={ar ? 'اللغة' : 'Language'}>
@@ -182,7 +181,7 @@ export default function SettingsPage() {
                   aria-pressed={lang === l}
                   disabled={lang === l}
                   onClick={toggleLang}
-                  className={`px-3 py-1.5 rounded-xl transition-all ${lang === l ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
+                  className={`inline-flex items-center min-h-[44px] px-3 rounded-xl transition-all ${lang === l ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
                 >
                   {l === 'ar' ? 'عربي' : 'English'}
                 </button>
@@ -190,8 +189,8 @@ export default function SettingsPage() {
             </div>
           </div>
           <div>
-            <span className="text-sm font-bold block mb-2">{ar ? 'هدفك الأساسي' : 'Your main goal'}</span>
-            <div className="inline-flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold border border-[#384536]/10 shadow-sm flex-wrap" role="radiogroup" aria-label={ar ? 'هدفك الأساسي' : 'Your main goal'}>
+            <span className="text-sm font-bold block mb-2">{ar ? 'هدفك' : 'Your goal'}</span>
+            <div className="inline-flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold border border-[#384536]/10 shadow-sm flex-wrap" role="radiogroup" aria-label={ar ? 'هدفك' : 'Your goal'}>
               {(Object.keys(GOAL_LABELS) as UserGoal[]).map((g) => (
                 <button
                   key={g}
@@ -199,31 +198,31 @@ export default function SettingsPage() {
                   role="radio"
                   aria-checked={onboarding.goal === g}
                   onClick={() => setOnboarding(writeOnboarding({ ...onboarding, goal: g }))}
-                  className={`px-3 py-1.5 rounded-xl transition-all ${onboarding.goal === g ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
+                  className={`inline-flex items-center min-h-[44px] px-3 rounded-xl transition-all ${onboarding.goal === g ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
                 >
                   {ar ? GOAL_LABELS[g][0] : GOAL_LABELS[g][1]}
                 </button>
               ))}
             </div>
             {!onboarding.goal && (
-              <p className="mt-2 text-xs font-bold text-[#B87314]">{ar ? 'لسه ما اخترتش هدف.' : 'No goal chosen yet.'}</p>
+              <p className="mt-2 text-xs font-bold text-[#B87314]">{ar ? 'لسه ما اخترتش.' : 'Not chosen yet.'}</p>
             )}
           </div>
           <div className="flex items-center justify-between gap-3 flex-wrap border-t border-[#384536]/10 pt-4">
             <div>
-              <span className="text-sm font-bold block">{ar ? 'التعريف الأولي' : 'Onboarding'}</span>
+              <span className="text-sm font-bold block">{ar ? 'التعريف' : 'Onboarding'}</span>
               <span className="text-xs text-[#576855] [unicode-bidi:isolate]">{onboardingLabel}</span>
             </div>
             <Link href="/onboarding" className={pillSoft}>
               {onboarding.status === 'done'
-                ? ar ? 'إعادة التعريف' : 'Redo onboarding'
-                : ar ? 'استكمل التعريف' : 'Resume onboarding'}
+                ? ar ? 'إعادة' : 'Redo'
+                : ar ? 'استكمال' : 'Resume'}
             </Link>
           </div>
         </section>
 
         <section className={section} aria-labelledby="src">
-          <h2 id="src" className={h2}>{ar ? 'مصادر البيانات وحالتها' : 'Data sources & state'}</h2>
+          <h2 id="src" className={h2}>{ar ? 'المصادر' : 'Sources'}</h2>
           <ul className="divide-y divide-[#384536]/10 text-sm">
             <li className="py-3 flex items-center justify-between gap-3 flex-wrap">
               <span className="font-bold">{ar ? 'محرك الحساب' : 'Calculation engine'}</span>
@@ -231,13 +230,13 @@ export default function SettingsPage() {
                 <span className="text-xs font-bold text-[#576855]" role="status">{ar ? 'جاري الفحص…' : 'Checking…'}</span>
               ) : engine.kind === 'ok' ? (
                 <span className="text-xs font-bold text-[#2F6E3E]">
-                  {ar ? 'بيرد — اتفحص ' : 'Responding — checked '}
+                  {ar ? 'بيرد · ' : 'Responding · '}
                   <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{engine.at}</span>
                 </span>
               ) : (
                 <span className="flex items-center gap-2">
                   <span className="text-xs font-bold text-[#A8382B]">
-                    {ar ? 'مش بيرد — اتفحص ' : 'Not responding — checked '}
+                    {ar ? 'مش بيرد · ' : 'Not responding · '}
                     <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{engine.at}</span>
                   </span>
                   <button type="button" className={pillGhost} onClick={() => void checkEngine()}>
@@ -250,11 +249,11 @@ export default function SettingsPage() {
               // Email/password accounts are the working local auth; Supabase
               // is not the sign-in path and must not be labelled as such.
               [
-                ar ? 'دخول بالبريد وكلمة السر' : 'Email & password sign-in',
-                ar ? 'شغال (حساب BlinkFarms)' : 'Working (BlinkFarms account)',
+                ar ? 'البريد وكلمة السر' : 'Email & password',
+                ar ? 'شغال' : 'Working',
               ],
               [
-                ar ? 'دخول Google' : 'Google sign-in',
+                'Google',
                 googleConfigured
                   ? ar ? 'مهيأ' : 'Configured'
                   : ar ? 'غير مهيأ' : 'Not configured',
@@ -274,9 +273,9 @@ export default function SettingsPage() {
               </li>
             ))}
             {[
-              ['NASA POWER', ar ? 'طقس يومي متأخر أيام' : 'Daily weather, days late'],
-              ['Esri World Imagery', ar ? 'تاريخ الصورة غير معروف' : 'Imagery date unknown'],
-              ['SMAP / ECOSTRESS', ar ? 'غير مهيأة — لا أرقام منها' : 'Not configured — no numbers'],
+              [ar ? 'طقس تاريخي' : 'Historical weather', ar ? 'متأخر أيام' : 'Days late'],
+              [ar ? 'صورة الخريطة' : 'Map imagery', ar ? 'تاريخها غير معروف' : 'Date unknown'],
+              [ar ? 'رطوبة التربة والحرارة' : 'Soil moisture & heat', ar ? 'غير مهيأة — لا أرقام' : 'Not configured — no numbers'],
             ].map(([name, state]) => (
               <li key={name} className="py-3 flex items-center justify-between gap-3">
                 <span className="font-bold" dir="auto">{name}</span>
@@ -285,17 +284,17 @@ export default function SettingsPage() {
             ))}
           </ul>
           <p className="text-[11px] leading-relaxed text-[#576855]">
-            {ar ? '«مهيأ» يعني المتغيرات مضبوطة، مش إثبات إن الخدمة شغالة.' : '\u201cConfigured\u201d means variables are set, not proof the service works.'}
+            {ar ? '«مهيأ» ≠ شغال.' : '\u201cConfigured\u201d \u2260 working.'}
           </p>
         </section>
 
         <section className={section} aria-labelledby="local">
-          <h2 id="local" className={h2}>{ar ? 'بيانات على الجهاز ده' : 'Data on this device'}</h2>
+          <h2 id="local" className={h2}>{ar ? 'على الجهاز' : 'On this device'}</h2>
           {(
             [
-              ['field', ar ? 'حدود حقلّي المرسومة' : 'My drawn boundary', counts.hasField ? (ar ? 'محفوظة' : 'Saved') : ar ? 'مفيش' : 'None', counts.hasField],
-              ['chats', ar ? 'محادثات المساعد' : 'Assistant chats', `${counts.chats}`, counts.chats > 0],
-              ['notes', ar ? 'ملاحظات محلية مؤكدة' : 'Confirmed local notes', `${counts.notes}`, counts.notes > 0],
+              ['field', ar ? 'حدود الحقل' : 'Field boundary', counts.hasField ? (ar ? 'محفوظة' : 'Saved') : ar ? 'مفيش' : 'None', counts.hasField],
+              ['chats', ar ? 'المحادثات' : 'Chats', `${counts.chats}`, counts.chats > 0],
+              ['notes', ar ? 'الملاحظات' : 'Notes', `${counts.notes}`, counts.notes > 0],
             ] as [string, string, string, boolean][]
           ).map(([id, label, value, has]) => (
             <div key={id} className="flex items-center justify-between gap-3 flex-wrap border-b border-[#384536]/10 pb-4 last:border-0 last:pb-0">
@@ -324,14 +323,14 @@ export default function SettingsPage() {
             </div>
           ))}
           <p className="text-[11px] leading-relaxed text-[#576855]">
-            {ar ? 'المسح نهائي؛ مفيش نسخة خادم.' : 'Clearing is final; there is no server copy.'}
+            {ar ? 'المسح نهائي.' : 'Clearing is final.'}
           </p>
         </section>
 
         <p className="text-[11px] leading-relaxed text-[#576855] pb-2 px-1">
-          {ar ? 'BlinkFarms نموذج أولي لدعم القرار.' : 'BlinkFarms is a prototype decision-support tool.'}{' '}
+          {ar ? 'نموذج أولي لدعم القرار.' : 'Prototype decision support.'}{' '}
           <Link href="/#limits" className="font-bold underline underline-offset-4">
-            {ar ? 'حدود المنتج' : 'Product limits'}
+            {ar ? 'الحدود' : 'Limits'}
           </Link>
         </p>
         </div>

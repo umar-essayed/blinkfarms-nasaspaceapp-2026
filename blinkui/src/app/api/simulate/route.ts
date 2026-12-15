@@ -61,7 +61,7 @@ function parsePriorities(value: unknown): UserPriorities | null {
 export async function POST(request: Request) {
   if (isRateLimited(request)) {
     return NextResponse.json(
-      { success: false, error: 'rate_limited', message: 'Too many simulation requests; retry in a minute.' },
+      { success: false, error: 'rate_limited', message: 'Too many requests — retry in a minute.' },
       { status: 429 }
     );
   }
@@ -69,7 +69,7 @@ export async function POST(request: Request) {
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > MAX_BODY_BYTES) {
     return NextResponse.json(
-      { success: false, error: 'payload_too_large', message: 'Request body exceeds the size limit.' },
+      { success: false, error: 'payload_too_large', message: 'Request too large.' },
       { status: 413 }
     );
   }
@@ -147,7 +147,7 @@ export async function POST(request: Request) {
       {
         success: false,
         error: 'engine_unavailable',
-        message: 'The simulation engine did not return a result. No fallback result was substituted.',
+        message: 'Engine unavailable — no fallback substituted.',
       },
       { status: 502 }
     );

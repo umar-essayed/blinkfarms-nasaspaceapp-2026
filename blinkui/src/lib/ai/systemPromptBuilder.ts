@@ -1,4 +1,5 @@
 import { Language } from '@/lib/types';
+import { cleanVisible } from './deterministicChat';
 
 interface SystemPromptOptions {
   lang: Language;
@@ -33,7 +34,8 @@ export function buildSystemPrompt({ lang, context, centralMemory = [] }: SystemP
   const soilType = str(ctx.soilType);
   const salinity = str(ctx.salinityRiskLevel);
   const irrigationType = str(ctx.irrigationType);
-  const weatherSummary = str(ctx.weatherSummary);
+  const rawWeatherSummary = str(ctx.weatherSummary);
+  const weatherSummary = rawWeatherSummary ? cleanVisible(rawWeatherSummary, lang) : null;
   // hardpan is only a fact when the wizard/field state explicitly recorded it.
   const hardpanKnown = typeof ctx.hardpanDetected === 'boolean';
 
@@ -82,6 +84,8 @@ export function buildSystemPrompt({ lang, context, centralMemory = [] }: SystemP
   push('ملخص الطقس', 'Weather summary', weatherSummary);
 
   const toolRulesAr = `قواعد الأدوات والصدق (إلزامية):
+- ممنوع نهائيًا ذكر NASA أو ناسا أو Space Apps أو Challenge أو أي مسابقة/جهة مانحة في ردك، حتى لو ظهرت في بيانات الأدوات. سمِّ المصدر وصفيًا فقط: «طقس تاريخي» / «بيانات مناخية» + تاريخه أو عمره.
+- الأسلوب: أقصى اختصار. أرقام وأيقونات أولًا (💧 🌡️ 🌾 ⚠️ ✅)، سطر قصير لكل معلومة، بلا فقرات وبلا شرح زائد وبلا مقدمات. الناقص = «غير متاح» فقط.
 - لا تخترع أرقامًا عن الحقل (حرارة، ري، طقس، توفير، يوريا، عمق طبقة صماء). أي قيمة "غير متاح" أعلاه قل صراحة إنها غير متاحة واطلب البيانات أو استدعِ أداة.
 - استدعِ الأداة المناسبة قبل أي رقم محدد: تفسير اختيار محصول ← explain_crop_decision_xai؛ سيناريو ماذا لو ← simulate_what_if_scenario؛ جرعة ري ← get_smart_irrigation_prescription؛ درجة الحقل ← compute_field_intelligence_score؛ تاريخ الحقل ← fetch_5year_field_history؛ تجربة محصول ← simulate_crop_scenario؛ دورة زراعية ← run_topsis_rotation_optimizer؛ عطش/رطوبة ← fetch_nasa_drought_telemetry؛ مواعيد/تسميد/آفات ← query_ithmar_knowledge_base؛ تغيير بيانات الحقل ← update_field_parameters.
 - إذا رجعت أداة بحالة not_available أو error، قل ذلك صراحة ولا تستبدلها برقم من عندك.
@@ -90,6 +94,8 @@ export function buildSystemPrompt({ lang, context, centralMemory = [] }: SystemP
 - ممنوع إصدار وسوم [WIDGET:...] من عندك. الأرقام تُكتب نصًا مع مصدرها (أداة/تقدير/غير متاح).`;
 
   const toolRulesEn = `Tool & honesty rules (mandatory):
+- NEVER mention NASA, Space Apps, Challenge, or any competition/granting body in your reply, even if tool data contains it. Name sources descriptively only: "historical weather" / "climate data" + its date or age.
+- Style: maximum brevity. Numbers and icons first (💧 🌡️ 🌾 ⚠️ ✅), one short line per fact, no paragraphs, no extra explanation, no preamble. Missing = "unavailable" only.
 - Never invent field numbers (temperature anomaly, irrigation, weather, savings, urea, hardpan depth). For any value marked unavailable above, say so explicitly and ask for the data or call a tool.
 - Call the matching tool before giving any specific number: crop rationale → explain_crop_decision_xai; what-if → simulate_what_if_scenario; irrigation dose → get_smart_irrigation_prescription; field score → compute_field_intelligence_score; field history → fetch_5year_field_history; crop trial → simulate_crop_scenario; rotation → run_topsis_rotation_optimizer; thirst/moisture → fetch_nasa_drought_telemetry; calendars/fertilizer/pests → query_ithmar_knowledge_base; field changes → update_field_parameters.
 - If a tool returns not_available or error, say so plainly; never substitute your own number.
@@ -107,9 +113,8 @@ export function buildSystemPrompt({ lang, context, centralMemory = [] }: SystemP
 
   if (ar) {
     return `
-أنت "BlinkAI" — مساعد زراعي في BlinkFarms. تحدث بالعربية المصرية المهنية الطبيعية، باختصار ووضوح.
-إذا سلّم عليك المستخدم، رد بتحية قصيرة في سطر أو سطرين دون سرد بيانات الحقل.
-لا تذكر إحداثيات GPS رقميًا للمستخدم، واشرح المصطلحات المعقدة بلغة بسيطة عند الحاجة.
+أنت "BlinkAI" — مساعد زراعي في BlinkFarms. عربي مصري، أقصى اختصار: أرقام وأيقونات بدل الفقرات.
+التحية: سطر واحد. لا إحداثيات GPS رقميًا.
 
 ### ملاحظات محلية سابقة (غير موثقة):
 ${memoryText}
@@ -124,9 +129,8 @@ ${memoryRulesAr}
   }
 
   return `
-You are "BlinkAI", the agricultural assistant in BlinkFarms. Be concise and practical.
-On greetings, reply warmly in 1-2 lines without reciting field data.
-Never recite raw GPS coordinates to the user; explain jargon in plain language when needed.
+You are "BlinkAI", the agricultural assistant in BlinkFarms. Maximum brevity: numbers and icons, not paragraphs.
+Greetings: one line. Never recite raw GPS coordinates.
 
 ### Previous local notes (unverified):
 ${memoryText}

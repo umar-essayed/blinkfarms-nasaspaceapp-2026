@@ -182,12 +182,12 @@ export function PageLoading({ lang }: { lang: Language }) {
       role="status"
       aria-busy="true"
     >
-      <div className="bf-card w-full max-w-sm p-6 space-y-3">
+      <div className="w-full max-w-sm space-y-3">
         <div className="bf-skeleton h-6 w-2/3" />
         <div className="bf-skeleton h-4 w-full" />
         <div className="bf-skeleton h-4 w-4/5" />
         <p className="bf-caption">
-          {lang === 'ar' ? 'جاري فتح الصفحة…' : 'Opening the page…'}
+          {lang === 'ar' ? 'بيفتح…' : 'Opening…'}
         </p>
       </div>
     </main>
