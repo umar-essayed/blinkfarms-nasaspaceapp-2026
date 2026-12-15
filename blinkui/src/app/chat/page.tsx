@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import { GlobeIcon, LeafIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, RefreshIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
+import { CheckIcon, GlobeIcon, LeafIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, PencilIcon, RefreshIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import { useVoiceInput } from '@/lib/useVoiceInput';
 import {
@@ -28,9 +28,11 @@ import {
   readAuthProfile,
   readCustomField,
   readFieldOwner,
+  readLang,
   readSelectedPresetId,
   saveCustomField,
   selectSampleField,
+  writeLang,
 } from '@/lib/flow';
 import { PageLoading } from '@/components/AppNav';
 import { accountApi, csrfHeaders, type AccountField } from '@/lib/accountClient';
@@ -41,16 +43,25 @@ import {
   chatStorageKeys,
   customFieldKey,
   notesForField,
+  ownerLangKey,
   ownerScopeKey,
   parseFieldSnapshot,
   parseMemoryNotes,
   readScopedClaimingLegacy,
+  resolvePreferredLang,
   sampleFieldKey,
   sessionForField,
   shouldSendOnEnter,
   type FieldSnapshot,
   type MemoryNote,
 } from '@/lib/chatScope';
+import {
+  applyAutoTitle,
+  cleanManualTitle,
+  displayChatTitle,
+  resolveSessionTitle,
+  type TitleSource,
+} from '@/lib/chatTitle';
 
 // Read a Supabase session token if one exists locally (sent as Bearer so the
 // server can verify it when Supabase auth is configured). Never logged.
@@ -96,6 +107,25 @@ function rememberServerConversation(owner: string | null, localId: string, serve
     localStorage.setItem(key, JSON.stringify(map));
   } catch {}
 }
+// Mirror a title to the server conversation (owner-checked server-side).
+// Best-effort: the local owner-scoped copy is what the UI shows, so a failed
+// sync never blocks or renames anything on screen.
+function syncServerTitle(owner: string | null, localId: string, title: string) {
+  const serverId = serverConversationId(owner, localId);
+  if (!serverId || !title) return;
+  void fetch(`/api/conversations/${encodeURIComponent(serverId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ title }),
+  }).catch(() => {});
+}
+// Western digits in both languages (ar-EG alone renders ١٢٣).
+function stampTime(lang: Language): string {
+  return new Date().toLocaleTimeString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 interface FieldOption {
   snapshot: FieldSnapshot;
@@ -139,7 +169,10 @@ function accountFieldOption(field: AccountField): FieldOption {
 
 export interface ChatSession {
   id: string;
+  /** '' while unnamed; the localized placeholder is display-only, never stored. */
   title: string;
+  /** Manual titles are never overwritten by auto-naming. */
+  titleSource?: TitleSource;
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
@@ -168,6 +201,10 @@ export default function DedicatedChatPage() {
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   // Memory facts the user has confirmed/rejected (persisted decisions).
   const [memoryDecisions, setMemoryDecisions] = useState<Record<string, 'confirmed' | 'rejected'>>({});
+  // Inline rename (header): which session, and the draft text.
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const renameCancelledRef = useRef(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const [voiceNotice, setVoiceNotice] = useState<{ text: string; kind: 'error' | 'info'; retry: boolean } | null>(null);
   const [ttsAutoplay, setTtsAutoplay] = useState(false);
@@ -322,14 +359,17 @@ export default function DedicatedChatPage() {
 
   const makeSession = (snap: FieldSnapshot, currentLang: Language): ChatSession => ({
     id: `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    title: currentLang === 'ar' ? 'محادثة جديدة' : 'New chat',
+    title: '',
+    titleSource: 'auto',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     messages: [{
       id: `welcome_${Date.now()}`,
       sender: 'assistant',
+      // Rendered in the current language at display time (see message list);
+      // the stored copy is only history context.
       content: currentLang === 'ar' ? 'أهلاً بك! كيف أساعدك اليوم؟' : 'Welcome! How can I help today?',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: stampTime(currentLang),
     }],
     fieldKey: snap.key,
     field: snap,
@@ -340,17 +380,21 @@ export default function DedicatedChatPage() {
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
       setIsSidebarOpen(true);
     }
-    const savedLang = localStorage.getItem('blinkfarms_lang');
-    const effectiveLang: Language = savedLang === 'en' ? 'en' : 'ar';
+    const profile = readAuthProfile();
+    const ownerKey = ownerScopeKey(profile);
+    // The signed-in account's saved language wins over the device language,
+    // so switching accounts on one device restores each account's choice.
+    const effectiveLang: Language = resolvePreferredLang(
+      ownerKey ? localStorage.getItem(ownerLangKey(ownerKey)) : null,
+      readLang()
+    );
     setLang(effectiveLang);
     document.documentElement.lang = effectiveLang;
     document.documentElement.dir = effectiveLang === 'ar' ? 'rtl' : 'ltr';
-    const profile = readAuthProfile();
     if (!profile) {
       router.replace('/login?next=%2Fchat');
       return;
     }
-    const ownerKey = ownerScopeKey(profile);
     ownerRef.current = ownerKey;
     setOwner(ownerKey);
     setBootReady(true);
@@ -394,6 +438,9 @@ export default function DedicatedChatPage() {
             .filter((x) => x && typeof x.id === 'string' && Array.isArray(x.messages))
             .map((x) => ({
               ...x,
+              // Legacy sessions (crude/greeting titles, stored placeholder)
+              // are re-named from their first meaningful user message.
+              ...resolveSessionTitle(x),
               messages: x.messages.filter((m: ChatMessage) => {
                 const text = (m.content || '').trim().toLowerCase();
                 return text !== 'موسيقى' && text !== '[موسيقى]' && text !== 'music' && text !== '[music]' && text.length > 0;
@@ -553,12 +600,19 @@ export default function DedicatedChatPage() {
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [inputText]);
 
+  // Tab title follows the UI language (chat page only).
+  useEffect(() => {
+    document.title = lang === 'ar' ? 'المساعد · BlinkFarms' : 'Assistant · BlinkFarms';
+  }, [lang]);
+
   const toggleLang = () => {
     const nextLang = lang === 'ar' ? 'en' : 'ar';
     setLang(nextLang);
-    localStorage.setItem('blinkfarms_lang', nextLang);
-    document.documentElement.lang = nextLang;
-    document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
+    // Device key (login/dashboard read it) + this account's own copy.
+    writeLang(nextLang);
+    if (ownerRef.current) {
+      try { localStorage.setItem(ownerLangKey(ownerRef.current), nextLang); } catch {}
+    }
 
     if (field.source === 'sample') {
       const preset = DEMO_FIELDS.find((f) => sampleFieldKey(f.id) === field.key);
@@ -566,6 +620,37 @@ export default function DedicatedChatPage() {
         setField((prev) => ({ ...prev, name: nextLang === 'en' ? preset.nameEn : preset.nameAr }));
       }
     }
+  };
+
+  const startRename = (session: ChatSession, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    selectSession(session);
+    renameCancelledRef.current = false;
+    setRenameDraft(session.title);
+    setRenamingId(session.id);
+  };
+
+  const cancelRename = () => {
+    // Guard: the blur that follows unmounting the input must not save.
+    renameCancelledRef.current = true;
+    setRenamingId(null);
+  };
+
+  const commitRename = () => {
+    if (!renamingId || renameCancelledRef.current) return;
+    const cleaned = cleanManualTitle(renameDraft);
+    setRenamingId(null);
+    if (!cleaned) return; // empty draft cancels; the old name stays
+    setSessions((prev) => {
+      const next = prev.map((x) =>
+        x.id === renamingId
+          ? { ...x, title: cleaned, titleSource: 'manual' as TitleSource, updatedAt: new Date().toISOString() }
+          : x
+      );
+      persistSessions(next);
+      return next;
+    });
+    syncServerTitle(ownerRef.current, renamingId, cleaned);
   };
 
   const handleDeleteSession = (sessionIdToDelete: string, e: React.MouseEvent) => {
@@ -602,16 +687,12 @@ export default function DedicatedChatPage() {
   const handleVoiceNewMessage = (userText: string, assistantReply: string) => {
     const sessionId = activeSession?.id;
     if (!sessionId) return;
-    const stamp = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const stamp = () => stampTime(lang);
     setSessions((prev) => {
       const next = prev.map((x) => {
         if (x.id !== sessionId) return x;
-        const title = x.messages.length <= 1
-          ? (userText.length > 28 ? userText.substring(0, 28) + '...' : userText)
-          : x.title;
         return {
-          ...x,
-          title,
+          ...applyAutoTitle(x, userText),
           updatedAt: new Date().toISOString(),
           messages: [
             ...x.messages,
@@ -704,22 +785,24 @@ export default function DedicatedChatPage() {
       id: `u_${Date.now()}`,
       sender: 'user',
       content: q,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: stampTime(lang),
     };
     const currentMessages = appendUser ? [...session.messages, userMsg] : session.messages;
-    if (appendUser) {
-      setSessions((prev) => {
-        const next = prev.map((x) => x.id === sessionId ? {
-          ...x,
-          title: x.messages.length <= 1 ? (q.length > 28 ? q.substring(0, 28) + '...' : q) : x.title,
-          updatedAt: new Date().toISOString(),
-          messages: currentMessages,
-        } : x);
-        persistSessions(next);
-        return next;
-      });
-      if (textToSend === undefined) setInputText('');
-    }
+    // Name the chat from its first meaningful message, immediately (before
+    // the reply lands). Greeting-only keeps the placeholder; a manual or
+    // already-derived title is never overwritten.
+    const named = applyAutoTitle(session, q);
+    const newlyNamed = named.title !== session.title ? named.title : null;
+    setSessions((prev) => {
+      const next = prev.map((x) => x.id === sessionId ? {
+        ...applyAutoTitle(x, q),
+        updatedAt: new Date().toISOString(),
+        messages: appendUser ? currentMessages : x.messages,
+      } : x);
+      persistSessions(next);
+      return next;
+    });
+    if (appendUser && textToSend === undefined) setInputText('');
     setLastFailed(null);
     setLoadingSessionId(sessionId);
 
@@ -728,7 +811,7 @@ export default function DedicatedChatPage() {
         id: `bot_${Date.now()}`,
         sender: 'assistant',
         content,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: stampTime(lang),
         ...extra,
       };
       setSessions((prev) => {
@@ -764,6 +847,9 @@ export default function DedicatedChatPage() {
 
       const data = await res.json().catch(() => ({}));
       if (data.conversationId) rememberServerConversation(ownerRef.current, sessionId, data.conversationId);
+      // The server conversation may have been created by an earlier
+      // greeting (title ''); mirror the name this turn derived.
+      if (newlyNamed) syncServerTitle(ownerRef.current, sessionId, newlyNamed);
       // A non-OK response (e.g. 503, 429, 401) is shown as an error — never
       // rendered as a normal assistant reply, and nothing is harvested.
       if (!res.ok || !data.reply) {
@@ -909,7 +995,12 @@ export default function DedicatedChatPage() {
                 <div className="flex items-center gap-2 min-w-0">
                   <MessageCircleIcon className="w-4 h-4 shrink-0" />
                   <span className="min-w-0">
-                    <span className="truncate text-xs block">{s.title}</span>
+                    <bdi
+                      className="truncate text-xs block"
+                      title={displayChatTitle(s.title, lang)}
+                    >
+                      {displayChatTitle(s.title, lang)}
+                    </bdi>
                     {s.field?.name && (
                       <span className="truncate text-[10px] font-semibold text-[#7E907C] flex items-center gap-1">
                         <LeafIcon className="w-3 h-3 shrink-0" />
@@ -919,14 +1010,24 @@ export default function DedicatedChatPage() {
                   </span>
                 </div>
 
-                <button
-                  onClick={(e) => handleDeleteSession(s.id, e)}
-                  title={lang === 'ar' ? 'حذف' : 'Delete'}
-                  aria-label={lang === 'ar' ? 'حذف المحادثة' : 'Delete chat'}
-                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[#A8382B] hover:bg-[#A8382B]/10 text-xs transition-opacity shrink-0"
-                >
-                  <TrashIcon className="w-4 h-4" />
-                </button>
+                <span className="flex items-center shrink-0">
+                  <button
+                    onClick={(e) => startRename(s, e)}
+                    title={lang === 'ar' ? 'إعادة تسمية' : 'Rename'}
+                    aria-label={lang === 'ar' ? 'إعادة تسمية المحادثة' : 'Rename chat'}
+                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[#576855] hover:bg-[#384536]/10 text-xs transition-opacity"
+                  >
+                    <PencilIcon className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={(e) => handleDeleteSession(s.id, e)}
+                    title={lang === 'ar' ? 'حذف' : 'Delete'}
+                    aria-label={lang === 'ar' ? 'حذف المحادثة' : 'Delete chat'}
+                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[#A8382B] hover:bg-[#A8382B]/10 text-xs transition-opacity"
+                  >
+                    <TrashIcon className="w-4 h-4" />
+                  </button>
+                </span>
               </div>
             ))}
           </div>
@@ -963,7 +1064,7 @@ export default function DedicatedChatPage() {
                   centralMemory.map((mem, idx) => (
                     <div key={idx} className="text-[10px] text-[#384536] font-medium truncate flex items-center gap-1">
                       <span>•</span>
-                      <span className="truncate">{mem.text}</span>
+                      <bdi className="truncate" title={mem.text}>{mem.text}</bdi>
                     </div>
                   ))
                 )}
@@ -1000,9 +1101,62 @@ export default function DedicatedChatPage() {
             <div className="flex items-center gap-2.5 flex-1 min-w-0">
               <img src="/blink-ai-logo.png" alt="" className="hidden sm:block w-8 h-8 rounded-full object-cover border border-[#384536]/30 shrink-0 shadow-sm" />
               <div className="flex-1 min-w-0">
-                <bdi className="text-sm font-black text-[#243023] block truncate">
-                  {activeSession?.title || (lang === 'ar' ? 'المساعد' : 'Assistant')}
-                </bdi>
+                {renamingId && activeSession && renamingId === activeSession.id ? (
+                  <span className="flex items-center gap-1 min-w-0">
+                    <input
+                      autoFocus
+                      dir="auto"
+                      value={renameDraft}
+                      maxLength={80}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitRename();
+                        if (e.key === 'Escape') cancelRename();
+                      }}
+                      onBlur={commitRename}
+                      aria-label={lang === 'ar' ? 'اسم المحادثة' : 'Chat name'}
+                      placeholder={displayChatTitle('', lang)}
+                      className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-white border border-[#384536]/25 text-sm font-black text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
+                    />
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={commitRename}
+                      title={lang === 'ar' ? 'حفظ' : 'Save'}
+                      aria-label={lang === 'ar' ? 'حفظ الاسم' : 'Save name'}
+                      className="p-1.5 rounded-lg bg-[#384536] text-[#FAF7F2] shrink-0"
+                    >
+                      <CheckIcon className="w-4 h-4" />
+                    </button>
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={cancelRename}
+                      title={lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                      aria-label={lang === 'ar' ? 'إلغاء إعادة التسمية' : 'Cancel rename'}
+                      className="p-1.5 rounded-lg bg-[#EDE6D9] text-[#576855] shrink-0"
+                    >
+                      <XIcon className="w-4 h-4" />
+                    </button>
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1 min-w-0">
+                    <bdi
+                      className="text-sm font-black text-[#243023] truncate"
+                      title={displayChatTitle(activeSession?.title, lang)}
+                    >
+                      {displayChatTitle(activeSession?.title, lang)}
+                    </bdi>
+                    {activeSession && (
+                      <button
+                        onClick={() => startRename(activeSession)}
+                        title={lang === 'ar' ? 'إعادة تسمية' : 'Rename'}
+                        aria-label={lang === 'ar' ? 'إعادة تسمية المحادثة' : 'Rename chat'}
+                        className="p-1 rounded-lg text-[#7E907C] hover:bg-[#EDE6D9] hover:text-[#384536] shrink-0 transition-colors"
+                      >
+                        <PencilIcon className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </span>
+                )}
                 <span className="text-[10px] text-[#7E907C] font-semibold flex items-center gap-1.5 min-w-0">
                   <LeafIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   {fieldOptions.length > 1 ? (
@@ -1127,7 +1281,11 @@ export default function DedicatedChatPage() {
 
                   {m.sender === 'assistant' ? (
                     <AnimatedStreamingMessage
-                      content={m.content || m.text || ''}
+                      content={
+                        m.id.startsWith('welcome_')
+                          ? lang === 'ar' ? 'أهلاً بك! كيف أساعدك اليوم؟' : 'Welcome! How can I help today?'
+                          : m.content || m.text || ''
+                      }
                       isLatest={mIdx === activeSession.messages.length - 1}
                     />
                   ) : (
@@ -1180,7 +1338,9 @@ export default function DedicatedChatPage() {
                       <button
                         onClick={() => handleSpeakMessage(m.id, m.content || m.text || '')}
                         className="text-[11px] p-1 rounded-lg hover:bg-[#FAF7F2] text-[#576855] hover:text-[#384536] transition-all flex items-center gap-1 font-medium"
-                        title={speakingMessageId === m.id ? 'إيقاف الصوت' : 'استمع للإجابة بصوت المرشد'}
+                        title={speakingMessageId === m.id
+                          ? (lang === 'ar' ? 'إيقاف الصوت' : 'Stop audio')
+                          : (lang === 'ar' ? 'استمع للإجابة' : 'Listen to the reply')}
                       >
                         {speakingMessageId === m.id ? <StopIcon className="w-4 h-4" /> : <VolumeIcon className="w-4 h-4" />}
                         <span className="text-[10px] hidden sm:inline">

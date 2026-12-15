@@ -267,3 +267,23 @@ export function shouldSendOnEnter(e: ComposerKeyEvent): boolean {
   if (e.isComposing || e.keyCode === 229) return false;
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Language preference: device-wide key (shared with login/dashboard) plus an
+// owner-scoped copy, so two accounts on one device each keep their language
+// and the chat reopens in the signed-in account's language after a switch.
+// It is a preference, not private data: logout deliberately keeps it.
+// ---------------------------------------------------------------------------
+
+export function ownerLangKey(owner: string): string {
+  return `blinkfarms_lang_v2:${owner}`;
+}
+
+/** The account's saved language wins; the device language is the fallback. */
+export function resolvePreferredLang(
+  ownerValue: string | null,
+  deviceValue: string | null
+): 'ar' | 'en' {
+  if (ownerValue === 'en' || ownerValue === 'ar') return ownerValue;
+  return deviceValue === 'en' ? 'en' : 'ar';
+}
