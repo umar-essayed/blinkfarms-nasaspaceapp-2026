@@ -64,13 +64,15 @@ export default function ProvenanceBadge({
 
   // Numeric date only, inside a dir=ltr span — a locale month name inside
   // RTL text is what scrambled dates in earlier rounds.
-  const dateLabel = timestamp
-    ? new Date(timestamp).toLocaleDateString('en-GB', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      })
-    : null;
+  const parsed = timestamp ? new Date(timestamp) : null;
+  const dateLabel =
+    parsed && !Number.isNaN(parsed.getTime())
+      ? parsed.toLocaleDateString('en-GB', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        })
+      : null;
 
   return (
     <span className="inline-flex items-center gap-1.5 flex-wrap">
