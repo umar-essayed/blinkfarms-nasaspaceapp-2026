@@ -204,12 +204,19 @@ def test_6_implementation_edge_cases():
     bags = convert_n_kg_ha_to_urea_bags_feddan(140.0)
     assert np.isclose(bags, (140.0 * 0.420083) / 23.0, atol=1e-2)  # feddan=4200.83m2
 
+    # r11: economics only from user-entered price/cost/yield (+ unit
+    # prices for savings); catalog values are never substituted.
     econ = calc_single_crop_economics(
         crop_id="wheat", yield_ratio_ya_ym=0.95, area_feddan=1.0,
-        urea_bags_saved_per_feddan=2.5, water_saved_m3_per_feddan=120.0
+        urea_bags_saved_per_feddan=2.5, water_saved_m3_per_feddan=120.0,
+        price_egp_ton=10000.0, baseline_cost_egp_feddan=14500.0,
+        potential_yield_ton_feddan=2.5,
+        urea_bag_price_egp=950.0, water_pumping_cost_per_m3_egp=2.5,
     )
-    assert econ["baseline_input_cost_per_feddan_egp"] == 14500.0
+    assert econ["inputs"]["baseline_cost_egp_feddan"] == 14500.0
     assert econ["fertilizer_savings_egp"] == 2.5 * 950.0
+    assert econ["net_profit_per_feddan_egp"] == round(
+        0.95 * 2.5 * 10000.0 - 14500.0 + 2.5 * 950.0 + 120.0 * 2.5, 2)
 
     # Edge Case 2: Wind threshold strict cutoff (u <= uth -> zero erosion)
     e_calm = calc_dual_soil_erosion_index(precip_annual_mm=50, i30_burst_mm_hr=10, u_wind_ms=4.49, u_threshold_ms=4.50)

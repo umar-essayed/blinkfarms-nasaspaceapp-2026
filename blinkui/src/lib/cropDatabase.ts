@@ -60,10 +60,11 @@ export interface RawCropData {
   nematode_susceptibility: 'low' | 'medium' | 'high';
   residue_ton_ha: number;
   potential_yield_ton_feddan: number;
+  // Present in the catalog file, NEVER read or surfaced (r11): unverified
+  // catalog money must not become a revenue/cost/profit figure anywhere.
   price_egp_ton: number;
   baseline_cost_egp_feddan: number;
   market_suitability: number;
-  market_suitability_quality: 'unverified_subjective_estimate_not_market_data';
   estimate_fields: string[];
   provenance: EstimateProvenance;
 }
@@ -97,17 +98,12 @@ export interface CatalogCrop
   nDemandKgHa: null;
   nDemandQuality: 'unknown_not_derived_from_water';
   marketLiquidity: 'unknown';
-  marketSuitabilityEstimate: number;
-  marketSuitabilityQuality: 'unverified_subjective_estimate_not_market_data';
   residueOrganicMatterScore: null;
   residueUsage: 'catalog_estimate_only_not_used_by_economics_or_soil_health_in_this_layer';
   kcUsage: 'used_only_by_estimateSeasonalEtcMm_with_caller_supplied_et0';
   salinitySlopePct: number;
   stageDays: [number, number, number, number];
   waterloggingTolerance: 'unknown';
-  avgCostEgpPerFeddan: number;
-  avgRevenueEgpPerFeddanAtPotentialYield: number;
-  avgCostRevenueQuality: 'unverified_estimate_usd_via_declared_fx_assumption';
   exampleVarietyNamesAr: string;
   exampleVarietyNamesStatus: 'unverified_names_only_not_certified';
   provenance: EstimateProvenance;
@@ -168,8 +164,6 @@ const familyNameMap: Record<string, { ar: string; en: string }> = {
   lamiaceae: { ar: 'شفوية (نعناعيات)', en: 'Lamiaceae (Mints)' },
 };
 
-// Declared editable FX assumption for legacy USD/ha fields only.
-export const LEGACY_EGP_PER_USD_ASSUMPTION = 48.0;
 export const FEDDAN_TO_HA = 0.42;
 
 /**
@@ -181,7 +175,6 @@ function syncedProfile(raw: RawCropData): EgyptianProfileWithProvenance | undefi
   const profile = EGYPTIAN_CROP_PROFILES[raw.id];
   if (!profile || profile.catalogCropId !== raw.id) return undefined;
   const avgUnits = (raw.potential_yield_ton_feddan * 1000) / profile.unitWeightKg;
-  const gross = raw.potential_yield_ton_feddan * raw.price_egp_ton;
   return {
     ...profile,
     expectedYieldPerFeddan: {
@@ -192,12 +185,8 @@ function syncedProfile(raw: RawCropData): EgyptianProfileWithProvenance | undefi
       average: Math.round(avgUnits * 100) / 100,
       metricTonsAverage: raw.potential_yield_ton_feddan,
     },
-    economicsEgp: {
-      productionCostPerFeddan: raw.baseline_cost_egp_feddan,
-      marketPricePerUnit: Math.round(((raw.price_egp_ton * profile.unitWeightKg) / 1000) * 100) / 100,
-      grossRevenuePerFeddan: Math.round(gross * 100) / 100,
-      netProfitPerFeddan: Math.round((gross - raw.baseline_cost_egp_feddan) * 100) / 100,
-    } satisfies EgyptianCropProfile['economicsEgp'],
+    // No catalog economics (r11): profit only from user-entered inputs.
+    economicsEgp: null,
     certifiedCultivars: profile.certifiedCultivars.map((c) => ({
       ...c,
       registrationCode: 'unknown' as const,
@@ -262,15 +251,7 @@ for (const raw of catalog.crops) {
     residueBiomassTonHa: raw.residue_ton_ha,
     waterloggingTolerance: 'unknown',
     nematodeSusceptibility: raw.nematode_susceptibility,
-    avgCostEgpPerFeddan: raw.baseline_cost_egp_feddan,
-    avgRevenueEgpPerFeddanAtPotentialYield: raw.potential_yield_ton_feddan * raw.price_egp_ton,
-    avgCostPerHa: raw.baseline_cost_egp_feddan / FEDDAN_TO_HA / LEGACY_EGP_PER_USD_ASSUMPTION,
-    avgRevenuePerHa:
-      (raw.potential_yield_ton_feddan * raw.price_egp_ton) / FEDDAN_TO_HA / LEGACY_EGP_PER_USD_ASSUMPTION,
-    avgCostRevenueQuality: 'unverified_estimate_usd_via_declared_fx_assumption',
     marketLiquidity: 'unknown',
-    marketSuitabilityEstimate: raw.market_suitability,
-    marketSuitabilityQuality: 'unverified_subjective_estimate_not_market_data',
     exampleVarietyNamesAr: raw.example_variety_names_ar,
     exampleVarietyNamesStatus: 'unverified_names_only_not_certified',
     provenance: raw.provenance,

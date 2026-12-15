@@ -35,10 +35,8 @@ from models import (
     solve_dynamic_topsis,
 )
 from economic_engine import (
-    DEFAULT_ECONOMIC_ASSUMPTIONS,
-    EXCLUDED_COSTS,
-    calc_single_crop_economics,
     convert_n_kg_ha_to_urea_bags_feddan,
+    economics_unavailable,
 )
 from master_crop_database import (
     ROTATION_CROPS_48,
@@ -79,29 +77,6 @@ PROFIT_EXCLUSION_REASON = (
     "catalog_profit_unverified_estimate_source_unknown_as_of_null_"
     "excluded_from_generation_and_ranking"
 )
-
-
-def economics_unavailable() -> Dict[str, Any]:
-    """Profit is unavailable, not estimated: no sourced, dated prices exist.
-
-    The declared (unverified) assumptions are surfaced so the user can see
-    exactly what would have to be verified before any profit figure could
-    be shown or ranked on. No numeric profit/revenue/cost is included.
-    """
-    return {
-        "status": "unavailable_unverified",
-        "quality": "unverified_estimate",
-        "source": "unknown",
-        "as_of": None,
-        "official": False,
-        "profitIncludedInRanking": False,
-        "assumptions": {
-            name: dict(spec) for name, spec in DEFAULT_ECONOMIC_ASSUMPTIONS.items()
-        },
-        "excludedCosts": list(EXCLUDED_COSTS),
-        "messageAr": "الربح غير متاح: أسعار وتكاليف الكتالوج تقديرات غير موثقة بلا مصدر أو تاريخ، فلا تُعرض كرقم ولا تدخل ترتيب الدورة.",
-        "messageEn": "Profit unavailable: catalog prices/costs are unverified estimates with no source or date, so no profit figure is shown and none enters the rotation ranking.",
-    }
 
 
 def _effective_ranking_weights(requested: Dict[str, float]) -> Dict[str, float]:
@@ -824,14 +799,8 @@ def _sanitized_crop(crop: Dict[str, Any]) -> Dict[str, Any]:
     """Crop copy for output: catalog cultivar names are NOT verified
     certifications, so fabricated registration codes are stripped and the
     entry is labelled unverified. Absence of a cultivar stays absence."""
-    out = dict(crop)
-    # Catalog money fields are unverified estimates; they never leave the
-    # engine as numbers a UI could present as revenue/cost/profit.
-    for money_key in ("avgCostPerHa", "avgRevenuePerHa", "avgCostEgpPerFeddan",
-                      "avgRevenueEgpPerFeddanAtPotentialYield",
-                      "price_egp_ton", "baseline_cost_egp_feddan"):
-        out.pop(money_key, None)
-    out["economicsQuality"] = "unverified_estimate_unavailable"
+    from master_crop_database import strip_catalog_money
+    out = strip_catalog_money(crop)
     profile = crop.get("egyptianProfile")
     if isinstance(profile, dict):
         clean = dict(profile)
@@ -928,27 +897,35 @@ def simulate_single_season(
     yield_efficiency = float(np.clip(
         f_water * f_temp * f_salinity * pest_penalty * rotational_synergy
         * prorate, 0.0, 1.0))
-    econ_season = calc_single_crop_economics(
-        crop_id=crop["id"],
-        yield_ratio_ya_ym=yield_efficiency,
-        area_feddan=1.0,
-        urea_bags_saved_per_feddan=urea_bags_saved,
-        # Signed: using MORE water than baseline is a pumping cost, not 0.
-        water_saved_m3_per_feddan=water_saved_m3_feddan,
-        baseline_cost_egp_feddan=float(crop["avgCostEgpPerFeddan"]) * prorate,
-    )
-    yield_actual_ton_ha = econ_season["actual_yield_ya_ton_ha"]
+    # Agronomic yield only, from the catalog potential-yield estimate
+    # (labelled unverified below). No catalog money is computed anywhere
+    # in the rotation: profit exists only from user-entered price/cost/
+    # yield (economic_engine), which the rotation does not collect.
+    _profile_yield = ((crop.get("egyptianProfile") or {})
+                      .get("expectedYieldPerFeddan") or {})
+    _potential_yield = _profile_yield.get("average")
+    if _potential_yield is None:
+        from master_crop_database import get_crop as _get_catalog_crop
+        _catalog_crop = _get_catalog_crop(crop["id"]) or {}
+        _potential_yield = _catalog_crop.get("potential_yield_ton_feddan")
+    if _potential_yield is not None:
+        _ya_feddan = yield_efficiency * float(_potential_yield)
+        yield_actual_ton_feddan = float(round(_ya_feddan, 4))
+        yield_actual_ton_ha = float(round(_ya_feddan / FEDDAN_TO_HA, 4))
+    else:
+        yield_actual_ton_feddan = None
+        yield_actual_ton_ha = None
     biomass_ton_ha = (float(round(yield_actual_ton_ha / hi_adj, 2))
-                      if hi_adj > 0 else None)
-    # Profit is unavailable (unverified catalog prices): null, never a
-    # number. Only the agronomic yield fields survive from the econ calc.
+                      if yield_actual_ton_ha is not None and hi_adj > 0 else None)
     net_income = None
     season_economics = {
         **economics_unavailable(),
-        "actual_yield_ya_ton_ha": econ_season["actual_yield_ya_ton_ha"],
-        "actual_yield_ya_ton_feddan": econ_season["actual_yield_ya_ton_feddan"],
-        "yield_efficiency_ratio": econ_season["yield_efficiency_ratio"],
-        "potential_yield_quality": econ_season["potential_yield_quality"],
+        "actual_yield_ya_ton_ha": yield_actual_ton_ha,
+        "actual_yield_ya_ton_feddan": yield_actual_ton_feddan,
+        "yield_efficiency_ratio": float(round(yield_efficiency, 4)),
+        "potential_yield_quality": "unverified_catalog_estimate",
+        "urea_bags_saved_per_feddan": urea_bags_saved,
+        "water_saved_m3_per_feddan": water_saved_m3_feddan,
     }
 
     # Hardpan proxy: slow, declared, uncalibrated severity drift. Root depth
@@ -1202,12 +1179,12 @@ def _simulation_assumptions(ec_info: Dict[str, Any], sandy_info: Dict[str, Any],
                             area_info: Dict[str, Any],
                             temp_info: Dict[str, Any]) -> List[Dict[str, str]]:
     assumptions = [
-        {"code": "economics_unavailable_unverified",
-         "messageAr": "الربح غير متاح وغير داخل في الترتيب: أسعار/تكاليف الكتالوج تقديرات غير موثقة بلا مصدر أو تاريخ؛ الترتيب بمياه/تربة/مخاطر فقط.",
-         "messageEn": "Profit is unavailable and excluded from ranking: catalog prices/costs are unverified estimates with no source or date; ranking uses water/soil/risk only."},
+        {"code": "economics_unavailable_no_user_inputs",
+         "messageAr": "الربح غير متاح وغير داخل في الترتيب: لا يُحسب من أسعار الكتالوج؛ أدخل سعرك وتكلفتك ومحصولك المتوقع ليُحسب من أرقامك. الترتيب بمياه/تربة/مخاطر فقط.",
+         "messageEn": "Profit is unavailable and excluded from ranking: it is never computed from catalog prices; enter your price, cost, and expected yield to compute it from your numbers. Ranking uses water/soil/risk only."},
         {"code": "catalog_uncalibrated",
-         "messageAr": "قيم الكتالوج (مياه/تحمل ملوحة/مدة/سعر/تكلفة) تقديرات غير معايرة ميدانيًا وليست أسعارًا أو اعتمادات رسمية.",
-         "messageEn": "Catalog values (water, salinity tolerance, duration, price, cost) are uncalibrated estimates, not official prices or certifications."},
+         "messageAr": "قيم الكتالوج الزراعية (مياه/تحمل ملوحة/مدة/محصول محتمل) تقديرات غير معايرة ميدانيًا وليست اعتمادات رسمية.",
+         "messageEn": "Catalog agronomic values (water, salinity tolerance, duration, potential yield) are uncalibrated estimates, not official certifications."},
         {"code": "no_daily_balance",
          "messageAr": "لا ميزان ماء يومي ولا مراحل Kc ولا كفاءة ري ولا غسيل ملوحة؛ المياه = احتياج الكتالوج الموسمي.",
          "messageEn": "No daily water balance, Kc stages, irrigation efficiency or leaching fraction; water = catalog seasonal need."},
@@ -1256,8 +1233,8 @@ def _verdict_from_evaluation(ev: Dict[str, Any], crop_list: List[Dict[str, Any]]
     deep_root = any(float(c.get("rootDepthMaxM", 0.0)) >= 1.4 for c in crop_list)
     parts_ar: List[str] = []
     parts_en: List[str] = []
-    parts_ar.append("الربح غير متاح (أسعار كتالوج غير موثقة بلا مصدر أو تاريخ) وغير داخل في الترتيب")
-    parts_en.append("profit unavailable (unverified catalog prices, no source or date) and excluded from ranking")
+    parts_ar.append("الربح غير متاح (لا يُحسب من أسعار الكتالوج؛ يحتاج سعرك وتكلفتك ومحصولك) وغير داخل في الترتيب")
+    parts_en.append("profit unavailable (never computed from catalog prices; needs your price, cost, and yield) and excluded from ranking")
     if saved > 0:
         parts_ar.append(f"توفير مياه {saved}% مقابل خط الأساس المعلن")
         parts_en.append(f"{saved}% water saving vs the declared baseline")

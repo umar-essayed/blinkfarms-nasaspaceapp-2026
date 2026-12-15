@@ -432,6 +432,13 @@ export async function fetchWhatIfSimulationFromPython(params: {
   areaFeddan?: number;
   soilType?: string;
   timeoutMs?: number;
+  /** User-entered economics; absent => profit unavailable, never catalog. */
+  userPriceEgpTon?: number;
+  userCostEgpFeddan?: number;
+  userExpectedYieldTonFeddan?: number;
+  baseUserPriceEgpTon?: number;
+  baseUserCostEgpFeddan?: number;
+  baseUserExpectedYieldTonFeddan?: number;
 }): Promise<any> {
   assertSafeEngineId(params.baseCropId, 'base_crop_id');
   if (params.alternateCropId) assertSafeEngineId(params.alternateCropId, 'alternate_crop_id');
@@ -446,6 +453,12 @@ export async function fetchWhatIfSimulationFromPython(params: {
       heatwave_c: params.heatwaveC ?? 0.0,
       area_feddan: params.areaFeddan,
       soil_type: params.soilType,
+      user_price_egp_ton: params.userPriceEgpTon,
+      user_cost_egp_feddan: params.userCostEgpFeddan,
+      user_expected_yield_ton_feddan: params.userExpectedYieldTonFeddan,
+      base_user_price_egp_ton: params.baseUserPriceEgpTon,
+      base_user_cost_egp_feddan: params.baseUserCostEgpFeddan,
+      base_user_expected_yield_ton_feddan: params.baseUserExpectedYieldTonFeddan,
     },
   });
 }
@@ -715,10 +728,9 @@ export async function fetchLiveDecisionFromPython(params: {
   forceRefresh?: boolean;
 }): Promise<LiveDecisionResponse> {
   // Cold call waits on the engine's parallel upstream fetches; the slowest
-  // declared source timeout is 12 s (SoilGrids), so 20 s bounds the whole
-  // call with headroom instead of the old 25 s UI timeout that fired
-  // while a sequential engine (52 s worst case) was still working.
-  const timeoutMs = params.timeoutMs ?? 20_000;
+  // declared source timeout is 8 s (SoilGrids foreground budget 6 s +
+  // background warm, r11), so 16 s bounds the whole call with headroom.
+  const timeoutMs = params.timeoutMs ?? 16_000;
   const key = decisionCacheKey({
     ...params,
     measurementFingerprint: measurementFingerprint(params.fieldMeasurement),

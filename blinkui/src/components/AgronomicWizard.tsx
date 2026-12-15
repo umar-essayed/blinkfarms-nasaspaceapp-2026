@@ -355,7 +355,7 @@ export default function AgronomicWizard({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {(
               [
-                { id: 'profit', ar: 'أعلى عائد — غير متاح', en: 'Top return — unavailable', descAr: 'أسعار غير موثقة؛ الترتيب بمياه/تربة/مخاطر', descEn: 'Unverified prices; ranked on water/soil/risk' },
+                { id: 'profit', ar: 'أعلى عائد — غير متاح', en: 'Top return — unavailable', descAr: 'يحتاج سعرك وتكلفتك ومحصولك؛ الترتيب بمياه/تربة/مخاطر', descEn: 'Needs your price/cost/yield; ranked on water/soil/risk' },
                 { id: 'water', ar: 'توفير المياه', en: 'Save water', descAr: 'مياه أولًا', descEn: 'Water first' },
                 { id: 'soil', ar: 'تحسين التربة', en: 'Soil improvement', descAr: 'تربة أولًا', descEn: 'Soil first' },
                 { id: 'resilience', ar: 'صمود', en: 'Resilience', descAr: 'مخاطر أقل أولًا', descEn: 'Lower risk first' },

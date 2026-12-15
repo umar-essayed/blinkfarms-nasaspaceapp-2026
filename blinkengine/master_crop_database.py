@@ -218,10 +218,29 @@ def estimate_seasonal_etc_mm(
     )
 
 
-# Declared editable FX assumption used only to express legacy per-ha USD
-# fields. It is an unverified estimate (as_of=null), not a market rate.
-LEGACY_EGP_PER_USD_ASSUMPTION = 48.0
 FEDDAN_TO_HA = 0.420083  # 1 feddan = 4200.83 m2
+
+# Catalog money fields (unverified estimates, source=unknown, as_of=null).
+# They exist in the raw catalog file only; no surface may present them or
+# anything derived from them (revenue/cost/profit) as a number. Every
+# outbound crop copy goes through strip_catalog_money().
+CATALOG_MONEY_FIELDS = (
+    "price_egp_ton", "baseline_cost_egp_feddan", "market_suitability",
+    "market_suitability_quality",
+    "avgCostPerHa", "avgRevenuePerHa", "avgCostEgpPerFeddan",
+    "avgRevenueEgpPerFeddanAtPotentialYield", "avgCostRevenueQuality",
+    "marketSuitabilityEstimate", "marketSuitabilityQuality",
+)
+
+
+def strip_catalog_money(crop):
+    """Copy of a crop dict with every catalog money field removed."""
+    out = {k: v for k, v in crop.items() if k not in CATALOG_MONEY_FIELDS}
+    if isinstance(out.get("estimate_fields"), list):
+        out["estimate_fields"] = [
+            f for f in out["estimate_fields"] if f not in CATALOG_MONEY_FIELDS]
+    out["economicsQuality"] = "unavailable_no_user_inputs"
+    return out
 
 
 def _build_legacy_compatible_crop(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -281,20 +300,9 @@ def _build_legacy_compatible_crop(raw: Dict[str, Any]) -> Dict[str, Any]:
     c["gddMaturity"] = None
     c["gddQuality"] = "unknown_without_declared_mean_temperature_assumption"
     c["waterloggingTolerance"] = "unknown"
-    # Legacy USD/ha fields: derived from catalog EGP estimates with the
-    # declared editable FX assumption above; revenue is at potential yield.
-    c["avgCostEgpPerFeddan"] = raw["baseline_cost_egp_feddan"]
-    c["avgRevenueEgpPerFeddanAtPotentialYield"] = (
-        raw["potential_yield_ton_feddan"] * raw["price_egp_ton"]
-    )
-    c["avgCostPerHa"] = raw["baseline_cost_egp_feddan"] / FEDDAN_TO_HA / LEGACY_EGP_PER_USD_ASSUMPTION
-    c["avgRevenuePerHa"] = (
-        raw["potential_yield_ton_feddan"] * raw["price_egp_ton"]
-    ) / FEDDAN_TO_HA / LEGACY_EGP_PER_USD_ASSUMPTION
-    c["avgCostRevenueQuality"] = "unverified_estimate_usd_via_declared_fx_assumption"
+    # No revenue/cost/profit fields are derived from catalog prices (r11):
+    # economics exists only from user-entered price/cost/yield.
     c["marketLiquidity"] = "unknown"
-    c["marketSuitabilityEstimate"] = raw["market_suitability"]
-    c["marketSuitabilityQuality"] = "unverified_subjective_estimate_not_market_data"
     c["egyptianProfile"] = {
         "cropId": raw["id"],
         "catalogCropId": raw["id"],

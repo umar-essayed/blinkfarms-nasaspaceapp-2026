@@ -215,46 +215,6 @@ export function convertNkgHaToUreaBagsFeddan(nKgHa: number, effectiveCreditRatio
 }
 
 /**
- * Single-crop economics from caller-supplied revenue/cost. Prices are
- * whatever the caller passes (catalog estimates); the market-suitability
- * adjustment is a declared heuristic, not a measured risk model.
- */
-export function calcSingleCropEconomics(params: {
-  grossRevenueEgp: number;
-  baselineInputCostEgp: number;
-  marketSuitabilityIndex: number;
-  ureaBagsSavedPerFeddan?: number;
-  waterSavedM3PerFeddan?: number;
-  ureaBagPriceEgp?: number;
-  waterPumpingCostPerM3Egp?: number;
-}) {
-  const {
-    grossRevenueEgp,
-    baselineInputCostEgp,
-    marketSuitabilityIndex,
-    ureaBagsSavedPerFeddan = 0,
-    waterSavedM3PerFeddan = 0,
-    ureaBagPriceEgp = 950.0,
-    waterPumpingCostPerM3Egp = 2.5,
-  } = params;
-  const nSavingsEgp = Math.max(0, ureaBagsSavedPerFeddan * ureaBagPriceEgp);
-  const waterSavingsEgp = Math.max(0, waterSavedM3PerFeddan * waterPumpingCostPerM3Egp);
-  const netProfitFeddanEgp = grossRevenueEgp - baselineInputCostEgp + nSavingsEgp + waterSavingsEgp;
-  const mSuit = Math.min(1.0, Math.max(0.4, marketSuitabilityIndex));
-  const profitAdjFeddanEgp = netProfitFeddanEgp >= 0
-    ? netProfitFeddanEgp * mSuit
-    : netProfitFeddanEgp / mSuit;
-  return {
-    grossRevenueEgp,
-    baselineInputCostEgp,
-    nSavingsEgp,
-    waterSavingsEgp,
-    netProfitFeddanEgp: Math.round(netProfitFeddanEgp),
-    profitAdjFeddanEgp: Math.round(profitAdjFeddanEgp),
-  };
-}
-
-/**
  * Dual soil-erosion proxy (RUSLE-style water + wind threshold). Inputs are
  * caller-supplied or assumed defaults; output is an uncalibrated index,
  * not a measured soil loss.
@@ -726,9 +686,9 @@ export function simulateRotationStrategies(
 
   const assumptions = [
     {
-      code: 'economics_unavailable_unverified',
-      messageAr: 'الربح غير متاح وغير داخل في الترتيب: أسعار/تكاليف الكتالوج تقديرات غير موثقة بلا مصدر أو تاريخ؛ الترتيب بمياه/تربة/مخاطر فقط.',
-      messageEn: 'Profit is unavailable and excluded from ranking: catalog prices/costs are unverified estimates with no source or date; ranking uses water/soil/risk only.',
+      code: 'economics_unavailable_no_user_inputs',
+      messageAr: 'الربح غير متاح وغير داخل في الترتيب: لا يُحسب من أسعار الكتالوج؛ أدخل سعرك وتكلفتك ومحصولك المتوقع ليُحسب من أرقامك. الترتيب بمياه/تربة/مخاطر فقط.',
+      messageEn: 'Profit is unavailable and excluded from ranking: never computed from catalog prices; enter your price, cost, and expected yield. Ranking uses water/soil/risk only.',
     },
     {
       code: 'local_fallback',
@@ -737,8 +697,8 @@ export function simulateRotationStrategies(
     },
     {
       code: 'catalog_uncalibrated',
-      messageAr: 'قيم الكتالوج (مياه/أسعار/تحمل) تقديرات غير موثقة؛ الأسمدة إرشادية وتحتاج تحليل تربة.',
-      messageEn: 'Catalog values (water/prices/tolerance) are unverified estimates; fertilizer guidance is advisory and needs a soil analysis.',
+      messageAr: 'قيم الكتالوج الزراعية (مياه/تحمل/محصول محتمل) تقديرات غير موثقة؛ الأسمدة إرشادية وتحتاج تحليل تربة.',
+      messageEn: 'Catalog agronomic values (water/tolerance/potential yield) are unverified estimates; fertilizer guidance is advisory and needs a soil analysis.',
     },
     ...(ec.isAssumption ? [{
       code: 'soil_ec_assumed',
