@@ -293,6 +293,7 @@ const ENUM_VALUE_LABEL: Record<string, [string, string]> = {
   night: ['ليل — لا إشعاع شمسي للقياس', 'night — no solar radiation to measure'],
   stale_ndvi: ['مشهد NDVI قديم', 'stale NDVI scene'],
   no_ndvi: ['لا NDVI متاح', 'no NDVI available'],
+  other: ['سبب غير مصنف من المحرك', 'unclassified engine reason'],
 };
 
 const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', 'topicRequested', 'cropName', 'cropNameAr', 'note', 'meta']);
@@ -308,9 +309,6 @@ const PER_AREA_NUMERATOR: Record<string, [string, string]> = {
   waterDemandM3Feddan: ['م³', 'm³'],
   totalWaterSavedM3Feddan: ['م³', 'm³'],
   ureaBagsSavedPerFeddan: ['شيكارة', 'bags'],
-  avgCostPerFeddanEgp: ['جنيه', 'EGP'],
-  expectedRevenuePerFeddanEgp: ['جنيه', 'EGP'],
-  netProfitPerFeddanEgp: ['جنيه', 'EGP'],
 };
 
 function perAreaBasis(key: string): AreaUnit | null {
@@ -371,6 +369,10 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: Are
   const walk = (obj: Record<string, any>, depth: number) => {
     for (const [k, v] of Object.entries(obj)) {
       if (rows.length >= 14 || SKIP_KEYS.has(k)) continue;
+      // Catalog money never renders (r11 econ): even if a tool emitted a
+      // per-feddan cost/revenue/profit estimate, profit exists only from
+      // user-entered inputs echoed as such.
+      if (/(Profit|Revenue|Cost)PerFeddanEgp$|EgpEstimate$/.test(k)) continue;
       if (DISCLAIMER_KEYS.has(k) && k !== (ar ? 'disclaimerAr' : 'disclaimerEn')) continue;
       if (v === null || v === undefined) {
         if (depth === 0) unavailableKeys.push(labelFor(k));
@@ -390,6 +392,8 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: Are
                 : `${fmtDisplayNum(v)}${/Percent$/.test(k) ? '%' : ''}`;
         rows.push(`• ${labelFor(k)}: **${shown}**`);
       } else if (typeof v === 'boolean') {
+        // Absence of a warning is not a fact row (keeps the reply scannable).
+        if (!v && (k === 'saturationWarning' || k === 'irrigationDepthDegraded')) continue;
         rows.push(`• ${labelFor(k)}: **${v ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no'}**`);
       } else if (typeof v === 'string' && v.trim() && v.length <= 600) {
         if (k === 'fertilizationScheduleAr' || k === 'fertilizationScheduleEn') {

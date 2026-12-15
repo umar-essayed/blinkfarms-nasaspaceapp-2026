@@ -656,30 +656,33 @@ test('r11 tool numbers: per-feddan water demand converts to per-hectare', async 
   assert.ok(!r.reply.includes('م³/فدان'), r.reply);
 });
 
-test('r11 formatToolResult: economics + yield range + prose factor note', () => {
+test('r11 formatToolResult: catalog money never renders; yield range + prose factor note', () => {
   const tool = {
     name: 'query_ithmar_knowledge_base', labelAr: 'x', labelEn: 'x', input: {},
     status: 'success',
     output: {
       provenance: 'internal_estimate_not_official',
       fertilizationScheduleAr: '150 كجم سوبر فوسفات + يوريا 46% على 3 دفعات.',
+      expectedYieldPerFeddan: '5 - 7 إردب / فدان (600 - 850 كجم بذور ممتازة)',
       economicsEgpEstimate: {
         avgCostPerFeddanEgp: 11000,
-        expectedYieldPerFeddan: '5 - 7 إردب / فدان (600 - 850 كجم بذور ممتازة)',
         netProfitPerFeddanEgp: 45000,
       },
     },
     summaryAr: 'إرشادات داخلية تقديرية (ليست رسمية).', summaryEn: 'Internal estimate.',
   };
   const ha = stripIso(formatToolResult(tool, 'ar', 'hectare'));
-  assert.ok(ha.includes('107,122'), ha); // 45000 EGP/fed -> per ha
-  assert.ok(ha.includes('جنيه/هكتار'), ha);
+  // Catalog cost/profit estimates are blocked at render (r11 econ-perf):
+  // profit exists only from user-entered inputs.
+  assert.ok(!ha.includes('107,122'), ha);
+  assert.ok(!ha.includes('26,185'), ha);
+  assert.ok(!ha.includes('avgCostPerFeddanEgp'), ha);
   assert.ok(ha.includes('11.9 - 16.7 إردب / هكتار'), ha);
   assert.ok(ha.includes('1,428 - 2,023 كجم بذور ممتازة/هكتار'), ha);
   assert.ok(ha.includes('150 كجم سوبر فوسفات + يوريا 46%'), ha); // prose verbatim
   assert.ok(ha.includes('اضرب في 2.38'), ha);
   const fed = stripIso(formatToolResult(tool, 'ar', 'feddan'));
-  assert.ok(fed.includes('45,000'), fed);
+  assert.ok(!fed.includes('45,000'), fed);
   assert.ok(fed.includes('5 - 7 إردب / فدان'), fed);
   assert.ok(!fed.includes('اضرب في'), fed);
 });

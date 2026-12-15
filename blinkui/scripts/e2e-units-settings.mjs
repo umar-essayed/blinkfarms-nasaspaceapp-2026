@@ -117,8 +117,11 @@ check('chat field status in account hectare',
 r = await wiped.call('POST', '/api/chat', {
   message: 'ربح القمح؟', lang: 'ar', context: { areaFeddan: 10 },
 });
-check('chat economics per hectare',
-  r.status === 200 && stripIso(r.data.reply).includes('جنيه/هكتار') &&
+// Econ-perf slice superseded catalog economics: profit is unavailable
+// until the user enters price/cost/yield — no per-hectare catalog figure.
+check('chat profit unavailable without user inputs (no catalog EGP)',
+  r.status === 200 && stripIso(r.data.reply).includes('الربح غير متاح') &&
+  !stripIso(r.data.reply).includes('جنيه/هكتار') &&
   !stripIso(r.data.reply).includes('جنيه/فدان'),
   stripIso(r.data.reply).slice(0, 400));
 
