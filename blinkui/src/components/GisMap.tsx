@@ -917,7 +917,7 @@ export default function GisMap({
       dir={ar ? 'rtl' : 'ltr'}
       className={`relative w-full overflow-hidden bg-[#1B241A] fullscreen:h-dvh ${
         variant === 'dashboard'
-          ? 'h-[54dvh] min-h-[360px] sm:h-[58dvh] sm:max-h-[640px]'
+          ? 'h-[44dvh] min-h-[300px] sm:h-[58dvh] sm:max-h-[640px]'
           : 'h-[52dvh] min-h-[340px] sm:h-[440px] lg:h-[480px]'
       } [&_.leaflet-control-attribution]:!max-w-[70vw] [&_.leaflet-control-attribution]:!overflow-hidden [&_.leaflet-control-attribution]:!text-ellipsis [&_.leaflet-control-attribution]:!whitespace-nowrap [&_.leaflet-control-attribution]:!bg-black/45 [&_.leaflet-control-attribution]:!px-2 [&_.leaflet-control-attribution]:!py-0.5 [&_.leaflet-control-attribution]:!text-[10px] [&_.leaflet-control-attribution]:!text-white/90`}
     >

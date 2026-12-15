@@ -92,10 +92,10 @@ export default function FieldMeasurementEntry({
   const labelCls = 'text-[11px] font-bold text-[#576855]';
 
   return (
-    <details className="group">
+    <details className="group" id="field-measurement">
       <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-bold text-[#576855] [&::-webkit-details-marker]:hidden">
         <DropletsIcon className="h-4 w-4 shrink-0" />
-        {ar ? 'قياس ميداني (اختياري)' : 'Field measurement (optional)'}
+        {ar ? 'دقّق القرار بقياس من أرضك' : 'Sharpen the decision with a soil reading'}
         <span className="ms-auto font-medium text-[#7E907C]">
           {current
             ? stale
@@ -106,8 +106,8 @@ export default function FieldMeasurementEntry({
                 ? `آخر قياس ${age !== null && age < 1 ? 'النهاردة' : `من ${Math.round(age ?? 0)} يوم`}`
                 : `Last ${age !== null && age < 1 ? 'today' : `${Math.round(age ?? 0)}d ago`}`
             : ar
-              ? 'مفيش قياس — النموذج غير معاير'
-              : 'None — model uncalibrated'}
+              ? 'اختياري — من غيره القرار تقدير بس'
+              : 'Optional — without it, estimate only'}
         </span>
       </summary>
       <div className="space-y-3 pb-2 pt-1">
