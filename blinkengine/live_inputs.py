@@ -111,6 +111,16 @@ def _default_fetch_json(url: str, timeout_sec: float) -> Dict[str, Any]:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _fetch_with_retry(url: str, timeout_sec: float) -> Dict[str, Any]:
+    """One retry for the default network fetcher (SoilGrids regularly
+    times out once then answers; observed live 2026-12-15). Injected test
+    fetchers are never retried, so contract tests stay deterministic."""
+    try:
+        return _default_fetch_json(url, timeout_sec)
+    except Exception:
+        return _default_fetch_json(url, timeout_sec)
+
+
 def make_input(
     name: str,
     value: Optional[float],
@@ -379,7 +389,7 @@ def fetch_open_meteo(lat, lon, fetch_json: Optional[FetchJson] = None,
             cached = dict(hit[1])
             cached["from_cache"] = True
             return cached
-        payload = _default_fetch_json(url, timeout_sec)
+        payload = _fetch_with_retry(url, timeout_sec)
         result = parse_open_meteo(payload, _now_iso(now), now=now)
         result["from_cache"] = False
         _CACHE[key] = (time.monotonic(), result)
@@ -466,6 +476,31 @@ def parse_soilgrids(payload: Dict[str, Any], retrieved_at: str) -> Dict[str, Any
                 + ("; wv1500 (-1500 kPa) as wilting-point approximation" if prop == "wv1500" else "")
             ),
         )
+    # Cross-property sanity: impossible hydraulic limits or texture that
+    # does not sum to ~100% are source disagreement, not usable numbers.
+    fc_rec, wp_rec = inputs["theta_fc_soilgrids_m3m3"], inputs["theta_wp_soilgrids_m3m3"]
+    if fc_rec["value"] is not None and wp_rec["value"] is not None \
+            and fc_rec["value"] <= wp_rec["value"]:
+        for rec in (fc_rec, wp_rec):
+            rec["value"] = None
+            rec["data_state"] = "UNAVAILABLE"
+            rec["quality_status"] = "unavailable"
+            rec["is_degraded"] = True
+            rec["missing_reason"] = ("SoilGrids field capacity <= wilting point "
+                                     "at this pixel; hydraulic limits unusable")
+    tex = [inputs[k]["value"] for k in
+           ("soil_clay_pct", "soil_sand_pct", "soil_silt_pct")]
+    if all(v is not None for v in tex) and not (95.0 <= sum(tex) <= 105.0):
+        for k in ("soil_clay_pct", "soil_sand_pct", "soil_silt_pct"):
+            inputs[k]["is_degraded"] = True
+            inputs[k]["degraded_reasons"].append(
+                f"clay+sand+silt sums to {sum(tex):.0f}%, not ~100%")
+    soc_rec = inputs["soil_soc_g_kg"]
+    if soc_rec["value"] is not None and soc_rec["value"] > 30.0:
+        soc_rec["is_degraded"] = True
+        soc_rec["degraded_reasons"].append(
+            "SOC >30 g/kg is implausible for most arid/alluvial cropland; "
+            "SoilGrids SOC is known to overestimate here — lab test needed")
     return {"inputs": inputs, "soil_profile": profile}
 
 
@@ -481,7 +516,7 @@ def fetch_soilgrids(lat, lon, fetch_json: Optional[FetchJson] = None,
             cached = dict(hit[1])
             cached["from_cache"] = True
             return cached
-        payload = _default_fetch_json(url, timeout_sec)
+        payload = _fetch_with_retry(url, timeout_sec)
         result = parse_soilgrids(payload, _now_iso(now))
         result["from_cache"] = False
         _CACHE[key] = (time.monotonic(), result)

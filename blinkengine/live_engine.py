@@ -7,14 +7,23 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from agronomy import M3_PER_MM_FEDDAN, assess_soil_water, kc_at_dap
+from field_memory_store import calc_saxton_rawls_hydrology
+from master_crop_database import get_crop
 from models import (
-    calc_actual_eta, calc_esi, calc_fc, calc_prescriptive_irrigation,
+    calc_actual_eta, calc_esi, calc_fc,
     calc_pt_jpl_constraints, calc_pt_jpl_fluxes, check_flash_drought_alert,
 )
 
+# Declared uncalibrated spray heuristics (label governs in reality):
+# sustained wind <= 4.2 m/s (~15 km/h) AND gusts <= 7.0 m/s; a window with
+# 9 m/s gusts is not a spray window however calm the mean wind looks.
 SPRAY_MAX_WIND_MS = 4.2
+SPRAY_MAX_GUST_MS = 7.0
 SPRAY_MAX_TEMP_C = 34.0
 SPRAY_MAX_PRECIP_MM_H = 0.1
+# Open-Meteo modelled moisture profile depth (0-81 cm weighted layers).
+THETA_PROFILE_DEPTH_M = 0.81
 SOIL_REW_DROP_7D_ALERT = -0.15   # relative-extractable-water drop, NOT ESI
 # Declared, uncalibrated REW bands for the irrigation urgency word. REW is a
 # modelled fraction, so these bands schedule attention, not a diagnosis.
@@ -23,7 +32,7 @@ REW_PLAN_BELOW = 0.50
 HEAT_ALERT_TMAX_C = 38.0
 HEAVY_RAIN_24H_MM = 10.0
 ALBEDO = 0.23
-FEDDAN_M3_PER_MM = 4.20083
+FEDDAN_M3_PER_MM = M3_PER_MM_FEDDAN  # 1 mm over 1 feddan (4200.83 m2)
 
 
 def _val(bundle, name):
@@ -84,16 +93,53 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                    method=None, alternative_delayed=None)
         et0_val = None
 
+    # ETc = Kc x ET0. Kc from caller, or from the catalog FAO-56 stage curve
+    # when crop + planting date / days-after-planting are supplied. Without
+    # a growth stage there is no ETc number (a season-average Kc would
+    # misstate daily demand by 2-3x between initial and mid-season).
     kc = p.get("kc")
+    kc_info = None
+    crop = get_crop(p["crop_id"]) if p.get("crop_id") else None
+    dap = p.get("days_after_planting")
+    if dap is None and p.get("planting_date"):
+        try:
+            planted = datetime.fromisoformat(str(p["planting_date"])).date()
+            dap = (now.date() - planted).days
+        except ValueError:
+            dap = None
+    if kc is None and crop is not None and dap is not None and dap >= 0:
+        kc_info = kc_at_dap(crop, dap)
+        kc = kc_info["kc"]
+    etc_val = None
     if et0_val is not None and kc is not None:
-        etc = _rec(round(et0_val * float(kc), 2), "mm/day", "degraded",
-                   et0["inputs_used"],
-                   ["Kc supplied by caller; growth stage and Kc source are caller's responsibility."],
-                   assumptions=[{"name": "kc", "value": kc, "source": "caller_supplied"}])
+        if not (0.0 < float(kc) <= 2.0):
+            etc = _rec(None, "mm/day", "unavailable", [],
+                       ["Kc outside plausible range (0, 2]."],
+                       missing_reason=f"kc {kc} outside (0, 2]")
+        else:
+            etc_val = et0_val * float(kc)
+            etc = _rec(round(etc_val, 2), "mm/day", "degraded",
+                       et0["inputs_used"],
+                       ["ETc = Kc x modelled ET0; Kc is a catalog estimate on the "
+                        "FAO-56 stage curve, not measured for this field/variety."]
+                       + (["Crop is past its catalog season length; Kc_end used. "
+                           "Check planting date / harvest status."]
+                          if kc_info and kc_info["past_maturity"] else []),
+                       assumptions=[{"name": "kc", "value": kc,
+                                     "source": kc_info["kc_source"] if kc_info else "caller_supplied"}]
+                       + ([{"name": "growth_stage", "value": kc_info["stage"],
+                            "source": "planting_date_and_catalog_stage_days"},
+                           {"name": "days_after_planting", "value": dap,
+                            "source": "caller_supplied_planting_date"}] if kc_info else []),
+                       kc=kc, growth_stage=kc_info["stage"] if kc_info else None,
+                       days_after_planting=dap)
     else:
         etc = _rec(None, "mm/day", "unavailable", [],
-                   ["ETc = Kc x ET0 needs the crop's current-stage Kc."],
-                   missing_reason="kc not supplied (current growth stage unknown)" if et0_val is not None else "ET0 unavailable")
+                   ["ETc = Kc x ET0 needs the crop's current growth stage "
+                    "(planting date) or a caller-supplied Kc."],
+                   missing_reason=("kc not supplied and crop_id+planting_date not supplied "
+                                   "(current growth stage unknown)") if et0_val is not None else "ET0 unavailable",
+                   kc=None, growth_stage=None, days_after_planting=dap)
 
     # --- Soil water status / relative extractable water (NOT ESI)
     rew_raw = rew = None
@@ -131,37 +177,91 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
         f"(<{REW_IRRIGATE_SOON_BELOW} irrigate_soon, <{REW_PLAN_BELOW} plan_irrigation); "
         "declared and uncalibrated, not a stress diagnosis.")
 
-    # --- Irrigation depth to field capacity
+    # --- Irrigation depth: physically bounded assessment (agronomy.py).
+    # Root cause of the old >120 mm depths: Open-Meteo theta (its own land
+    # model) compared against SoilGrids FC/WP, then extrapolated over a
+    # 1.2-1.3 m root zone although theta is known only for 0-81 cm, with no
+    # TAW/RAW bound. Now: basis = min(root, 0.81 m profile), single depth
+    # <= RAW <= TAW (flagged), severe source conflict => urgency only.
     z_r, eff, area = p.get("z_r_m"), p.get("irrigation_efficiency"), p.get("area_feddan")
-    if theta is not None and theta_fc is not None and z_r:
-        net_mm, _ = calc_prescriptive_irrigation(theta_fc, theta, float(z_r), 1.0)
-        gross_mm = net_mm / float(eff) if eff else None
+    if theta is not None and theta_fc is not None and theta_wp is not None and z_r:
+        # Independent Saxton-Rawls cross-check from SoilGrids texture.
+        fc_alt = wp_alt = None
+        clay, sand, soc = (_val(bundle, "soil_clay_pct"), _val(bundle, "soil_sand_pct"),
+                           _val(bundle, "soil_soc_g_kg"))
+        if clay is not None and sand is not None and clay + sand <= 100.0:
+            try:
+                sr = calc_saxton_rawls_hydrology(sand, clay, soc if soc is not None else 8.0)
+                fc_alt, wp_alt = sr["theta_fc"], sr["theta_wp"]
+            except ValueError:
+                fc_alt = wp_alt = None
+        p_table = p.get("p_depletion") or (crop["depletion_p"] if crop else None)
+        assess = assess_soil_water(
+            theta, theta_fc, theta_wp, float(z_r),
+            p_table=float(p_table) if p_table is not None else None,
+            etc_mm_day=etc_val, efficiency=float(eff) if eff else None,
+            theta_profile_depth_m=THETA_PROFILE_DEPTH_M,
+            theta_fc_alt=fc_alt, theta_wp_alt=wp_alt)
+        net_mm = assess["recommended_net_mm"]
+        gross_mm = assess["recommended_gross_mm"]
         depth = gross_mm if gross_mm is not None else net_mm
-        irr = _rec(round(depth, 1), "mm",
+        severe = assess["conflict_level"] == "severe"
+        irr = _rec(round(depth, 1) if depth is not None else None, "mm",
                    "degraded",
-                   ["theta_root_0_81_m3m3", "theta_fc_soilgrids_m3m3"],
-                   ["Depth refills modelled root zone to SoilGrids field capacity; both are "
-                    "model/map estimates, not field measurements — verify moisture before irrigating.",
+                   ["theta_root_0_81_m3m3", "theta_fc_soilgrids_m3m3",
+                    "theta_wp_soilgrids_m3m3"],
+                   ["Depth from modelled moisture vs SoilGrids map limits; neither is "
+                    "measured in this field — verify moisture before irrigating. "
+                    "Single-application depth is bounded by RAW/TAW (FAO-56); the "
+                    "uncapped refill-to-field-capacity diagnostic is reported separately.",
                     "Forecast rain is reported separately and NOT subtracted (effective-rain "
-                    "fraction unknown); leaching requirement for salinity is not included.",
+                    "fraction unknown); leaching requirement for salinity is not included "
+                    "without irrigation-water EC.",
                     "No canal quota, pump capacity or scheduling constraint is modelled."]
+                   + assess["conflict_reasons"]
                    + (["Net depth only: application efficiency not supplied."] if eff is None else [])
-                   + (["Depth >100 mm: likely cross-model disagreement; field-check before use."] if depth > 100 else [])
                    + [urgency_note],
-                   assumptions=[{"name": "z_r_m", "value": z_r, "source": p.get("z_r_source", "caller_supplied")}]
+                   missing_reason=("severe cross-source soil conflict: urgency only, "
+                                   "verify soil moisture in the field before irrigating")
+                   if severe else None,
+                   assumptions=[{"name": "z_r_m", "value": z_r, "source": p.get("z_r_source", "caller_supplied")},
+                                {"name": "theta_profile_depth_m", "value": THETA_PROFILE_DEPTH_M,
+                                 "source": "open_meteo_soil_layers_0_81cm"}]
+                   + ([{"name": "p_depletion", "value": p_table,
+                        "source": "catalog_estimate" if crop else "caller_supplied"}]
+                      if p_table is not None else
+                      [{"name": "p_depletion", "value": None,
+                        "source": "unknown_no_crop; RAW bound unavailable, TAW bound applied"}])
                    + ([{"name": "irrigation_efficiency", "value": eff, "source": "caller_supplied"}] if eff else []),
-                   net_depth_mm=round(net_mm, 1),
-                   gross_depth_mm=round(gross_mm, 1) if gross_mm is not None else None,
-                   volume_per_feddan_m3=round(depth * FEDDAN_M3_PER_MM, 1),
-                   volume_total_m3=round(depth * FEDDAN_M3_PER_MM * float(area), 1) if area else None,
+                   net_depth_mm=net_mm,
+                   gross_depth_mm=gross_mm,
+                   refill_to_fc_mm=assess["refill_to_fc_mm"],
+                   taw_mm=assess["taw_mm"], raw_mm=assess["raw_mm"],
+                   depletion_mm=assess["depletion_mm"],
+                   basis_depth_m=assess["basis_depth_m"],
+                   capped_by_raw=assess["capped_by_raw"],
+                   conflict_level=assess["conflict_level"],
+                   decision=assess["decision"],
+                   alt_soil_limits=assess["alt_soil_limits"],
+                   volume_per_feddan_m3=round(depth * FEDDAN_M3_PER_MM, 1) if depth is not None else None,
+                   volume_total_m3=round(depth * FEDDAN_M3_PER_MM * float(area), 1)
+                   if (depth is not None and area) else None,
                    urgency=urgency, urgency_basis_rew=round(rew, 3) if rew is not None else None,
+                   days_of_etc_in_depth=(round(depth / etc_val, 1)
+                                         if depth is not None and etc_val else None),
                    precip_forecast_next_24h_mm=precip24)
     else:
-        missing = [n for n, v in [("theta_root", theta), ("theta_fc", theta_fc), ("z_r_m", z_r)] if v is None]
+        missing = [n for n, v in [("theta_root", theta), ("theta_fc", theta_fc),
+                                  ("theta_wp", theta_wp), ("z_r_m", z_r)] if v is None]
         irr = _rec(None, "mm", "unavailable", [],
-                   ["No irrigation depth without moisture, field capacity and root depth."],
+                   ["No irrigation depth without moisture, field capacity, wilting "
+                    "point and root depth."],
                    missing_reason=f"missing inputs: {', '.join(missing)}",
-                   net_depth_mm=None, gross_depth_mm=None, volume_per_feddan_m3=None,
+                   net_depth_mm=None, gross_depth_mm=None, refill_to_fc_mm=None,
+                   taw_mm=None, raw_mm=None, depletion_mm=None, basis_depth_m=None,
+                   capped_by_raw=False, conflict_level=None, decision=None,
+                   alt_soil_limits=None,
+                   volume_per_feddan_m3=None,
                    volume_total_m3=None, urgency=urgency,
                    urgency_basis_rew=round(rew, 3) if rew is not None else None,
                    precip_forecast_next_24h_mm=precip24)
@@ -281,8 +381,14 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                 "total_precip_mm": round(sum(h["precip_mm"] or 0 for h in cur), 2)})
     for h in horizon:
         ok = (h.get("wind_speed_10m_ms") is not None and h["wind_speed_10m_ms"] <= SPRAY_MAX_WIND_MS
+              and (h.get("wind_gusts_10m_ms") is None
+                   or h["wind_gusts_10m_ms"] <= SPRAY_MAX_GUST_MS)
               and h.get("t_air_c") is not None and h["t_air_c"] <= SPRAY_MAX_TEMP_C
-              and h.get("precip_mm") is not None and h["precip_mm"] <= SPRAY_MAX_PRECIP_MM_H)
+              and h.get("precip_mm") is not None and h["precip_mm"] <= SPRAY_MAX_PRECIP_MM_H
+              # Daylight hours only when radiation is known: a 43-hour
+              # "window" spanning two nights is not a spray window.
+              and (h.get("shortwave_radiation_wm2") is None
+                   or h["shortwave_radiation_wm2"] >= 10.0))
         if ok:
             cur.append(h)
         else:
@@ -300,7 +406,9 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                   "inversion conditions and gusts govern real spraying. Forecast windows are "
                   "model output for the grid cell, not field measurement."],
                  assumptions=[{"name": "spray_thresholds",
-                               "value": {"max_wind_ms": SPRAY_MAX_WIND_MS, "max_temp_c": SPRAY_MAX_TEMP_C,
+                               "value": {"max_wind_ms": SPRAY_MAX_WIND_MS,
+                                         "max_gust_ms": SPRAY_MAX_GUST_MS,
+                                         "max_temp_c": SPRAY_MAX_TEMP_C,
                                          "max_precip_mm_h": SPRAY_MAX_PRECIP_MM_H},
                                "source": "uncalibrated_heuristic"}],
                  missing_reason=None if (horizon or safe_now is not None) else "hourly forecast unavailable",

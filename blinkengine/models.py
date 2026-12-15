@@ -46,9 +46,12 @@ def calc_ndvi(rho_nir: float, rho_red: float) -> float:
     NDVI = (rho_nir - rho_red) / (rho_nir + rho_red)
     Reflectance in NIR (841-876 nm) and Red (620-670 nm) from HLS / Sentinel-2 / Landsat.
     """
+    if rho_nir < 0 or rho_red < 0:
+        raise ValueError("reflectances must be >= 0")
     denom = rho_nir + rho_red
     if denom <= 0:
-        return 0.0
+        # Zero reflectance is no signal, not NDVI=0 (bare soil/water).
+        raise ValueError("NDVI unavailable: NIR+Red reflectance is zero")
     return float(np.clip((rho_nir - rho_red) / denom, -1.0, 1.0))
 
 # ------------------------------------------------------------------------------
@@ -59,9 +62,11 @@ def calc_savi(rho_nir: float, rho_red: float, L: float = 0.5) -> float:
     SAVI = ((1 + L) * (rho_nir - rho_red)) / (rho_nir + rho_red + L)
     Compensates for soil brightness background in arid and semi-arid parcels.
     """
+    if rho_nir < 0 or rho_red < 0:
+        raise ValueError("reflectances must be >= 0")
     denom = rho_nir + rho_red + L
     if denom <= 0:
-        return 0.0
+        raise ValueError("SAVI unavailable: denominator is not positive")
     return float(np.clip(((1.0 + L) * (rho_nir - rho_red)) / denom, -1.0, 1.0))
 
 # ------------------------------------------------------------------------------
@@ -446,6 +451,8 @@ def calc_esi(et_a: float, pet: float) -> float:
     """
     if pet is None or pet <= 0:
         raise ValueError("ESI is unavailable without a positive PET input")
+    if et_a is None or et_a < 0:
+        raise ValueError("ESI is unavailable without a non-negative ETa input")
     return float(np.clip(et_a / pet, 0.0, 1.0))
 
 # ------------------------------------------------------------------------------
@@ -716,10 +723,26 @@ def simulate_fao56_daily_balance(
     Stress reduction coefficient Ks:
       Ks = 1.0 if Dr <= RAW
       Ks = (TAW - Dr) / ((1 - p_adj) * TAW) if RAW < Dr <= TAW
-      Ks = 0.05 if Dr > TAW
+      Ks = 0 if Dr >= TAW
     Daily ET_a = Ks * Kc * ET0
     Daily depletion recursion: Dr,t = clip(Dr,t-1 - Peff - Irrigation + ET_a, 0.0, TAW)
     """
+    if days <= 0:
+        raise ValueError("days must be > 0")
+    for name, series in (("et0_series", et0_series),
+                         ("precip_series", precip_series),
+                         ("kc_series", kc_series)):
+        arr = np.asarray(series, dtype=float)
+        if len(arr) < days:
+            raise ValueError(f"{name} shorter than days")
+        if not np.all(np.isfinite(arr[:days])) or np.any(arr[:days] < 0):
+            raise ValueError(f"{name} must be finite and >= 0")
+    if not (0.0 <= theta_wp < theta_fc <= 1.0):
+        raise ValueError("theta values must satisfy 0 <= theta_wp < theta_fc <= 1")
+    if z_r <= 0 or not (0.0 < p_depletion < 1.0):
+        raise ValueError("z_r must be > 0 and p_depletion in (0, 1)")
+    if initial_depletion < 0:
+        raise ValueError("initial_depletion must be >= 0")
     dr = np.zeros(days)
     eta = np.zeros(days)
     ks = np.zeros(days)
@@ -751,8 +774,8 @@ def simulate_fao56_daily_balance(
         elif dr_curr < taw_t:
             k_s = (taw_t - dr_curr) / max(0.001, (1.0 - p_adj) * taw_t)
         else:
-            k_s = 0.05
-        k_s = float(np.clip(k_s, 0.05, 1.0))
+            k_s = 0.0  # FAO-56: no extractable water left, ETa stops
+        k_s = float(np.clip(k_s, 0.0, 1.0))
         ks[t] = k_s
 
         act_et = k_s * etc
@@ -800,6 +823,8 @@ def calc_stewart_yield(sum_eta: float, sum_etc: float, ky: float) -> Tuple[float
     """
     if sum_etc is None or sum_etc <= 0:
         raise ValueError("sum_etc must be > 0")
+    if sum_eta is None or sum_eta < 0 or ky is None or ky < 0:
+        raise ValueError("sum_eta and ky must be >= 0")
     water_deficit = max(0.0, 1.0 - (sum_eta / sum_etc))
     yield_ratio = float(np.clip(1.0 - ky * water_deficit, 0.0, 1.0))
     yield_loss_percent = float(round((1.0 - yield_ratio) * 100.0, 1))
@@ -910,8 +935,10 @@ def calc_aquacrop_biomass(
     phenology, or soil-water balance is simulated here, and every input
     (WP*, cumulative Tr/ET0, stress factors) must be supplied by the caller.
     """
+    if wp_star < 0 or sum_tr_et0 < 0 or f_temp < 0 or f_salinity < 0:
+        raise ValueError("WP*, cumulative Tr/ET0 and stress factors must be >= 0")
     biomass_ton_ha = (wp_star / 100.0) * sum_tr_et0 * f_temp * f_salinity
-    return float(max(0.0, biomass_ton_ha))
+    return float(biomass_ton_ha)
 
 # ------------------------------------------------------------------------------
 # Heat-adjusted harvest index (uncalibrated heuristic)
@@ -927,17 +954,18 @@ def calc_harvest_index_heat_adjusted(
     Heat-adjusted harvest index heuristic (k_sterility default 0.035 is an
     uncalibrated assumption, not a crop-calibrated AquaCrop parameter):
     If T_max,flowering > T_crit,flowering:
-        f_heat = max(0.10, 1.0 - k_sterility * (T_max,flowering - T_crit,flowering)**2)
+        f_heat = max(0.0, 1.0 - k_sterility * (T_max,flowering - T_crit,flowering)**2)
     HI_adj = HI_base * f_water_stress_flowering * f_heat
     Returns: (hi_adj, f_heat, yield_reduction_factor)
     """
     heat_excess = max(0.0, t_max_flowering - t_crit_flowering)
     if heat_excess > 0:
-        f_heat = max(0.10, 1.0 - k_sterility * (heat_excess ** 2))
+        f_heat = max(0.0, 1.0 - k_sterility * (heat_excess ** 2))
     else:
         f_heat = 1.0
 
-    f_water = max(0.20, min(1.0, f_water_stress_flowering))
+    # No invented floors: severe stress can take HI to zero.
+    f_water = max(0.0, min(1.0, f_water_stress_flowering))
     hi_adj = float(hi_base * f_water * f_heat)
     yield_reduction_factor = float(1.0 - (hi_adj / hi_base) if hi_base > 0 else 0.0)
     return hi_adj, float(f_heat), yield_reduction_factor
@@ -1151,7 +1179,7 @@ def calc_field_intelligence_score(
 # ------------------------------------------------------------------------------
 # Declared application-efficiency assumptions by system type (uncalibrated;
 # caller may override with a measured efficiency).
-IRRIGATION_EFFICIENCY_ASSUMPTIONS = {"drip": 0.90, "sprinkler": 0.82, "pivot": 0.82, "flood": 0.60}
+from agronomy import IRRIGATION_EFFICIENCY_ASSUMPTIONS, assess_soil_water  # noqa: E402
 
 def calc_smart_irrigation_optimizer(
     theta_fc: float,
@@ -1162,7 +1190,11 @@ def calc_smart_irrigation_optimizer(
     irrigation_system: str = "drip",
     pumping_energy_cost_per_m3: Optional[float] = None,
     baseline_volume_m3_feddan: Optional[float] = None,
-    application_efficiency: Optional[float] = None
+    application_efficiency: Optional[float] = None,
+    p_depletion: Optional[float] = None,
+    etc_mm_day: Optional[float] = None,
+    ec_water_ds_m: Optional[float] = None,
+    ec_threshold_ds_m: Optional[float] = None
 ) -> Dict[str, Any]:
     """
     Net irrigation depth to refill the root zone to field capacity, and the
@@ -1177,7 +1209,7 @@ def calc_smart_irrigation_optimizer(
     if z_r_m <= 0 or area_feddan <= 0:
         raise ValueError("z_r_m and area_feddan must be positive")
 
-    net_depth_mm = max(0.0, (theta_fc - theta_current) * z_r_m * 1000.0)
+    refill_mm = max(0.0, (theta_fc - theta_current) * z_r_m * 1000.0)
 
     if application_efficiency is not None:
         if not (0.0 < application_efficiency <= 1.0):
@@ -1198,11 +1230,20 @@ def calc_smart_irrigation_optimizer(
         eta_sys = IRRIGATION_EFFICIENCY_ASSUMPTIONS[key]
         eta_source = "declared_assumption_uncalibrated"
 
-    gross_depth_mm = float(round(net_depth_mm / eta_sys, 1))
-    gross_vol_m3_feddan = float(round(gross_depth_mm * 4.20083, 1))
-    total_gross_m3 = float(round(gross_vol_m3_feddan * area_feddan, 1))
+    # Physical bounds (agronomy.assess_soil_water): single depth <= RAW
+    # (when p known) and <= TAW; severe source conflict => no depth.
+    assess = assess_soil_water(
+        theta_current, theta_fc, theta_wp, z_r_m,
+        p_table=p_depletion, etc_mm_day=etc_mm_day, efficiency=eta_sys,
+        ec_water_ds_m=ec_water_ds_m, ec_threshold_ds_m=ec_threshold_ds_m)
+    net_depth_mm = assess["recommended_net_mm"]
+    gross_depth_mm = assess["recommended_gross_mm"]
+    gross_vol_m3_feddan = (float(round(gross_depth_mm * 4.20083, 1))
+                           if gross_depth_mm is not None else None)
+    total_gross_m3 = (float(round(gross_vol_m3_feddan * area_feddan, 1))
+                      if gross_vol_m3_feddan is not None else None)
 
-    if baseline_volume_m3_feddan is not None:
+    if baseline_volume_m3_feddan is not None and gross_vol_m3_feddan is not None:
         water_saved_m3_feddan = float(round(baseline_volume_m3_feddan - gross_vol_m3_feddan, 1))
         water_saved_pct = float(round((water_saved_m3_feddan / baseline_volume_m3_feddan) * 100.0, 1)) if baseline_volume_m3_feddan > 0 else None
         total_water_saved_m3 = float(round(water_saved_m3_feddan * area_feddan, 1))
@@ -1211,7 +1252,16 @@ def calc_smart_irrigation_optimizer(
         water_saved_m3_feddan = water_saved_pct = total_water_saved_m3 = money_saved_egp = None
 
     return {
-        "net_depth_mm": float(round(net_depth_mm, 1)),
+        "net_depth_mm": net_depth_mm,
+        "refill_to_fc_mm": assess["refill_to_fc_mm"],
+        "taw_mm": assess["taw_mm"],
+        "raw_mm": assess["raw_mm"],
+        "capped_by_raw": assess["capped_by_raw"],
+        "conflict_level": assess["conflict_level"],
+        "conflict_reasons": assess["conflict_reasons"],
+        "decision": assess["decision"],
+        "urgency": assess["urgency"],
+        "leaching_requirement": assess["leaching_requirement"],
         "prescribed_depth_mm": gross_depth_mm,
         "prescribed_volume_m3_feddan": gross_vol_m3_feddan,
         "total_prescribed_volume_m3": total_gross_m3,

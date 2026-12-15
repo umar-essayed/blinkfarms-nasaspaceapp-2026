@@ -202,6 +202,9 @@ def test_atmosphere_percent_rh_normalization_is_flagged():
     out = nasa_client.compute_live_biophysical_atmosphere({
         "t_air": 25.0, "t_max": 30.0, "t_min": 20.0, "relative_humidity": 50,
         "wind_speed_2m": 2.0, "solar_insolation_mj_m2": 20.0,
+        # elevation/latitude are required inputs (r8: no silent Cairo
+        # defaults of 120 m / 30 deg when the caller omits them).
+        "elevation_m": 10.0, "latitude": 30.85, "longitude": 31.05,
         "observation_date_iso": "2026-06-21",
     })
     assert out["is_degraded"] is True

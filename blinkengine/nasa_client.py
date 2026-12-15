@@ -428,8 +428,12 @@ def compute_live_biophysical_atmosphere(weather: Dict[str, Any]) -> Dict[str, An
     rs_mj = required("solar_insolation_mj_m2")
     if rs_mj < 0:
         raise ValueError(f"solar_insolation_mj_m2 must be >= 0: {rs_mj}")
-    elevation_m = float(weather.get("elevation_m", 120.0))
-    latitude = weather.get("latitude", 30.0)
+    # No silent place defaults: radiation geometry needs the real latitude
+    # and pressure needs elevation. Missing => error, not Cairo-by-default.
+    if weather.get("elevation_m") is None or weather.get("latitude") is None:
+        raise ValueError("weather input missing required field: elevation_m/latitude")
+    elevation_m = float(weather["elevation_m"])
+    latitude = weather["latitude"]
     validate_coordinates(latitude, weather.get("longitude", 0.0))
 
     # Saturation vapor pressure (FAO-56 Eq 11-12), actual vapor pressure
@@ -437,8 +441,10 @@ def compute_live_biophysical_atmosphere(weather: Dict[str, Any]) -> Dict[str, An
     e_tmax = 0.6108 * math.exp((17.27 * t_max) / (t_max + 237.3))
     e_tmin = 0.6108 * math.exp((17.27 * t_min) / (t_min + 237.3))
     es = (e_tmax + e_tmin) / 2.0
+    # ea from mean RH is the FAO-56 fallback when RHmax/RHmin are absent
+    # (Eq. 17 variant); it biases VPD when diurnal RH range is large.
     ea = es * rh
-    vpd = max(0.01, es - ea)
+    vpd = max(0.0, es - ea)
     delta_slope = (
         4098.0 * (0.6108 * math.exp((17.27 * t_mean) / (t_mean + 237.3)))
     ) / ((t_mean + 237.3) ** 2)
@@ -476,19 +482,19 @@ def compute_live_biophysical_atmosphere(weather: Dict[str, Any]) -> Dict[str, An
         + math.cos(lat_rad) * math.cos(delta_dec) * math.sin(omega_s)
     )
     r_so = (0.75 + 2e-5 * elevation_m) * ra_mj
-    f_cloud = min(1.0, max(0.3, rs_mj / max(0.1, r_so)))
+    f_cloud = min(1.0, rs_mj / r_so) if r_so > 0 else 0.0  # FAO-56: Rs/Rso <= 1
     r_nl = sigma_sb * ((t_max_k4 + t_min_k4) / 2.0) * (
         0.34 - 0.14 * math.sqrt(max(0.0, ea))
     ) * (1.35 * f_cloud - 0.35)
     r_nl = max(0.0, r_nl)
-    r_n_mj = max(1.0, r_ns - r_nl)
+    r_n_mj = r_ns - r_nl  # no invented 1 MJ floor; winter Rn can be small
     r_net_wm2 = (r_n_mj * 1e6) / 86400.0
 
     # Reference evapotranspiration ET0 (FAO-56 Penman-Monteith Eq 6).
     num_rad = 0.408 * delta_slope * r_n_mj
     num_aero = gamma_psy * (900.0 / (t_mean + 273.16)) * u2 * (es - ea)
     den = delta_slope + gamma_psy * (1.0 + 0.34 * u2)
-    et0_mm_day = max(0.2, (num_rad + num_aero) / den)
+    et0_mm_day = max(0.0, (num_rad + num_aero) / den)  # no invented 0.2 floor
 
     input_degraded = bool(weather.get("is_degraded"))
     degraded_reasons = list(weather.get("degraded_reasons") or [])

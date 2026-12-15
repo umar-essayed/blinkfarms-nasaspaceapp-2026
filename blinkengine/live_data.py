@@ -316,6 +316,8 @@ def fetch_open_meteo(lat: Any, lon: Any, forecast_days: int = 7, *,
             "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,"
                      "et0_fao_evapotranspiration,precipitation_probability_max",
             "forecast_days": int(forecast_days), "timezone": "auto",
+            # Open-Meteo defaults wind to km/h; the engine contract is m/s.
+            "wind_speed_unit": "ms",
         })
         try:
             payload, attempts = _fetch_json(f"{OPEN_METEO_BASE}?{query}",

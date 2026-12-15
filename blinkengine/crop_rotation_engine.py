@@ -61,7 +61,7 @@ ASSUMED_MEAN_TEMP_C = {"winter": 18.0, "summer": 33.0}  # only when the caller
 PROFIT_REFERENCE_EGP_FEDDAN = 40000.0  # normalisation scale for beam scoring
 WATER_REFERENCE_MM = 1300.0            # normalisation scale for beam scoring
 UREA_BAG_PRICE_EGP_ASSUMED = 950.0     # matches economic_engine; estimate only
-FEDDAN_TO_HA = 0.42
+FEDDAN_TO_HA = 0.420083  # 1 feddan = 4200.83 m2
 
 DEFAULT_PRIORITIES = {
     "profit": 0.25,
@@ -483,6 +483,9 @@ def _beam_step_components(
     econ = calc_single_crop_economics(
         crop_id=crop["id"], yield_ratio_ya_ym=yield_ratio,
         area_feddan=1.0, urea_bags_saved_per_feddan=urea_saved,
+        # Perennial occupying part of a slot: cost prorates with revenue
+        # (previously full-season cost against prorated revenue).
+        baseline_cost_egp_feddan=float(crop["avgCostEgpPerFeddan"]) * prorate,
     )
     profit_component = float(np.clip(
         econ["profit_adjusted_per_feddan_egp"] / PROFIT_REFERENCE_EGP_FEDDAN,
@@ -832,31 +835,25 @@ def simulate_single_season(
     f_compaction = 0.88 if (hardpan_severity > 0.3
                             and float(crop.get("rootDepthMaxM", 0.0)) < 1.1) else 1.0
 
-    # Biomass proxy (uncalibrated): WP* scaled by catalog water. No floor is
-    # invented; a stressed crop can approach zero.
-    wp_ton_per_mm = float(crop.get("wpNormalizedGm2", 0.0)) / 20.0
-    biomass_ton_ha = float(round(
-        wp_ton_per_mm * (seasonal_water_need / 380.0)
-        * f_water * f_temp * f_salinity * f_compaction
-        * pest_penalty * rotational_synergy, 2))
-
     hi_adj, _f_heat, _loss = calc_harvest_index_heat_adjusted(
-        hi_base=float(crop.get("harvestIndexBase", 0.4)),
+        hi_base=float(crop["harvestIndexBase"]),
         t_max_flowering=mean_temp + 3.0,
         t_crit_flowering=float(crop.get("tCritFloweringC", 35.0)),
         f_water_stress_flowering=f_water,
     )
-    yield_actual_ton_ha = float(round(biomass_ton_ha * hi_adj, 2))
+    # Yield/biomass are derived below from the SAME economics yield, so the
+    # season never reports 0 t/ha here and a real yield in economics (the
+    # old wpNormalizedGm2 key did not exist in the catalog mapping).
 
     sum_eta = seasonal_water_need / 10.0 * f_water
     sum_etc = seasonal_water_need / 10.0
     # Stewart second value is modelled yield-loss %, not a failure probability.
     _stewart_ratio, failure_risk = calc_stewart_yield(
         sum_eta, sum_etc, ky=float(crop.get("ky", 1.0)))
-    failure_risk_pct = int(round(failure_risk
-                                 * (1.35 if is_same_family else 1.0)
-                                 * (1.4 if f_salinity < 0.8 else 1.0)))
-    failure_risk_pct = min(95, max(0, failure_risk_pct))
+    # Stewart/FAO-33 modelled yield-loss %, NOT a failure probability.
+    # The old 1.35x/1.4x multipliers renamed it "failure risk" with no
+    # calibrated basis; pest/salinity effects already enter yield factors.
+    failure_risk_pct = int(round(min(100.0, max(0.0, failure_risk))))
 
     soil_n_delta = int(round(float(crop.get("nitrogenFixationKgHa", 0)) * prorate))
 
@@ -868,8 +865,13 @@ def simulate_single_season(
         yield_ratio_ya_ym=yield_efficiency,
         area_feddan=1.0,
         urea_bags_saved_per_feddan=urea_bags_saved,
-        water_saved_m3_per_feddan=max(0.0, water_saved_m3_feddan),
+        # Signed: using MORE water than baseline is a pumping cost, not 0.
+        water_saved_m3_per_feddan=water_saved_m3_feddan,
+        baseline_cost_egp_feddan=float(crop["avgCostEgpPerFeddan"]) * prorate,
     )
+    yield_actual_ton_ha = econ_season["actual_yield_ya_ton_ha"]
+    biomass_ton_ha = (float(round(yield_actual_ton_ha / hi_adj, 2))
+                      if hi_adj > 0 else None)
     # No invented income floor: a losing season reports a loss.
     net_income = int(round(econ_season["net_profit_per_ha_usd"]))
 
@@ -942,6 +944,8 @@ def simulate_single_season(
         "yieldActualTonHa": yield_actual_ton_ha,
         "yieldEfficiencyRatio": float(round(yield_efficiency, 3)),
         "failureRiskPercent": failure_risk_pct,
+        "modelledYieldLossPercent": failure_risk_pct,
+        "failureRiskBasis": "stewart_fao33_modelled_yield_loss_not_failure_probability",
         "netIncomeUsdHa": net_income,
         "isLoss": net_income < 0,
         "transitionReasonAr": reason_ar,
@@ -1208,8 +1212,8 @@ def _verdict_from_evaluation(ev: Dict[str, Any], crop_list: List[Dict[str, Any]]
     else:
         parts_ar.append("استهلاك مياه مساوٍ لخط الأساس")
         parts_en.append("water use equal to the baseline")
-    parts_ar.append(f"مخاطر فشل نموذجية {risk}%")
-    parts_en.append(f"model failure risk {risk}%")
+    parts_ar.append(f"فقد إنتاجية نموذجي (Stewart/FAO-33) {risk}% — ليس احتمال فشل")
+    parts_en.append(f"modelled yield loss (Stewart/FAO-33) {risk}% — not a failure probability")
     if has_legume:
         parts_ar.append("تتضمن بقوليات تثبت نيتروجين تقديريًا")
         parts_en.append("includes N-fixing legumes (estimated)")

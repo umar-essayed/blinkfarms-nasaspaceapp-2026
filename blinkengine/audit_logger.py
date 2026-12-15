@@ -423,22 +423,26 @@ def run_audited_field_pipeline(
 
     # 4) Irrigation depth only from supplied soil-moisture inputs.
     prescribed_depth_mm = prescribed_vol_m3_feddan = None
-    if theta_current is not None and theta_fc is not None and z_r_m is not None:
-        area_ha = (area_feddan * 0.420083) if area_feddan else 0.420083
-        depth_mm, _vol = calc_prescriptive_irrigation(theta_fc, theta_current, z_r_m, area_ha)
-        prescribed_depth_mm = round(depth_mm, 1)
-        prescribed_vol_m3_feddan = round(depth_mm * 4.20083, 1)
+    if theta_current is not None and theta_fc is not None and theta_wp is not None and z_r_m is not None:
+        # Same physical bounds as every other path (RAW/TAW, conflict gate).
+        from agronomy import assess_soil_water
+        assess = assess_soil_water(theta_current, theta_fc, theta_wp, z_r_m)
+        prescribed_depth_mm = assess["recommended_net_mm"]
+        prescribed_vol_m3_feddan = (round(prescribed_depth_mm * 4.20083, 1)
+                                    if prescribed_depth_mm is not None else None)
         auditor.log_equation(
             eq_id=5, name_en="Net irrigation depth to field capacity",
             name_ar="عمق الري الصافي للسعة الحقلية",
-            formula="depth_mm = max(0, theta_fc - theta_current) * z_r * 1000",
-            inputs={"theta_fc": theta_fc, "theta_current": theta_current, "z_r_m": z_r_m},
+            formula="depth_mm = min(refill_to_fc, RAW/TAW bound); null on severe source conflict",
+            inputs={"theta_fc": theta_fc, "theta_wp": theta_wp,
+                    "theta_current": theta_current, "z_r_m": z_r_m,
+                    "taw_mm": assess["taw_mm"], "conflict_level": assess["conflict_level"]},
             output_val=prescribed_depth_mm, unit="mm",
             downstream_consumer="report",
             interpretation_ar="صافي قبل كفاءة التطبيق؛ لا يشمل غسيل ملوحة أو تنبؤ مطر.",
         )
     else:
-        auditor.log_unavailable("irrigation prescription", "theta_current/theta_fc/z_r not supplied; soil moisture is not measured by this engine")
+        auditor.log_unavailable("irrigation prescription", "theta_current/theta_fc/theta_wp/z_r not supplied; soil moisture is not measured by this engine")
 
     # 5) Explicitly not computed in this path.
     for item, reason in [
