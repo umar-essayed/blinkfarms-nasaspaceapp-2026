@@ -6,6 +6,12 @@ const nextConfig = {
     ignoreDuringBuilds: false,
   },
   poweredByHeader: false,
+  // /settings was a full duplicate of /profile (round 11): permanent
+  // redirect so old links land on the one account page. No settings
+  // page exists anymore.
+  async redirects() {
+    return [{ source: '/settings', destination: '/profile', permanent: true }];
+  },
   experimental: {
     // pg is a server-only native-ish dependency; keep it out of the bundle.
     serverComponentsExternalPackages: ['pg'],

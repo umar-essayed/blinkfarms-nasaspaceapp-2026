@@ -18,6 +18,14 @@ export async function POST(request: Request) {
   if (!parsed.ok) {
     return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
   }
-  const field = await createField(guard.session.user.id, parsed.value as FieldInput);
-  return NextResponse.json({ success: true, field }, { status: 201 });
+  try {
+    const field = await createField(guard.session.user.id, parsed.value as FieldInput);
+    return NextResponse.json({ success: true, field }, { status: 201 });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'field_id_conflict') {
+      return NextResponse.json(
+        { success: false, error: 'field_id_conflict' }, { status: 409 });
+    }
+    throw err;
+  }
 }

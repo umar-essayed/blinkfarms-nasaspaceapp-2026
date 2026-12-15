@@ -2,7 +2,11 @@
 // guessed id from another account behaves exactly like a missing row (404).
 import { getDb, type Row } from './db';
 import { newId, nowIso, rowToUser, type AuthUser } from './auth';
-import { calculatePolygonAreaFeddan, type LatLon } from '../fieldPresets';
+import {
+  polygonCentroid,
+  validatePolygonBoundary,
+  type LatLon,
+} from '../fieldPresets';
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const parseJson = (v: unknown) => {
@@ -46,6 +50,14 @@ export function parseFieldInput(body: Record<string, unknown> | null, partial: b
   | { ok: false; error: string } {
   if (!body) return { ok: false, error: 'invalid_json' };
   const out: Partial<FieldInput> = {};
+  // Client-generated id (create only): retrying the same save returns the
+  // same record instead of duplicating the field after a lost response.
+  if (body.id !== undefined && !partial) {
+    if (typeof body.id !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(body.id)) {
+      return { ok: false, error: 'invalid_id' };
+    }
+    out.id = body.id;
+  }
   if (body.name !== undefined || !partial) {
     if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 160) {
       return { ok: false, error: 'invalid_name' };
@@ -79,19 +91,38 @@ export function parseFieldInput(body: Record<string, unknown> | null, partial: b
       out[key] = body[key];
     }
   }
-  if (Array.isArray(out.polygon)) {
-    const valid = out.polygon.length <= 500 && out.polygon.every(
-      (pt) => Array.isArray(pt) && pt.length >= 2 &&
-        Number.isFinite(pt[0]) && Math.abs(pt[0]) <= 90 &&
-        Number.isFinite(pt[1]) && Math.abs(pt[1]) <= 180);
-    if (!valid) return { ok: false, error: 'invalid_polygon' };
-    // Area is derived from the boundary, never trusted from the client:
-    // a polygon with a lying areaFeddan (r8 E2E: 9999 feddan stored for a
-    // ~5 feddan ring) would poison every per-feddan number downstream.
-    if (out.polygon.length >= 3) {
-      const computed = calculatePolygonAreaFeddan(out.polygon as LatLon[]);
-      if (!(computed > 0)) return { ok: false, error: 'invalid_polygon' };
-      out.areaFeddan = Number(computed.toFixed(2));
+  if (out.polygon !== undefined && out.polygon !== null) {
+    if (!Array.isArray(out.polygon) || out.polygon.length > 500) {
+      return { ok: false, error: 'invalid_polygon' };
+    }
+    // Every point must be a real [lat, lon] pair: malformed points are
+    // rejected, never silently dropped into a different boundary.
+    const shapeOk = out.polygon.every(
+      (pt) => Array.isArray(pt) && pt.length === 2 &&
+        typeof pt[0] === 'number' && Number.isFinite(pt[0]) && Math.abs(pt[0]) <= 90 &&
+        typeof pt[1] === 'number' && Number.isFinite(pt[1]) && Math.abs(pt[1]) <= 180);
+    if (!shapeOk) return { ok: false, error: 'invalid_polygon' };
+    // Self-intersecting (bowtie) rings, <3 points, zero/absurd area are
+    // rejected server-side — the client check is UX, this is the gate.
+    const validation = validatePolygonBoundary(out.polygon as LatLon[]);
+    if (!validation.valid) {
+      return {
+        ok: false,
+        error: validation.error === 'self_intersecting'
+          ? 'self_intersecting_polygon'
+          : 'invalid_polygon',
+      };
+    }
+    out.polygon = validation.ring;
+    // Area and centre are derived from the boundary, never trusted from
+    // the client: a lying areaFeddan (r8 E2E: 9999 feddan for a ~5
+    // feddan ring) would poison every per-feddan number downstream, and
+    // a lying centre would run analytics on the wrong place.
+    out.areaFeddan = Number(validation.areaFeddan.toFixed(2));
+    const centre = polygonCentroid(validation.ring);
+    if (centre) {
+      out.latitude = centre[0];
+      out.longitude = centre[1];
     }
   }
   return { ok: true, value: out };
@@ -99,6 +130,8 @@ export function parseFieldInput(body: Record<string, unknown> | null, partial: b
 
 
 export interface FieldInput {
+  /** Optional client-generated id for idempotent create retries. */
+  id?: string;
   name: string; latitude: number; longitude: number;
   areaFeddan?: number | null; presetId?: string | null;
   polygon?: unknown; wizard?: unknown; priorities?: unknown;
@@ -128,14 +161,31 @@ export async function getField(ownerId: string, id: string) {
 const jsonOrNull = (v: unknown) => (v === undefined || v === null ? null : JSON.stringify(v));
 export async function createField(ownerId: string, input: FieldInput) {
   const db = await getDb();
-  const id = newId(); const now = nowIso();
-  await db.query(
-    `INSERT INTO fields (id, owner_id, name, latitude, longitude, area_feddan, preset_id,
-       polygon_json, wizard_json, priorities_json, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-    [id, ownerId, input.name, input.latitude, input.longitude, input.areaFeddan ?? null,
-     input.presetId ?? null, jsonOrNull(input.polygon), jsonOrNull(input.wizard),
-     jsonOrNull(input.priorities), now, now]);
+  const id = input.id || newId(); const now = nowIso();
+  // Idempotent retry: the same client id under the same owner returns
+  // the existing record. The same id under another owner is a conflict
+  // (null + conflict flag via a thrown marker the route maps to 409) —
+  // it must never leak or overwrite the other account's field.
+  if (input.id) {
+    const existing = await getField(ownerId, id);
+    if (existing) return existing;
+    const rows = await db.query('SELECT id FROM fields WHERE id = $1', [id]);
+    if (rows.length) throw new Error('field_id_conflict');
+  }
+  try {
+    await db.query(
+      `INSERT INTO fields (id, owner_id, name, latitude, longitude, area_feddan, preset_id,
+         polygon_json, wizard_json, priorities_json, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [id, ownerId, input.name, input.latitude, input.longitude, input.areaFeddan ?? null,
+       input.presetId ?? null, jsonOrNull(input.polygon), jsonOrNull(input.wizard),
+       jsonOrNull(input.priorities), now, now]);
+  } catch (err) {
+    // Concurrent retry raced the insert: same owner → same record.
+    const existing = await getField(ownerId, id);
+    if (existing) return existing;
+    throw err;
+  }
   return getField(ownerId, id);
 }
 export async function updateField(ownerId: string, id: string, patch: Partial<FieldInput>) {
@@ -156,11 +206,38 @@ export async function updateField(ownerId: string, id: string, patch: Partial<Fi
      nowIso(), id, ownerId]);
   return getField(ownerId, id);
 }
-export async function deleteField(ownerId: string, id: string): Promise<boolean> {
-  if (!(await getField(ownerId, id))) return false;
+/**
+ * Delete a field, retaining its conversations and rotation plans
+ * unlinked (field_id → NULL). The FKs declare ON DELETE SET NULL, but
+ * the unlink is done explicitly in the same transaction so the
+ * behaviour is identical on Postgres and SQLite and the counts can be
+ * reported. Owner-scoped: another account's id is indistinguishable
+ * from a missing row (null → 404).
+ */
+export async function deleteField(ownerId: string, id: string): Promise<{
+  unlinkedConversations: number; unlinkedPlans: number;
+} | null> {
+  if (!(await getField(ownerId, id))) return null;
   const db = await getDb();
-  await db.query('DELETE FROM fields WHERE id = $1 AND owner_id = $2', [id, ownerId]);
-  return true;
+  return db.transaction(async (tx) => {
+    const convs = await tx.query(
+      'SELECT id FROM chat_conversations WHERE field_id = $1 AND owner_id = $2',
+      [id, ownerId]);
+    const plans = await tx.query(
+      'SELECT id FROM rotation_plans WHERE field_id = $1 AND owner_id = $2',
+      [id, ownerId]);
+    await tx.query(
+      'UPDATE chat_conversations SET field_id = NULL WHERE field_id = $1 AND owner_id = $2',
+      [id, ownerId]);
+    await tx.query(
+      'UPDATE rotation_plans SET field_id = NULL WHERE field_id = $1 AND owner_id = $2',
+      [id, ownerId]);
+    await tx.query('DELETE FROM fields WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+    return {
+      unlinkedConversations: convs.length,
+      unlinkedPlans: plans.length,
+    };
+  });
 }
 
 // --- rotation plans ------------------------------------------------------------

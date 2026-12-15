@@ -45,8 +45,17 @@ test('pre-account screens keep the language toggle (no profile yet)', () => {
   }
 });
 
-test('no header links to /settings; settings route file untouched by nav', () => {
-  for (const f of ['src/components/AppNav.tsx', 'src/app/dashboard/page.tsx', 'src/app/chat/page.tsx']) {
+test('/settings is gone: no page, no links, permanent redirect to /profile', () => {
+  for (const f of ['src/components/AppNav.tsx', 'src/app/dashboard/page.tsx', 'src/app/chat/page.tsx', 'src/app/profile/page.tsx']) {
     assert.ok(!read(f).includes('href="/settings"'), `${f} must not link /settings`);
+    assert.ok(!read(f).includes("href: '/settings'"), `${f} must not route /settings`);
   }
+  assert.ok(!read('src/components/AppNav.tsx').includes("'settings'"),
+    'AppNav has no settings section');
+  // The old route must not render an independent page: it is a 308
+  // (permanent: true) redirect in next.config.mjs and the page file
+  // does not exist.
+  const config = read('next.config.mjs');
+  assert.match(config, /source: '\/settings', destination: '\/profile', permanent: true/);
+  assert.throws(() => read('src/app/settings/page.tsx'));
 });

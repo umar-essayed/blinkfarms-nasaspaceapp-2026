@@ -62,15 +62,24 @@ export const accountApi = {
       method: 'POST', body: JSON.stringify({ accessToken }),
     }),
   listFields: () =>
-    api<{ success: boolean; fields?: AccountField[] }>('/api/fields'),
+    api<{ success: boolean; fields?: AccountField[]; error?: string }>('/api/fields'),
+  /** `field.id` may carry a client-generated id: retrying the same save
+   *  returns the same record instead of duplicating the field. */
   createField: (field: Record<string, unknown>) =>
-    api<{ success: boolean; field?: AccountField }>('/api/fields', {
+    api<{ success: boolean; field?: AccountField; error?: string }>('/api/fields', {
       method: 'POST', body: JSON.stringify(field),
     }),
   updateField: (id: string, patch: Record<string, unknown>) =>
-    api<{ success: boolean; field?: AccountField }>(`/api/fields/${id}`, {
+    api<{ success: boolean; field?: AccountField; error?: string }>(`/api/fields/${id}`, {
       method: 'PATCH', body: JSON.stringify(patch),
     }),
+  /** Owner-scoped server delete. Conversations/plans are unlinked
+   *  (field_id → NULL) and retained; counts say how many were unlinked. */
+  deleteField: (id: string) =>
+    api<{
+      success: boolean; error?: string;
+      unlinkedConversations?: number; unlinkedPlans?: number;
+    }>(`/api/fields/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createPlan: (plan: Record<string, unknown>) =>
     api<{ success: boolean; plan?: { id: string } }>('/api/plans', {
       method: 'POST', body: JSON.stringify(plan),

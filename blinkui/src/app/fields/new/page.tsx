@@ -5,13 +5,21 @@
 // real computed area. Logic unchanged: nothing saves until the user drew
 // >= 3 points and presses save; area comes only from their polygon.
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { calculatePolygonAreaFeddan, polygonCentroid, type LatLon } from '@/lib/fieldPresets';
-import { FIELD_CROPS, goalRoute, parsePlantingDate, readOnboarding, saveCustomField } from '@/lib/flow';
-import { accountApi } from '@/lib/accountClient';
+import {
+  calculatePolygonAreaFeddan,
+  validatePolygonBoundary,
+  type LatLon,
+} from '@/lib/fieldPresets';
+import { FIELD_CROPS, goalRoute, parsePlantingDate, readOnboarding } from '@/lib/flow';
+import {
+  fieldSaveErrorMessage,
+  newClientFieldId,
+  saveBoundaryToAccount,
+} from '@/lib/fieldSync';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { CheckIcon, MapIcon, MapPinIcon } from '@/components/Icons';
 
@@ -40,51 +48,52 @@ export default function NewFieldPage() {
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // One client id for this save intent: a retry after a lost response
+  // returns the same record instead of creating a duplicate field.
+  const clientFieldIdRef = useRef<string | null>(null);
 
   if (!ready) return <PageLoading lang={lang} />;
 
   const area = polygon ? calculatePolygonAreaFeddan(polygon) : null;
-  const canSave = Boolean(polygon && polygon.length >= 3 && area && area > 0);
+  // Client-side gate mirrors the server: a self-intersecting (bowtie)
+  // boundary can never be saved, and the reason is shown, not hidden
+  // behind a disabled button.
+  const validation = polygon ? validatePolygonBoundary(polygon) : null;
+  const boundaryInvalid = Boolean(polygon && validation && !validation.valid);
+  const canSave = Boolean(polygon && validation?.valid);
 
   const save = async () => {
-    if (!canSave || !polygon || !area || saving) {
-      if (!canSave) setSaveError(ar ? 'ارسم الحدود الأول.' : 'Draw the boundary first.');
+    if (!canSave || !polygon || saving) {
+      if (boundaryInvalid) {
+        setSaveError(
+          ar
+            ? 'الحدود متقاطعة مع نفسها — عدّل النقط.'
+            : 'The boundary crosses itself — fix the points.');
+      } else if (!canSave) {
+        setSaveError(ar ? 'ارسم الحدود الأول.' : 'Draw the boundary first.');
+      }
       return;
     }
     setSaveError(null);
     setSaving(true);
     const fieldName = name.trim() || (ar ? 'حقلّي' : 'My field');
-    const areaFeddan = Number(area.toFixed(2));
-    // Device copy first (dashboard/chat read it), then the account copy so
-    // the field survives this device and a second field does not erase it.
-    saveCustomField({
-      name: fieldName,
-      polygon,
-      areaFeddan,
-      cropId: cropId || null,
-      plantingDate: parsePlantingDate(plantingDate),
-    });
-    const centre = polygonCentroid(polygon);
+    if (!clientFieldIdRef.current) {
+      clientFieldIdRef.current = newClientFieldId();
+    }
     try {
-      const { status } = await accountApi.createField({
-        name: fieldName,
-        latitude: centre ? centre[0] : polygon[0][0],
-        longitude: centre ? centre[1] : polygon[0][1],
-        areaFeddan,
+      // One step: server first (validation + derived area), then the
+      // device copy with the account id. On failure nothing is saved
+      // anywhere and the drawing stays for retry.
+      await saveBoundaryToAccount({
         polygon,
-        wizard: {
-          currentCropId: cropId || null,
-          plantingDate: parsePlantingDate(plantingDate),
-        },
+        name: fieldName,
+        clientFieldId: clientFieldIdRef.current,
+        cropId: cropId || null,
+        plantingDate: parsePlantingDate(plantingDate),
       });
-      if (status !== 201) throw new Error(`save failed: ${status}`);
-    } catch {
+    } catch (err) {
       setSaving(false);
-      setSaveError(
-        ar
-          ? 'اتحفظ على الجهاز ده بس — حفظ الحساب فشل. جرّب تاني أو افتح من «حقولي».'
-          : 'Saved on this device only — account save failed. Retry, or open it from My fields.',
-      );
+      setSaveError(fieldSaveErrorMessage(err, ar));
       return;
     }
     router.push(goalRoute(readOnboarding().goal));
@@ -139,7 +148,11 @@ export default function NewFieldPage() {
 
           <section className="lg:col-span-3 space-y-3" aria-label={ar ? 'حفظ الحقل' : 'Save the field'}>
             <div className="rounded-[24px] bg-[#EFDFC8]/50 px-5 py-4 text-center" role="status">
-              {area && polygon ? (
+              {boundaryInvalid ? (
+                <p className="flex items-center justify-center gap-2 text-sm font-extrabold text-[#A8382B]" role="alert">
+                  {ar ? 'الحدود متقاطعة — عدّل النقط' : 'Boundary crosses itself — fix points'}
+                </p>
+              ) : area && polygon ? (
                 <>
                   <p className="font-black text-[#243023]">
                     <span dir="ltr" className="bf-num text-4xl text-[#2F6E3E] [unicode-bidi:isolate]">{area.toFixed(2)}</span>{' '}

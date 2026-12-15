@@ -5,18 +5,28 @@
 // field; samples stay labelled samples and are never edited into "yours"
 // silently — drawing over a sample creates your own field explicitly.
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { DEMO_FIELDS, calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
 import { SatelliteIcon } from '@/components/Icons';
 import {
-  clearCustomField,
   readCustomField,
   readSelectedPresetId,
-  saveCustomField,
   type CustomFieldResult,
 } from '@/lib/flow';
+import { accountApi, type AccountField } from '@/lib/accountClient';
+import {
+  accountPolygon,
+  adoptAccountFieldToDevice,
+  bootFieldSelection,
+  clearDeviceFieldAndWizard,
+  currentOwnerKey,
+  fieldSaveErrorMessage,
+  newClientFieldId,
+  readDeviceFieldState,
+  saveBoundaryToAccount,
+} from '@/lib/fieldSync';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 
 const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
@@ -35,32 +45,69 @@ export default function MapPage() {
   const [custom, setCustom] = useState<CustomFieldResult>({ kind: 'none' });
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<React.ReactNode | null>(null);
+  // Account record on screen (null = sample / device-only legacy).
+  const [accountField, setAccountField] = useState<AccountField | null>(null);
+  const clientFieldIdRef = useRef<string | null>(null);
 
+  // Same boot rule as dashboard/chat: owned device field refreshed or
+  // ghost-cleaned, else newest account field, else labelled sample.
+  // Another user's device field never shows here.
   useEffect(() => {
     if (!ready) return;
-    setCustom(readCustomField());
-    setSelected(readSelectedPresetId());
+    let cancelled = false;
+    (async () => {
+      const { decision } = await bootFieldSelection({
+        allowSampleFallback: true,
+      });
+      if (cancelled) return;
+      if (decision.kind === 'account') {
+        setAccountField(decision.field);
+        setSelected('custom');
+        const device = readDeviceFieldState();
+        setCustom(
+          device.ownerTag && device.ownerTag !== currentOwnerKey()
+            ? { kind: 'none' }
+            : readCustomField());
+      } else if (decision.kind === 'device') {
+        setAccountField(decision.accountField);
+        setSelected('custom');
+        setCustom(readCustomField());
+      } else {
+        setAccountField(null);
+        setCustom({ kind: 'none' });
+        setSelected(decision.kind === 'sample' ? decision.presetId : null);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [ready]);
 
   const sample = useMemo(
     () => DEMO_FIELDS.find((f) => f.id === selected),
     [selected]
   );
-  const isCustom = selected === 'custom' && custom.kind === 'ok';
+  const accountPoly = accountField ? accountPolygon(accountField) : null;
+  const isCustom =
+    selected === 'custom' && (custom.kind === 'ok' || accountField !== null);
+  const customPolygon = accountPoly ??
+    (custom.kind === 'ok' ? custom.field.polygon : null);
 
   if (!ready) return <PageLoading lang={lang} />;
 
-  const center: LatLon = isCustom
+  const center: LatLon = customPolygon
     ? [
-        custom.field.polygon.reduce((a, p) => a + p[0], 0) / custom.field.polygon.length,
-        custom.field.polygon.reduce((a, p) => a + p[1], 0) / custom.field.polygon.length,
+        customPolygon.reduce((a, p) => a + p[0], 0) / customPolygon.length,
+        customPolygon.reduce((a, p) => a + p[1], 0) / customPolygon.length,
       ]
-    : sample
-      ? sample.coordinates
-      : [30.85, 31.05];
-  const polygon = isCustom ? custom.field.polygon : sample?.polygonBoundary;
+    : accountField
+      ? [accountField.latitude, accountField.longitude]
+      : sample
+        ? sample.coordinates
+        : [30.85, 31.05];
+  const polygon = isCustom ? customPolygon ?? undefined : sample?.polygonBoundary;
   const fieldName = isCustom
-    ? custom.field.name || (ar ? 'حقلّي' : 'My field')
+    ? accountField?.name ||
+      (custom.kind === 'ok' ? custom.field.name : null) ||
+      (ar ? 'حقلّي' : 'My field')
     : sample
       ? ar ? sample.nameAr : sample.nameEn
       : ar ? 'لا حقل مختار' : 'No field selected';
@@ -110,7 +157,7 @@ export default function MapPage() {
               type="button"
               className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all mt-3"
               onClick={() => {
-                clearCustomField();
+                clearDeviceFieldAndWizard(readDeviceFieldState());
                 setCustom({ kind: 'none' });
                 setSelected(readSelectedPresetId());
               }}
@@ -151,36 +198,83 @@ export default function MapPage() {
             onLocationChange={() => {
               /* Point moves are orientation only; they never create a boundary. */
             }}
-            onCustomPolygonChange={(coords, areaFeddan) => {
-              saveCustomField({
-                name: isCustom && custom.field.name ? custom.field.name : ar ? 'حقلّي' : 'My field',
-                polygon: coords,
-                areaFeddan,
-              });
-              setCustom(readCustomField());
-              setSelected('custom');
-              setNotice(
-                ar ? (
-                  <>
-                    اتحفظت (<span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{coords.length}</span> نقاط،{' '}
-                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{areaFeddan.toFixed(2)}</span> فدان) على الجهاز ده.
-                  </>
-                ) : (
-                  <>
-                    Saved (
-                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{coords.length}</span> points,{' '}
-                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{areaFeddan.toFixed(2)}</span> feddan) on this device.
-                  </>
-                )
-              );
+            onCustomPolygonChange={async (coords) => {
+              // One step: server first (validation + derived area),
+              // then device copy with the account id. Editing the
+              // current record PATCHes it; drawing over a sample
+              // creates a new field. Failure saves nothing.
+              const editingId = isCustom ? accountField?.id ?? null : null;
+              if (!editingId && !clientFieldIdRef.current) {
+                clientFieldIdRef.current = newClientFieldId();
+              }
+              try {
+                const field = await saveBoundaryToAccount({
+                  polygon: coords,
+                  name: editingId
+                    ? fieldName
+                    : ar ? 'حقلّي' : 'My field',
+                  accountFieldId: editingId,
+                  clientFieldId: clientFieldIdRef.current ?? undefined,
+                });
+                clientFieldIdRef.current = null;
+                setAccountField(field);
+                setCustom(
+                  readDeviceFieldState().ownerTag &&
+                  readDeviceFieldState().ownerTag !== currentOwnerKey()
+                    ? { kind: 'none' }
+                    : readCustomField());
+                setSelected('custom');
+                const savedPolygon = accountPolygon(field) ?? coords;
+                setNotice(
+                  ar ? (
+                    <>
+                      اتحفظت في حسابك (<span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{savedPolygon.length}</span> نقاط،{' '}
+                      <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{(field.areaFeddan ?? 0).toFixed(2)}</span> فدان).
+                    </>
+                  ) : (
+                    <>
+                      Saved to your account (
+                      <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{savedPolygon.length}</span> points,{' '}
+                      <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{(field.areaFeddan ?? 0).toFixed(2)}</span> feddan).
+                    </>
+                  )
+                );
+              } catch (err) {
+                setNotice(fieldSaveErrorMessage(err, ar));
+              }
             }}
             onBoundaryClear={
               isCustom
-                ? () => {
-                    clearCustomField();
-                    setCustom({ kind: 'none' });
-                    setSelected(null);
-                    setNotice(ar ? 'اتمسحت الحدود.' : 'Boundary cleared.');
+                ? async () => {
+                    // Unlink boundary from the record (server first);
+                    // the field itself stays. Device-only legacy copy
+                    // clears locally and explicitly.
+                    if (accountField) {
+                      const { status, data } = await accountApi
+                        .updateField(accountField.id, { polygon: null })
+                        .catch(() => ({ status: 0, data: {} as { field?: AccountField } }));
+                      if (status !== 200 || !data.field) {
+                        setNotice(
+                          ar
+                            ? 'ما اتمسحتش الحدود — جرّب تاني.'
+                            : 'Boundary was not cleared — retry.');
+                        return;
+                      }
+                      adoptAccountFieldToDevice(data.field);
+                      setAccountField(data.field);
+                      setCustom(
+                        readDeviceFieldState().ownerTag &&
+                        readDeviceFieldState().ownerTag !== currentOwnerKey()
+                          ? { kind: 'none' }
+                          : readCustomField());
+                      setNotice(
+                        ar ? 'اتمسحت الحدود — الحقل باقي.' : 'Boundary cleared — the field remains.');
+                    } else {
+                      clearDeviceFieldAndWizard(readDeviceFieldState());
+                      setCustom({ kind: 'none' });
+                      setSelected(null);
+                      setNotice(ar ? 'اتمسحت الحدود.' : 'Boundary cleared.');
+                    }
                   }
                 : undefined
             }
@@ -196,7 +290,7 @@ export default function MapPage() {
               ],
               [
                 ar ? 'اتحفظت' : 'Saved',
-                isCustom && custom.field.savedAt ? (
+                isCustom && custom.kind === 'ok' && custom.field.savedAt ? (
                   <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
                     {new Date(custom.field.savedAt).toLocaleDateString('en-GB', {
                       year: 'numeric',

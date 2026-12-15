@@ -36,6 +36,7 @@ import {
 } from '@/lib/flow';
 import { PageLoading } from '@/components/AppNav';
 import { accountApi, csrfHeaders, type AccountField } from '@/lib/accountClient';
+import { bootFieldSelection, deviceSlotIsOthers } from '@/lib/fieldSync';
 import {
   CHAT_LEGACY_KEYS,
   NO_FIELD,
@@ -341,8 +342,10 @@ export default function DedicatedChatPage() {
         return {
           polygon: stored.field.polygon,
           snapshot: {
-            key: customFieldKey(stored.field.name, stored.field.polygon),
-            source: 'custom',
+            key: stored.field.accountFieldId
+              ? accountFieldKey(stored.field.accountFieldId)
+              : customFieldKey(stored.field.name, stored.field.polygon),
+            source: stored.field.accountFieldId ? 'account' : 'custom',
             name: stored.field.name,
             areaFeddan: stored.field.storedAreaFeddan ??
               Number(calculatePolygonAreaFeddan(stored.field.polygon).toFixed(2)),
@@ -350,7 +353,7 @@ export default function DedicatedChatPage() {
             lon: centre ? centre[1] : null,
             cropId: stored.field.cropId,
             plantingDate: stored.field.plantingDate,
-            accountFieldId: null,
+            accountFieldId: stored.field.accountFieldId,
             wizard: null,
           },
         };
@@ -399,7 +402,7 @@ export default function DedicatedChatPage() {
     }
     ownerRef.current = ownerKey;
     setOwner(ownerKey);
-    setBootReady(true);
+    // bootReady flips after field resolution below (no ghost flash).
 
     if (ownerKey) {
       const keys = chatStorageKeys(ownerKey);
@@ -422,112 +425,144 @@ export default function DedicatedChatPage() {
       if (w && typeof w === 'object') setWizardData(w);
     } catch {}
 
-    const device = deviceFieldSnapshot(ownerKey, effectiveLang);
-    setField(device.snapshot);
-    setFieldOptions(device.snapshot.source === 'none' ? [] : [device]);
+    // Field resolution by the shared boot rule (fieldSync): owned
+    // device field refreshed from its record / ghost-cleaned when
+    // deleted elsewhere → newest account field → sample only when
+    // confirmed field-less → no field. Another user's device field is
+    // never shown and never overwritten. Boot waits for this (bounded
+    // by the fetch timeout) so no ghost/previous-user field flashes.
+    void (async () => {
+      const { decision, accountFields } = await bootFieldSelection({
+        allowSampleFallback: false,
+      });
+      const device = deviceFieldSnapshot(ownerKey, effectiveLang);
+      const initial: FieldOption =
+        decision.kind === 'account'
+          ? accountFieldOption(decision.field)
+          : decision.kind === 'device' && decision.accountField
+            ? accountFieldOption(decision.accountField)
+            : decision.kind === 'device'
+              ? device
+              : decision.kind === 'sample' && decision.presetId
+                ? (() => {
+                    const preset = DEMO_FIELDS.find(
+                      (f) => f.id === decision.presetId);
+                    return preset
+                      ? {
+                          polygon: preset.polygonBoundary as LatLon[],
+                          snapshot: {
+                            key: sampleFieldKey(preset.id),
+                            source: 'sample' as const,
+                            name: effectiveLang === 'en'
+                              ? preset.nameEn : preset.nameAr,
+                            areaFeddan: Number(
+                              calculatePolygonAreaFeddan(
+                                preset.polygonBoundary).toFixed(2)),
+                            lat: preset.coordinates[0],
+                            lon: preset.coordinates[1],
+                            cropId: preset.assumedCropId || null,
+                            plantingDate: null,
+                            accountFieldId: null,
+                            wizard: null,
+                          },
+                        }
+                      : { snapshot: NO_FIELD, polygon: null };
+                  })()
+                : { snapshot: NO_FIELD, polygon: null };
+      setField(initial.snapshot);
 
-    // Load this owner's sessions; legacy unbound sessions bind to the field
-    // selected now (they predate field binding — documented best effort).
-    let loaded: ChatSession[] = [];
-    if (ownerKey) {
-      try {
-        const raw = readScopedClaimingLegacy(
-          localStorage, chatStorageKeys(ownerKey).sessions, CHAT_LEGACY_KEYS.sessions
-        );
-        const parsed = JSON.parse(raw || '[]');
-        if (Array.isArray(parsed)) {
-          loaded = parsed
-            .filter((x) => x && typeof x.id === 'string' && Array.isArray(x.messages))
-            .map((x) => ({
-              ...x,
-              // Legacy sessions (crude/greeting titles, stored placeholder)
-              // are re-named from their first meaningful user message.
-              ...resolveSessionTitle(x),
-              messages: x.messages.filter((m: ChatMessage) => {
-                const text = (m.content || '').trim().toLowerCase();
-                return text !== 'موسيقى' && text !== '[موسيقى]' && text !== 'music' && text !== '[music]' && text.length > 0;
-              }),
-              fieldKey: typeof x.fieldKey === 'string' && x.fieldKey ? x.fieldKey : device.snapshot.key,
-              field: x.field ? parseFieldSnapshot(x.field) : device.snapshot,
-            }));
-        }
-      } catch {}
-    }
-    if (device.snapshot.source !== 'none') {
-      loaded = loaded.map((x) =>
-        x.fieldKey === device.snapshot.key ? { ...x, field: device.snapshot } : x
-      );
-    }
-    if (loaded.length === 0) loaded = [makeSession(device.snapshot, effectiveLang)];
-    setSessions(loaded);
-    persistSessions(loaded);
-    const initial = sessionForField(loaded, device.snapshot.key) || loaded[0];
-    setActiveSessionId(initial.id);
-    if (initial.fieldKey !== device.snapshot.key) setField(initial.field);
+      // Switcher options: every account field, plus the device/sample
+      // field when it is not already one of them.
+      if (accountFields === null) {
+        setFieldsError(true);
+        setFieldOptions(
+          initial.snapshot.source === 'none' ? [] : [initial]);
+      } else {
+        const options = accountFields.map(accountFieldOption);
+        const extra =
+          initial.snapshot.source === 'custom' ||
+          initial.snapshot.source === 'sample'
+            ? [initial]
+            : [];
+        setFieldOptions([...options, ...extra]);
+      }
 
-    // Account fields for the switcher (owner-scoped server-side). Failure is
-    // shown as a short note; the device field keeps working offline.
-    accountApi.listFields()
-      .then(({ status, data }) => {
-        if (status !== 200 || !Array.isArray(data.fields)) {
-          if (status !== 401) setFieldsError(true);
-          return;
-        }
-        const options = data.fields.map(accountFieldOption);
-        // Device copy of an account field upgrades to that account identity;
-        // its sessions rebind so history stays with the same real field.
-        const match = device.polygon
-          ? options.find((o) => o.polygon && JSON.stringify(o.polygon) === JSON.stringify(device.polygon))
-          : undefined;
-        setFieldOptions(() => {
-          const rest = device.snapshot.source !== 'none' && !match ? [device] : [];
-          return [...options, ...rest];
+      // Load this owner's sessions; legacy unbound sessions bind to the
+      // field selected now (they predate field binding — best effort).
+      // Sessions bound to an account field that no longer exists are
+      // unlinked (messages/title retained, field context removed) —
+      // the local mirror of the server's ON DELETE SET NULL.
+      let loaded: ChatSession[] = [];
+      if (ownerKey) {
+        try {
+          const raw = readScopedClaimingLegacy(
+            localStorage, chatStorageKeys(ownerKey).sessions, CHAT_LEGACY_KEYS.sessions
+          );
+          const parsed = JSON.parse(raw || '[]');
+          if (Array.isArray(parsed)) {
+            loaded = parsed
+              .filter((x) => x && typeof x.id === 'string' && Array.isArray(x.messages))
+              .map((x) => ({
+                ...x,
+                ...resolveSessionTitle(x),
+                messages: x.messages.filter((m: ChatMessage) => {
+                  const text = (m.content || '').trim().toLowerCase();
+                  return text !== 'موسيقى' && text !== '[موسيقى]' && text !== 'music' && text !== '[music]' && text.length > 0;
+                }),
+                fieldKey: typeof x.fieldKey === 'string' && x.fieldKey ? x.fieldKey : initial.snapshot.key,
+                field: x.field ? parseFieldSnapshot(x.field) : initial.snapshot,
+              }));
+          }
+        } catch {}
+      }
+      if (accountFields !== null) {
+        const liveIds = new Set(accountFields.map((f) => f.id));
+        loaded = loaded.map((x) => {
+          const boundId = x.field?.accountFieldId ??
+            (x.fieldKey.startsWith('account:')
+              ? x.fieldKey.slice('account:'.length)
+              : null);
+          return boundId && !liveIds.has(boundId)
+            ? { ...x, fieldKey: NO_FIELD.key, field: { ...NO_FIELD } }
+            : x;
         });
-        if (match && device.snapshot.key !== match.snapshot.key) {
-          setField((prev) => (prev.key === device.snapshot.key ? match.snapshot : prev));
-          setSessions((prev) => {
-            const next = prev.map((x) =>
-              x.fieldKey === device.snapshot.key
-                ? { ...x, fieldKey: match.snapshot.key, field: match.snapshot }
-                : x
-            );
-            persistSessions(next);
-            return next;
-          });
-        } else if (match) {
-          setField(match.snapshot);
-        } else if (device.snapshot.source === 'none' && options.length) {
-          // No device field: adopt the first account field so the chat
-          // context is real instead of silently empty while the switcher
-          // shows a field (round 10 screenshot proof: حالة الحقل said
-          // "no data" for an account field with crop + planting date).
-          // Only sessions without user messages rebind; a contextless
-          // conversation with history is never re-attributed to a field.
-          const first = options[0].snapshot;
-          setField(first);
-          setSessions((prev) => {
-            const existing = sessionForField(prev, first.key);
-            const next = prev.map((x) =>
-              x.fieldKey === device.snapshot.key &&
-              !x.messages.some((m) => m.sender === 'user')
-                ? { ...x, fieldKey: first.key, field: first }
-                : x
-            );
-            const rebound = sessionForField(next, first.key);
-            if (existing || rebound) {
-              setActiveSessionId((existing || rebound)!.id);
-              persistSessions(next);
-              return next;
-            }
-            const fresh = makeSession(first, effectiveLang);
-            setActiveSessionId(fresh.id);
-            const withFresh = [fresh, ...next];
-            persistSessions(withFresh);
-            return withFresh;
-          });
+      }
+      // Refresh snapshots bound to the current field with its live data;
+      // a device-key session for a field that now has an account id
+      // rebinds to the account identity.
+      loaded = loaded.map((x) =>
+        x.fieldKey === initial.snapshot.key ||
+        (decision.kind === 'device' && x.fieldKey === device.snapshot.key)
+          ? { ...x, fieldKey: initial.snapshot.key, field: initial.snapshot }
+          : x
+      );
+      if (loaded.length === 0) {
+        loaded = [makeSession(initial.snapshot, effectiveLang)];
+      }
+      // Only sessions without user messages rebind to the adopted field;
+      // a contextless conversation with history is never re-attributed.
+      const existing = sessionForField(loaded, initial.snapshot.key);
+      if (!existing && initial.snapshot.source !== 'none') {
+        const rebound = loaded.map((x) =>
+          x.fieldKey === NO_FIELD.key &&
+          !x.messages.some((m) => m.sender === 'user')
+            ? { ...x, fieldKey: initial.snapshot.key, field: initial.snapshot }
+            : x
+        );
+        if (sessionForField(rebound, initial.snapshot.key)) {
+          loaded = rebound;
+        } else {
+          loaded = [makeSession(initial.snapshot, effectiveLang), ...loaded];
         }
-      })
-      .catch(() => setFieldsError(true));
+      }
+      setSessions(loaded);
+      persistSessions(loaded);
+      const active =
+        sessionForField(loaded, initial.snapshot.key) || loaded[0];
+      setActiveSessionId(active.id);
+      if (active.fieldKey !== initial.snapshot.key) setField(active.field);
+      setBootReady(true);
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -565,14 +600,17 @@ export default function DedicatedChatPage() {
     const snap = option.snapshot;
     if (snap.key === field.key) return;
     if ((snap.source === 'account' || snap.source === 'custom') && option.polygon) {
+      // Refuses silently while the slot belongs to another user: the
+      // switch then lives in memory only, their copy untouched.
       saveCustomField({
         name: snap.name || (lang === 'ar' ? 'حقلّي' : 'My field'),
         polygon: option.polygon,
         areaFeddan: snap.areaFeddan ?? calculatePolygonAreaFeddan(option.polygon),
         cropId: snap.cropId,
         plantingDate: snap.plantingDate,
+        accountFieldId: snap.accountFieldId,
       });
-    } else if (snap.source === 'sample') {
+    } else if (snap.source === 'sample' && !deviceSlotIsOthers()) {
       selectSampleField(snap.key.replace(/^sample:/, ''));
     }
     setField(snap);
