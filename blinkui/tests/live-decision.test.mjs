@@ -71,3 +71,37 @@ test('ETc/Kc pass through when crop + planting date were supplied', () => {
   assert.equal(m.kc, 1.1);
   assert.equal(m.growthStage, 'mid_season');
 });
+
+test('r11: polygon NDVI + ESI map through with basis/age/coverage', () => {
+  const p = payload({ missing_reason: 'missing inputs: z_r_m', urgency_escalated_by_esi: true });
+  p.recommendations.esi = rec(0.32, {
+    eta_mm_day: 0.74, ndvi_used: 0.1053, ndvi_basis: 'polygon_mean',
+    ndvi_scene_datetime: '2026-12-13T08:41:41Z', ndvi_age_days: 2,
+    ndvi_coverage_pct: 100, ndvi_samples_valid: 25,
+    interpretation: 'severe_stress',
+    decision_effect: 'urgency_escalated_on_schedule_to_plan_irrigation',
+  });
+  const m = mapLiveDecision(p, opts);
+  assert.equal(m.telemetry.currentNDVI, 0.1053);
+  assert.equal(m.telemetry.currentESI, 0.32);
+  assert.equal(m.vitals.flashDroughtThreat.currentNDVI, 0.1053);
+  assert.deepEqual(m.ndvi, {
+    value: 0.1053, basis: 'polygon_mean', ageDays: 2,
+    coveragePct: 100, samplesValid: 25,
+  });
+  assert.equal(m.esiUnavailable, null);
+  assert.equal(m.urgencyEscalatedByEsi, true);
+});
+
+test('r11: ESI unavailable reason classified, NDVI stays null', () => {
+  const p = payload({ missing_reason: 'missing inputs: z_r_m' });
+  p.recommendations.esi = rec(null, {
+    eta_mm_day: null, ndvi_used: null, ndvi_basis: 'none',
+    missing_reason: 'shortwave radiation 0 W/m2 <= 20 (night/low sun); retry in daytime',
+  });
+  const m = mapLiveDecision(p, opts);
+  assert.equal(m.telemetry.currentNDVI, null);
+  assert.equal(m.ndvi, null);
+  assert.equal(m.esiUnavailable, 'night');
+  assert.equal(m.urgencyEscalatedByEsi, false);
+});

@@ -17,7 +17,10 @@ import {
 /**
  * Live numbers per source, collapsed by default: one summary row
  * (icon + «المصادر» + how many answered), fluid icon rows inside.
- * Wired to GET /api/live-data?lat&lon (proxy to the engine bundle).
+ * Wired to /api/live-data (proxy to the engine bundle). With a field
+ * polygon it POSTs the boundary: greenness becomes the zonal sample mean
+ * inside the field, labelled with samples/coverage; a centre-point
+ * fallback is labelled as a point, never as a field mean.
  * Engine envelope per source: { source, status, data, provenance, error }
  * status: ok | degraded | no_data | unavailable | not_configured.
  * Source names are descriptive; raw engine ids never reach the UI.
@@ -142,10 +145,35 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
     case 'landsat': {
       const rawNdvi = num(data.ndvi);
       const ndvi = rawNdvi !== null && rawNdvi >= -1 && rawNdvi <= 1 ? rawNdvi : null;
-      return ndvi === null ? null : (
-        <span dir="ltr" className="[unicode-bidi:isolate]" title={conceptTooltip('ndvi', ar)}>
-          <span className="text-[11px] font-bold text-[#7E907C]">{ar ? 'خضرة NDVI ' : 'NDVI '}</span>
-          <N>{fmt(ndvi, 2)}</N>
+      if (ndvi === null) return null;
+      const detail = (data.ndvi_detail ?? {}) as Record<string, unknown>;
+      const basis = typeof detail.basis === 'string' ? detail.basis : 'point';
+      const poly = (detail.polygon ?? null) as Record<string, unknown> | null;
+      const coverage = poly ? num(poly.coverage_pct) : null;
+      const samples = poly ? num(poly.samples_valid) : null;
+      const basisText =
+        basis === 'polygon_mean'
+          ? ar
+            ? `متوسط الحقل${samples !== null ? ` · ${fmt(samples)} عينة` : ''}${
+                coverage !== null ? ` · تغطية ${fmt(coverage)}%` : ''
+              }`
+            : `field mean${samples !== null ? ` · ${fmt(samples)} samples` : ''}${
+                coverage !== null ? ` · ${fmt(coverage)}% coverage` : ''
+              }`
+          : basis === 'point_fallback'
+            ? ar
+              ? 'نقطة المركز فقط — عينات الحقل غير كافية'
+              : 'centre point only — field samples insufficient'
+            : ar
+              ? 'نقطة المركز'
+              : 'centre point';
+      return (
+        <span className="text-end" title={conceptTooltip('ndvi', ar)}>
+          <span dir="ltr" className="[unicode-bidi:isolate]">
+            <span className="text-[11px] font-bold text-[#7E907C]">{ar ? 'خضرة NDVI ' : 'NDVI '}</span>
+            <N>{fmt(ndvi, 2)}</N>
+          </span>
+          <span className="block text-[11px] font-bold text-[#7E907C]">{basisText}</span>
         </span>
       );
     }
@@ -210,10 +238,13 @@ export default function LiveDataList({
   lat,
   lon,
   lang,
+  polygon,
 }: {
   lat: number;
   lon: number;
   lang: Language;
+  /** Field boundary [lat, lon] pairs; enables polygon-mean greenness. */
+  polygon?: [number, number][];
 }) {
   const ar = lang === 'ar';
   const [state, setState] = useState<BundleState>({ kind: 'loading' });
@@ -223,7 +254,15 @@ export default function LiveDataList({
     async (signal: AbortSignal) => {
       setState({ kind: 'loading' });
       try {
-        const res = await fetch(`/api/live-data?lat=${lat}&lon=${lon}`, { signal });
+        const res =
+          polygon && polygon.length >= 3
+            ? await fetch('/api/live-data', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ lat, lon, polygon_boundary: polygon }),
+                signal,
+              })
+            : await fetch(`/api/live-data?lat=${lat}&lon=${lon}`, { signal });
         const body = await res.json().catch(() => null);
         if (signal.aborted) return;
         if (body?.sources && typeof body.sources === 'object') {
@@ -242,7 +281,7 @@ export default function LiveDataList({
         if (!signal.aborted) setState({ kind: 'unavailable' });
       }
     },
-    [lat, lon]
+    [lat, lon, polygon]
   );
 
   useEffect(() => {

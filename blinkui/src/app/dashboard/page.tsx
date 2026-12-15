@@ -159,6 +159,15 @@ export default function BlinkFarmsApp() {
     etcMmDay: number | null;
     kc: number | null;
     depthUnavailable: 'no_crop' | 'soil_source' | 'conflict' | 'other' | null;
+    ndvi: {
+      value: number;
+      basis: 'polygon_mean' | 'point' | 'point_fallback' | 'caller_supplied';
+      ageDays: number | null;
+      coveragePct: number | null;
+      samplesValid: number | null;
+    } | null;
+    esiUnavailable: 'night' | 'stale_ndvi' | 'no_ndvi' | 'other' | null;
+    urgencyEscalatedByEsi: boolean;
   } | null>(null);
 
   /** Changing field wipes every trace of the previous field's data. */
@@ -351,6 +360,7 @@ export default function BlinkFarmsApp() {
             selectedPresetId === 'custom'
               ? customCrop.plantingDate ?? undefined
               : undefined,
+          polygonBoundary: activePolygonBoundary,
         });
         if (cancelled) return;
         const mapped = mapLiveDecision(res, {
@@ -392,6 +402,9 @@ export default function BlinkFarmsApp() {
           etcMmDay: mapped.etcMmDay,
           kc: mapped.kc,
           depthUnavailable: mapped.depthUnavailable,
+          ndvi: mapped.ndvi,
+          esiUnavailable: mapped.esiUnavailable,
+          urgencyEscalatedByEsi: mapped.urgencyEscalatedByEsi,
         });
         setTelemetryStatus('ready');
       } catch {
@@ -405,7 +418,7 @@ export default function BlinkFarmsApp() {
     return () => {
       cancelled = true;
     };
-  }, [currentLat, currentLon, currentFieldName, currentAreaFeddan, retryNonce, bootReady, selectedPresetId, customCrop, activePreset]);
+  }, [currentLat, currentLon, currentFieldName, currentAreaFeddan, retryNonce, bootReady, selectedPresetId, customCrop, activePreset, activePolygonBoundary]);
 
   const unifiedVitals = liveTelemetry ? serverVitals : null;
 
@@ -954,6 +967,9 @@ export default function BlinkFarmsApp() {
                 etcMmDay={decisionMeta?.etcMmDay ?? null}
                 kc={decisionMeta?.kc ?? null}
                 depthUnavailable={decisionMeta?.depthUnavailable ?? null}
+                ndviMeta={decisionMeta?.ndvi ?? null}
+                esiUnavailable={decisionMeta?.esiUnavailable ?? null}
+                urgencyEscalatedByEsi={decisionMeta?.urgencyEscalatedByEsi ?? false}
                 cropNote={
                   selectedPresetId === 'custom'
                     ? fieldCropLabel(customCrop.cropId, ar)
@@ -1011,7 +1027,7 @@ export default function BlinkFarmsApp() {
                 </p>
               )}
 
-              <LiveDataList lat={currentLat} lon={currentLon} lang={lang} />
+              <LiveDataList lat={currentLat} lon={currentLon} lang={lang} polygon={activePolygonBoundary} />
 
               <footer className="flex items-start gap-2 border-t border-[#384536]/10 pt-4">
                 {/* eslint-disable-next-line @next/next/no-img-element */}

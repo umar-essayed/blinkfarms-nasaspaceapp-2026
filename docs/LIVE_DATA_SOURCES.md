@@ -13,6 +13,9 @@
 - `GET /api/v1/live-data/sources` — سجل المصادر وحدودها (يتطلب مصادقة المحرك).
 - `GET /api/v1/live-data?lat=&lon=[&sources=a,b]` — الباقة كاملة بالتوازي.
 - `GET /api/v1/live-data/{source}?lat=&lon=` — مصدر واحد.
+- `POST /api/v1/live-data` `{lat, lon, sources?, polygon_boundary?}` — الباقة
+  مع حدود الحقل `[lat, lon]`؛ NDVI للمصدرين القمريين يصبح متوسط عينات
+  داخل المضلع (انظر أدناه). الواجهة: `POST /api/live-data` بنفس الجسم.
 - الواجهة: `GET /api/live-data?lat=&lon=[&source=]` بروكسي خادمي للمحرك
   (`ENGINE_API_URL` + `ENGINE_API_KEY` خادميًا فقط)؛ بدونهما 503
   `not_configured` صريح.
@@ -34,8 +37,28 @@
 
 ## حدود صريحة
 
-- NDVI من بكسل واحد عند النقطة، لا متوسط مضلع حقل. انعكاس سالب بعد offset
-  ‏-0.1 (أثر معروف فوق أهداف داكنة) → NDVI لا يُنشر ويُعلن السبب بالأرقام.
+- NDVI (جولة 11): مع مضلع حقل = متوسط عينات شبكية داخل المضلع (≤25 عينة،
+  كل عينة بكسل COG حقيقي، حجب SCL للسحاب/الماء/الظل في Sentinel-2)، ويُعلن
+  `ndvi_detail.basis=polygon_mean` مع `samples_valid/requested` و`coverage_pct`
+  وmean/median/std وتاريخ المشهد وغيومه. هو **متوسط عينات لا zonal statistics
+  كاملة على الراستر**. أقل من 3 عينات صالحة → قيمة نقطة المركز موسومة
+  `basis=point_fallback` مع سبب degraded صريح («NOT a field mean»)، وبدون
+  مضلع `basis=point`. Landsat بلا حجب SCL (QA غير منفذ) فيُعلن ذلك.
+  انعكاس سالب بعد offset ‏-0.1 → العينة/النقطة لا تُنشر ويُعلن السبب.
+- إثبات حي جولة 11 (2026-12-15) مضلع ~700×700م غرب طنطا حول (30.79, 31.00):
+  مشهد 2026-12-13 غيوم 0.005%، متوسط مضلع NDVI=0.1053 (وسيط 0.0887،
+  انحراف 0.0695) مقابل نقطة مركز 0.0653 — النقطة وحدها كانت تُخفي التباين.
+- ESI (جولة 11): PT-JPL يستهلك NDVI القمري نفسه (مضلع/نقطة موسومة) داخل
+  `POST /api/v1/telemetry/live` مع `polygon_boundary` اختياري؛ جلب المشهد
+  بالتوازي مع حزمة الطقس/التربة بمهلة معلنة 14 ثانية، وفشله يُسقط ESI وحده
+  بسبب مكتوب. حدود معلنة غير معايرة: عمر مشهد >20 يومًا أو NDVI خارج
+  (0, 0.95] أو ليل (إشعاع ≤20 W/m²) → ESI غير متاح بسبب؛ 11–20 يومًا degraded
+  موسوم. التأثير الوحيد على القرار: ESI شديد (<0.40) من NDVI مضلع طازج
+  (≤10 أيام، تغطية ≥50%) يرفع الاستعجال درجة واحدة
+  `on_schedule → plan_irrigation` فقط — لا يرفع لـ`irrigate_soon`، لا يخفض،
+  ولا يغيّر العمق بالمم. الحقول: `recommendations.esi.{ndvi_used, ndvi_basis,
+  ndvi_scene_datetime, ndvi_age_days, ndvi_coverage_pct, interpretation,
+  decision_effect}` و`irrigation.urgency_escalated_by_esi` و`ndvi_source`.
 - TiTiler الافتراضي `titiler.xyz` ديمو عام بلا SLA؛ للإنتاج اضبط
   `TITILER_BASE` على استضافة خاصة. فشله = مشهد حقيقي + `ndvi=null` + سبب.
 - Open-Meteo soil moisture نموذج سطح أرض، وSoilGrids خريطة مُنمذجة ثابتة
@@ -44,7 +67,11 @@
 
 ## اختبارات
 
-`blinkengine/tests/test_live_data.py` — 10 اختبارات عقد بشبكة mock: parsing
+`blinkengine/tests/test_live_data.py` — اختبارات عقد بشبكة mock: parsing
 كل مصدر، حساب NDVI مع scale/offset، فشل TiTiler يبقي المشهد وNDVI=null،
 fill/null handling، retry محدود وعدم retry على 4xx، كاش، عزل فشل مصدر في
 الباقة، وEarthdata بلا توكن بلا أي طلب شبكة.
+`blinkengine/tests/test_ndvi_polygon_esi_r11.py` — 28 اختبارًا: متوسط مضلع
+بعينات معلومة (mean/median/std/coverage)، حجب SCL، fallback موسوم عند
+حجب/فشل/مضلع صغير، مضلع خارج أي مشهد، مضلعات فاسدة مرفوضة، حدود ESI
+(قديم/متطرف/مفقود/ليل ضمن العقود) والتصعيد الواحد وحدوده، وتوصيل API.

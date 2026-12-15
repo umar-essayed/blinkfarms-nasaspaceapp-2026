@@ -184,6 +184,9 @@ def test_live_endpoint_wiring(monkeypatch):
     import api_server
     from fastapi.testclient import TestClient
     monkeypatch.setattr(api_server, "collect_live_inputs", lambda lat, lon, include_nasa_power=True: bundle())
+    # No real satellite fetch in unit tests (r11 NDVI-for-ESI).
+    monkeypatch.setattr(api_server, "_fetch_ndvi_for_esi",
+                        lambda lat, lon, polygon: (None, None, "test: ndvi off"))
     client = TestClient(api_server.app, raise_server_exceptions=False)
     resp = client.post("/api/v1/telemetry/live", json={"lat": 30.85, "lon": 31.05, "crop_id": "wheat"})
     assert resp.status_code == 200, resp.text

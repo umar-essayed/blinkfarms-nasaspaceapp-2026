@@ -2,9 +2,11 @@
 # BlinkFarms — Python engine API (FastAPI)
 #
 # Honesty contract:
-# - No invented measurements: NDVI/SAVI, soil moisture, canopy temperature and
-#   ESI are null/unavailable unless the caller supplies the inputs (or, for
-#   weather only, NASA POWER daily data is actually fetched).
+# - No invented measurements: soil moisture and canopy temperature are
+#   null/unavailable unless supplied/fetched. NDVI comes from a real
+#   satellite scene (polygon sample mean or labelled point pixel, scene
+#   date/coverage declared) or the caller; ESI is a PT-JPL estimate from
+#   that NDVI, unavailable when NDVI is missing/stale/extreme or at night.
 # - Provenance always states the real source. There is NO SMAP/ECOSTRESS/HLS
 #   ingestion in this service; satellite fields say so explicitly.
 # - No guaranteed shock alert, no fabricated 45-day history, no fixed
@@ -64,7 +66,8 @@ from crop_rotation_engine import run_rotation_simulation
 from master_crop_database import CATEGORIES, get_crop, filter_crops
 from field_memory_store import GLOBAL_FIELD_MEMORY_STORE
 from audit_logger import sanitize_id, resolve_run_dir
-from live_data import SOURCE_REGISTRY, fetch_live_bundle, fetch_source
+from live_data import (SOURCE_REGISTRY, fetch_live_bundle, fetch_source,
+                       fetch_stac_scene, validate_polygon as _validate_field_polygon)
 from live_inputs import collect_live_inputs
 from live_engine import compute_live_recommendations
 from agronomy import assess_soil_water, effective_root_depth_m
@@ -781,6 +784,40 @@ def compute_telemetry(req: TelemetryRequest):
 
 
 
+
+# Satellite NDVI for the live decision's ESI: polygon sample mean when the
+# caller sends the field boundary, centre-point pixel otherwise (labelled).
+# Fetched in parallel with the weather/soil bundle under a declared
+# deadline; a slow/failed scene degrades ESI to unavailable with the
+# reason, it never blocks or fabricates the rest of the decision.
+NDVI_ESI_DEADLINE_SEC = 14.0
+
+
+def _fetch_ndvi_for_esi(lat, lon, polygon_boundary):
+    """Returns (ndvi|None, ndvi_meta|None, unavailable_reason|None)."""
+    if os.environ.get("BLINKFARMS_NDVI_ESI", "").strip() == "0":
+        return None, None, "satellite NDVI fetch disabled by BLINKFARMS_NDVI_ESI=0"
+    result = fetch_stac_scene("sentinel2", lat, lon, polygon=polygon_boundary)
+    data = result.get("data") or {}
+    detail = data.get("ndvi_detail") or {}
+    poly = detail.get("polygon") or {}
+    meta = {
+        "basis": detail.get("basis"),
+        "source": "sentinel2_live_data",
+        "scene_datetime": detail.get("scene_datetime"),
+        "age_days": result["provenance"].get("observation_age_days"),
+        "coverage_pct": poly.get("coverage_pct"),
+        "samples_valid": poly.get("samples_valid"),
+        "samples_requested": poly.get("samples_requested"),
+        "scene_cloud_cover_pct": detail.get("scene_cloud_cover_pct"),
+        "status": result["status"],
+    }
+    if data.get("ndvi") is None:
+        reasons = result["provenance"].get("degraded_reasons") or []
+        return None, meta, ("satellite NDVI unavailable: "
+                            + ("; ".join(reasons) if reasons else result["status"]))
+    return data["ndvi"], meta, None
+
 class LiveTelemetryRequest(StrictModel):
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
@@ -797,6 +834,15 @@ class LiveTelemetryRequest(StrictModel):
     planting_date: Optional[str] = Field(None, max_length=32)  # ISO date; enables Kc stage + ETc
     days_after_planting: Optional[float] = Field(None, ge=0, le=1000.0)
     include_nasa_power: bool = True
+    # Field boundary [lat, lon] pairs: enables polygon-mean NDVI for ESI.
+    polygon_boundary: Optional[List[List[float]]] = Field(None, max_length=500)
+
+    @field_validator("polygon_boundary")
+    @classmethod
+    def _polygon_valid(cls, value):
+        if value is not None:
+            _validate_field_polygon(value)  # >=3 pts, area, span bounds
+        return value
 
 
 @app.post("/api/v1/telemetry/live", dependencies=[Depends(verify_api_authorization)])
@@ -823,9 +869,32 @@ def compute_live_telemetry(req: LiveTelemetryRequest):
     z_r, z_r_source = req.z_r_m, "caller_supplied"
     if z_r is None and req.crop_id:
         z_r, z_r_source = _catalog_root_depth(req.crop_id, dap)
-    bundle = collect_live_inputs(req.lat, req.lon, include_nasa_power=req.include_nasa_power)
+    # Weather/soil bundle and satellite NDVI in parallel; NDVI has a
+    # declared deadline so a slow scene cannot sink the decision.
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FuturesTimeout
+    ndvi_value, ndvi_meta, ndvi_reason = req.ndvi, None, None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        bundle_future = pool.submit(collect_live_inputs, req.lat, req.lon,
+                                    include_nasa_power=req.include_nasa_power)
+        ndvi_future = (pool.submit(_fetch_ndvi_for_esi, req.lat, req.lon,
+                                   req.polygon_boundary)
+                       if req.ndvi is None else None)
+        bundle = bundle_future.result()
+        if ndvi_future is not None:
+            try:
+                ndvi_value, ndvi_meta, ndvi_reason = ndvi_future.result(
+                    timeout=NDVI_ESI_DEADLINE_SEC)
+            except _FuturesTimeout:
+                ndvi_reason = (f"satellite NDVI fetch exceeded "
+                               f"{NDVI_ESI_DEADLINE_SEC:.0f}s deadline; ESI "
+                               "unavailable this call (scene cache may serve "
+                               "the next one)")
+            except Exception as exc:  # noqa: BLE001 - degrade ESI only
+                ndvi_reason = f"satellite NDVI fetch failed: {exc}"
     result = compute_live_recommendations(bundle, {
-        "ndvi": req.ndvi, "kc": req.kc, "z_r_m": z_r, "z_r_source": z_r_source,
+        "ndvi": ndvi_value, "ndvi_meta": ndvi_meta,
+        "ndvi_unavailable_reason": ndvi_reason,
+        "kc": req.kc, "z_r_m": z_r, "z_r_source": z_r_source,
         "crop_id": req.crop_id, "planting_date": req.planting_date,
         "days_after_planting": dap,
         "irrigation_efficiency": req.irrigation_efficiency,
@@ -835,6 +904,7 @@ def compute_live_telemetry(req: LiveTelemetryRequest):
     })
     result["success"] = True
     result["crop_id"] = req.crop_id
+    result["ndvi_source"] = ndvi_meta
     return result
 
 
@@ -1349,6 +1419,36 @@ def live_data_bundle_endpoint(
         raise HTTPException(status_code=422, detail="Invalid source identifier in sources list.")
     try:
         bundle = fetch_live_bundle(lat, lon, wanted)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"success": True, **bundle}
+
+
+class LiveDataRequest(StrictModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    sources: Optional[List[str]] = Field(None, max_length=16)
+    polygon_boundary: Optional[List[List[float]]] = Field(None, max_length=500)
+
+    @field_validator("polygon_boundary")
+    @classmethod
+    def _polygon_valid(cls, value):
+        if value is not None:
+            _validate_field_polygon(value)  # >=3 pts, area, span bounds
+        return value
+
+
+@app.post("/api/v1/live-data", dependencies=[Depends(verify_api_authorization)])
+def live_data_bundle_post_endpoint(req: LiveDataRequest):
+    """Bundle with optional field polygon: sentinel2/landsat NDVI becomes
+    the zonal sample mean inside it (basis/coverage in ndvi_detail)."""
+    wanted = req.sources or None
+    if wanted is not None and any(
+            not re.match(r"^[a-z0-9_-]{1,48}$", w) for w in wanted):
+        raise HTTPException(status_code=422, detail="Invalid source identifier in sources list.")
+    try:
+        bundle = fetch_live_bundle(req.lat, req.lon, wanted,
+                                   polygon=req.polygon_boundary)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"success": True, **bundle}

@@ -1,7 +1,8 @@
 // Maps the engine's live-decision response (/api/v1/telemetry/live) into the
-// dashboard's telemetry/vitals shapes. Nulls stay null: NDVI, ESI and canopy
-// temperature have no connected source, so they are unavailable — never
-// filled from REW or any other proxy. Every number shown comes from the
+// dashboard's telemetry/vitals shapes. NDVI is the engine's satellite value
+// (polygon sample mean or labelled point pixel, basis/age/coverage carried
+// through); ESI is its PT-JPL estimate. Nulls stay null — never filled
+// from REW or any other proxy. Every number shown comes from the
 // engine response; the only arithmetic here is unit conversion of engine
 // values (theta x declared root depth -> mm, m/s -> km/h, REW -> %).
 
@@ -45,6 +46,18 @@ export interface LiveDecision {
    * 'conflict' = sources disagree severely, urgency only.
    */
   depthUnavailable: 'no_crop' | 'soil_source' | 'conflict' | 'other' | null;
+  /** Satellite NDVI behind ESI: value + basis/age/coverage, or null. */
+  ndvi: {
+    value: number;
+    basis: 'polygon_mean' | 'point' | 'point_fallback' | 'caller_supplied';
+    ageDays: number | null;
+    coveragePct: number | null;
+    samplesValid: number | null;
+  } | null;
+  /** Why ESI is unavailable, classified for one honest UI line. */
+  esiUnavailable: 'night' | 'stale_ndvi' | 'no_ndvi' | 'other' | null;
+  /** ESI escalated urgency one step (declared uncalibrated rule). */
+  urgencyEscalatedByEsi: boolean;
   /** At least one honest metric exists to show even without a depth. */
   hasAnyMetric: boolean;
 }
@@ -90,6 +103,31 @@ export function mapLiveDecision(
   const obsTime = inputs['t_air_c']?.observation_time ?? null;
   const airTempC = ranged(input('t_air_c'), -30, 60);
   const esiValue = ranged(recs.esi.value, 0, 1);
+  const ndviValue = ranged(recs.esi.ndvi_used, -1, 1);
+  const ndviBasis = recs.esi.ndvi_basis;
+  const ndviMeta: LiveDecision['ndvi'] =
+    ndviValue !== null &&
+    (ndviBasis === 'polygon_mean' || ndviBasis === 'point' ||
+      ndviBasis === 'point_fallback' || ndviBasis === 'caller_supplied')
+      ? {
+          value: ndviValue,
+          basis: ndviBasis,
+          ageDays: ranged(recs.esi.ndvi_age_days, 0, 3650),
+          coveragePct: ranged(recs.esi.ndvi_coverage_pct, 0, 100),
+          samplesValid: ranged(recs.esi.ndvi_samples_valid, 0, 10000),
+        }
+      : null;
+  const esiReason = recs.esi.missing_reason ?? '';
+  const esiUnavailable =
+    esiValue !== null
+      ? null
+      : esiReason.includes('shortwave') || esiReason.includes('night')
+        ? ('night' as const)
+        : esiReason.includes('age') || esiReason.includes('exceeds')
+          ? ('stale_ndvi' as const)
+          : esiReason.includes('ndvi') || esiReason.includes('NDVI')
+            ? ('no_ndvi' as const)
+            : ('other' as const);
   const volumePerFeddan = ranged(irr.volume_per_feddan_m3, 0, Number.MAX_SAFE_INTEGER);
   const volumeTotal = ranged(irr.volume_total_m3, 0, Number.MAX_SAFE_INTEGER);
   // Depth, per-feddan volume and field total must multiply out; if the
@@ -124,7 +162,7 @@ export function mapLiveDecision(
     canopyTempAnomalyC: null,
     currentESI: esiValue,
     deltaESI7d: null,
-    currentNDVI: null,
+    currentNDVI: ndviMeta?.value ?? null,
     rootZoneMoistureMm: rootMoistureMm,
     prescribedIrrigationMm: depthMm,
     prescribedVolumeM3Ha: depthMm !== null ? Math.round(depthMm * 10) : null,
@@ -192,7 +230,7 @@ export function mapLiveDecision(
       level: null,
       isAlert: null,
       daysToIrreversibleBrowning: null,
-      currentNDVI: null,
+      currentNDVI: ndviMeta?.value ?? null,
       warningNarrativeAr: '',
       warningNarrativeEn: '',
     },
@@ -228,6 +266,11 @@ export function mapLiveDecision(
     kc: ranged(recs.etc?.kc, 0, 2),
     growthStage: recs.etc?.growth_stage ?? null,
     depthUnavailable,
+    ndvi: ndviMeta,
+    esiUnavailable,
+    urgencyEscalatedByEsi: Boolean(
+      (irr as { urgency_escalated_by_esi?: unknown }).urgency_escalated_by_esi
+    ),
     hasAnyMetric,
     depthWarning:
       (depthMm !== null && depthMm > DEPTH_WARNING_MM) ||
