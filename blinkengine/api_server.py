@@ -872,6 +872,8 @@ class FieldMeasurementInput(StrictModel):
     clipped into a plausible-looking correction."""
     theta_m3m3: Optional[float] = Field(None, gt=0, le=MEASURED_THETA_MAX)
     theta_measured_at: Optional[str] = Field(None, max_length=40)
+    # R14: declared reading accuracy for Kalman assimilation (optional).
+    theta_sigma_m3m3: Optional[float] = Field(None, gt=0, le=0.15)
     irrigation_depth_mm: Optional[float] = Field(
         None, gt=0, le=MEASURED_IRRIGATION_MAX_MM)
     irrigation_at: Optional[str] = Field(None, max_length=40)

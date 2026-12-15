@@ -29,6 +29,13 @@ import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+try:  # flat-module layout (engine dir on sys.path), as in live_engine.py
+    from delta_calibration import (
+        assimilate_theta, kc_curve_value, soil_limits_plausibility)
+except ImportError:  # pragma: no cover - package-style import fallback
+    from .delta_calibration import (
+        assimilate_theta, kc_curve_value, soil_limits_plausibility)
+
 FEDDAN_M2 = 4200.83
 HA_M2 = 10000.0
 FEDDAN_TO_HA = FEDDAN_M2 / HA_M2            # 0.420083
@@ -61,12 +68,13 @@ ALT_WP_DISAGREE = 0.05        # |wp - wp_alt| beyond this is a disagreement
 #     step scales by exactly that share.
 THETA_SENSITIVITY_STEP = 0.02  # m3/m3, declared sensitivity step
 
-# --- Field-measurement blending (R11, declared weighting — no FAO-56
-# formula exists for probe-vs-model blending without error variances,
-# which are unknown here; a Kalman gain would be invented). A fresh
-# user-entered theta dominates the modelled theta; its weight halves
-# every MEASUREMENT_HALF_LIFE_DAYS and it is not used at all past
-# MEASUREMENT_MAX_AGE_DAYS (labelled stale, never silently applied).
+# --- Field-measurement assimilation (R11 blending replaced in R14 by
+# the scalar Kalman update in delta_calibration.assimilate_theta, with
+# declared — not measured — error variances). A reading is not used at
+# all past MEASUREMENT_MAX_AGE_DAYS (labelled stale, never silently
+# applied). measurement_weight() below is retained only as the R11
+# reference curve the Kalman gain was checked against; assess_soil_water
+# no longer blends with it.
 MEASUREMENT_MAX_WEIGHT = 0.90
 MEASUREMENT_HALF_LIFE_DAYS = 3.0
 MEASUREMENT_MAX_AGE_DAYS = 14.0
@@ -104,32 +112,14 @@ def kc_at_dap(crop: Dict[str, Any], days_after_planting: float) -> Dict[str, Any
     crop is reported past_maturity with Kc_end, never silently recycled.
     """
     dap = float(days_after_planting)
-    if not math.isfinite(dap) or dap < 0:
-        raise ValueError("days_after_planting must be finite and >= 0")
     stages = [float(d) for d in crop["stage_days"]]
-    if len(stages) != 4 or any(d <= 0 for d in stages):
-        raise ValueError("catalog stage_days must be 4 positive lengths")
-    kc_ini, kc_mid, kc_end = (float(crop["kc_ini"]), float(crop["kc_mid"]),
-                              float(crop["kc_end"]))
-    bounds = [0.0]
-    for d in stages:
-        bounds.append(bounds[-1] + d)
-    total = bounds[-1]
-    if dap < bounds[1]:
-        kc, stage = kc_ini, "initial"
-    elif dap < bounds[2]:
-        frac = (dap - bounds[1]) / stages[1]
-        kc, stage = kc_ini + frac * (kc_mid - kc_ini), "development"
-    elif dap < bounds[3]:
-        kc, stage = kc_mid, "mid_season"
-    elif dap <= total:
-        frac = (dap - bounds[3]) / stages[3]
-        kc, stage = kc_mid + frac * (kc_end - kc_mid), "late_season"
-    else:
-        kc, stage = kc_end, "past_maturity"
+    kc, stage, past = kc_curve_value(
+        float(crop["kc_ini"]), float(crop["kc_mid"]), float(crop["kc_end"]),
+        stages, dap)
     return {"kc": round(kc, 3), "stage": stage,
-            "days_after_planting": dap, "season_length_days": total,
-            "past_maturity": dap > total,
+            "days_after_planting": dap,
+            "season_length_days": float(sum(stages)),
+            "past_maturity": past,
             "kc_source": "catalog_estimate_fao56_stage_curve"}
 
 
@@ -214,6 +204,7 @@ def validate_field_measurement(measurement: Dict[str, Any],
         raise ValueError(
             "field_measurement needs theta_m3m3 and/or irrigation_depth_mm")
     out: Dict[str, Any] = {"theta_m3m3": None, "theta_measured_at": None,
+                           "theta_sigma_m3m3": None,
                            "irrigation_depth_mm": None, "irrigation_at": None}
     if theta is not None:
         if not math.isfinite(float(theta)) or not (0.0 < float(theta) <= MEASURED_THETA_MAX):
@@ -225,6 +216,13 @@ def validate_field_measurement(measurement: Dict[str, Any],
         out["theta_m3m3"] = float(theta)
         out["theta_measured_at"] = _parse_measurement_time(
             measurement["theta_measured_at"], "theta_measured_at", now)
+        sigma = measurement.get("theta_sigma_m3m3")
+        if sigma is not None:
+            if not math.isfinite(float(sigma)) or not (0.0 < float(sigma) <= 0.15):
+                raise ValueError(
+                    "theta_sigma_m3m3 must be in (0, 0.15] m3/m3 "
+                    "(declared reading accuracy; larger is not a reading)")
+            out["theta_sigma_m3m3"] = float(sigma)
     if irr_mm is not None:
         if not math.isfinite(float(irr_mm)) or not (0.0 < float(irr_mm) <= MEASURED_IRRIGATION_MAX_MM):
             raise ValueError(
@@ -238,7 +236,12 @@ def validate_field_measurement(measurement: Dict[str, Any],
 
 
 def measurement_weight(age_days: float) -> float:
-    """Declared blending weight for a measured theta of a given age."""
+    """R11 declared blending weight, retained as a reference curve only.
+
+    assess_soil_water assimilates with the Kalman gain from
+    delta_calibration.assimilate_theta since R14; this function stays so
+    the old curve remains testable/comparable, not for production use.
+    """
     if age_days < 0:
         raise ValueError("measurement age must be >= 0")
     if age_days > MEASUREMENT_MAX_AGE_DAYS:
@@ -262,6 +265,7 @@ def assess_soil_water(
     ec_threshold_ds_m: Optional[float] = None,
     field_measurement: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
+    clay_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Bounded irrigation assessment from one moisture value + soil limits.
 
@@ -326,22 +330,34 @@ def assess_soil_water(
         theta_eff = theta_model
         theta_age_days = None
         stale = False
+        assim = None
         if meas["theta_m3m3"] is not None:
             theta_age_days = (now - meas["theta_measured_at"]).total_seconds() / 86400.0
-            theta_weight = measurement_weight(theta_age_days)
-            stale = theta_weight == 0.0
+            stale = theta_age_days > MEASUREMENT_MAX_AGE_DAYS
             if stale:
                 notes.append(
                     f"measured theta is {theta_age_days:.0f} days old "
                     f"(> {MEASUREMENT_MAX_AGE_DAYS:.0f}): stale, not used")
             else:
-                theta_eff = (theta_weight * meas["theta_m3m3"]
-                             + (1.0 - theta_weight) * theta_model)
+                # R14: scalar Kalman assimilation with declared error
+                # variances (delta_calibration.assimilate_theta) replaces
+                # the R11 ad-hoc age-decay weight. theta_weight is now
+                # the Kalman gain; the posterior sigma is reported and
+                # the sensitivity step scales by the model share (1-K),
+                # so the range narrows by the update's own arithmetic.
+                assim = assimilate_theta(
+                    theta_model, meas["theta_m3m3"], theta_age_days,
+                    **({"sigma_meas": meas["theta_sigma_m3m3"]}
+                       if meas.get("theta_sigma_m3m3") is not None else {}))
+                theta_weight = assim["kalman_gain"]
+                theta_eff = assim["theta_posterior_m3m3"]
                 notes.append(
                     f"measured theta {meas['theta_m3m3']:.3f} "
-                    f"({theta_age_days:.1f} days old, declared weight "
-                    f"{theta_weight:.2f}) blended over modelled theta "
-                    f"{theta_model:.3f}")
+                    f"({theta_age_days:.1f} days old, Kalman gain "
+                    f"{theta_weight:.2f} under declared sigmas) "
+                    f"assimilated over modelled theta {theta_model:.3f}; "
+                    f"posterior sigma {assim['sigma_posterior_m3m3']:.3f} "
+                    f"vs prior {assim['sigma_prior_m3m3']:.3f} m3/m3")
         irr_age_days = None
         irr_added_mm = 0.0
         if meas["irrigation_depth_mm"] is not None:
@@ -409,7 +425,10 @@ def assess_soil_water(
             "theta_effective_m3m3": round(theta_eff, 3),
             "stale": bool(stale and not applied),
             "applied": bool(applied),
-            "weighting": "declared_age_decay_half_life_3d_max_0.9_not_calibrated",
+            "assimilation": (
+                {k: (round(v, 4) if isinstance(v, float) else v)
+                 for k, v in assim.items()} if assim is not None else None),
+            "weighting": "scalar_kalman_declared_variances_not_measured_errors",
             "notes": notes,
         }
         theta = theta_eff
@@ -645,4 +664,8 @@ def assess_soil_water(
         "method_max_reason": (
             "unavailable: no measured infiltration rate for this "
             "field/method; the RAW/TAW bound and split remainder govern"),
+        # R14: published Delta clay envelope check (informational; the
+        # soil-limit inputs themselves are never overwritten).
+        "delta_soil_plausibility": soil_limits_plausibility(
+            theta_fc, theta_wp, clay_pct),
     }

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from agronomy import M3_PER_MM_FEDDAN, assess_soil_water, kc_at_dap
+from delta_calibration import delta_kc_at_dap, soil_limits_plausibility
 from field_memory_store import calc_saxton_rawls_hydrology
 from master_crop_database import get_crop
 from models import (
@@ -120,7 +121,10 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
         except ValueError:
             dap = None
     if kc is None and crop is not None and dap is not None and dap >= 0:
-        kc_info = kc_at_dap(crop, dap)
+        # R14: crops with a published Egyptian field calibration (wheat,
+        # Sakha energy-balance study) use the local Kc range midpoint;
+        # every other crop keeps the catalog estimate, labelled as such.
+        kc_info = delta_kc_at_dap(crop, dap) or kc_at_dap(crop, dap)
         kc = kc_info["kc"]
     etc_val = None
     if et0_val is not None and kc is not None:
@@ -132,13 +136,24 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
             etc_val = et0_val * float(kc)
             etc = _rec(round(etc_val, 2), "mm/day", "degraded",
                        et0["inputs_used"],
-                       ["ETc = Kc x modelled ET0; Kc is a catalog estimate on the "
-                        "FAO-56 stage curve, not measured for this field/variety."]
+                       [("ETc = Kc x modelled ET0; Kc magnitude is the "
+                         "published North Delta wheat calibration "
+                         "(Saffan et al. 2025, Sakha, 3 seasons) on the "
+                         "FAO-56 stage curve with catalog stage lengths; "
+                         "not measured for this field/variety."
+                         if kc_info and kc_info.get("kc_range") else
+                         "ETc = Kc x modelled ET0; Kc is a catalog estimate on the "
+                         "FAO-56 stage curve, not measured for this field/variety "
+                         "and not locally calibrated.")]
                        + (["Crop is past its catalog season length; Kc_end used. "
                            "Check planting date / harvest status."]
                           if kc_info and kc_info["past_maturity"] else []),
                        assumptions=[{"name": "kc", "value": kc,
                                      "source": kc_info["kc_source"] if kc_info else "caller_supplied"}]
+                       + ([{"name": "kc_published_range",
+                            "value": kc_info["kc_range"],
+                            "source": kc_info["kc_reference"]}]
+                          if kc_info and kc_info.get("kc_range") else [])
                        + ([{"name": "growth_stage", "value": kc_info["stage"],
                             "source": "planting_date_and_catalog_stage_days"},
                            {"name": "days_after_planting", "value": dap,
@@ -214,7 +229,8 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
             etc_mm_day=etc_val, efficiency=float(eff) if eff else None,
             theta_profile_depth_m=THETA_PROFILE_DEPTH_M,
             theta_fc_alt=fc_alt, theta_wp_alt=wp_alt,
-            field_measurement=p.get("field_measurement"), now=now)
+            field_measurement=p.get("field_measurement"), now=now,
+            clay_pct=float(clay) if clay is not None else None)
         net_mm = assess["recommended_net_mm"]
         gross_mm = assess["recommended_gross_mm"]
         depth = gross_mm if gross_mm is not None else net_mm

@@ -168,3 +168,95 @@ model/map/catalog estimates. Bounds make numbers physically possible
 and internally consistent; they do not make them measured. A soil lab
 test + moisture probe + planting date per field is what turns these
 into field decisions.
+
+## R14: Delta calibration, Kalman assimilation, verification frame
+
+**No equation in this engine is an invention, and none is claimed as
+one.** FAO-56 (Kc curve, TAW/RAW, Eq. 62 p adjustment), Ayers & Westcot
+leaching, and Saxton-Rawls pedotransfer remain the governing published
+methods. The R14 engineering contribution is local parameterisation
+with citable sources, principled measurement assimilation under
+declared variances, and an explicit verification frame. Anything not
+listed as locally calibrated below is a generic/catalog estimate.
+
+### What is standard / engineering / uncalibrated
+
+| Layer | Status |
+|---|---|
+| ET0, Kc curve shape, TAW/RAW, p adjustment, leaching, Saxton-Rawls | Standard published methods (FAO-56, FAO-29, Saxton & Rawls 2006) |
+| Wheat Kc magnitudes | **Locally measured**: Saffan et al. 2025 (below) |
+| Delta clay FC/WP/AWC envelope | **Locally measured** plausibility check, 4 published sites; never overwrites inputs |
+| Kalman gain / posterior sigma | Standard scalar Kalman arithmetic; the **variances are declared assumptions**, not measured error statistics |
+| Sensitivity range, REW urgency bands, spray thresholds, efficiencies, catalog Kc for all non-wheat crops, stage lengths, root depths, p values | Declared engineering assumptions / catalog estimates, uncalibrated |
+| Field truth for any specific farm | **Not established** — no probe, lab test, or yield record exists in this deployment |
+
+### Wheat Kc — North Nile Delta field study
+
+Saffan, Belal, Omar & Mosaad (2025), "Adjusted Crop Coefficient for
+Wheat Using Energy Balance Systems in North Nile Delta of Egypt",
+*Egyptian Journal of Soil Science* 65(2):1151–1165. Sakha Agricultural
+Research Station, 4.2 ha, three seasons (2022/23–2024/25), energy-balance
+ETa against FAO Penman-Monteith ET0. Measured wheat Kc: ini 0.43–0.68,
+dev 0.75–1.02, mid 0.94–1.11, end 0.40–0.64. The paper finds FAO-56
+underestimates ini/end and slightly overestimates mid in the Delta.
+
+Wired in `blinkengine/delta_calibration.py:delta_kc_at_dap` (midpoints
+ini 0.555 / mid 1.025 / end 0.52, published range carried in output).
+Stage lengths remain catalog estimates (the accessible record does not
+publish local phenology lengths) — stated in every output. Before →
+after at ET0 = 2.2 mm/day: ini ETc 0.77 → 1.22 mm/day (+59%, catalog
+Kc_ini 0.35 understated Delta early wheat), mid ETc 2.53 → 2.26 mm/day
+(−11%). **All other crops return no local calibration and are labelled
+"not locally calibrated"** — no Egyptian field Kc study was wired for
+maize/cotton/berseem/rice/potato in this slice, so none is claimed.
+
+### Delta clay soil-water envelope (plausibility only)
+
+Published constants as reported (%): Kafrelsheikh clay 58.8% FC 40.66 /
+WP 21.33 / AWC 19.33 (*Agriculture* 2022, 12, 1164); Sakha clay 50.5%
+(0–60 cm mean) FC 40.80 / WP 22.17 / AWC 18.63 (Sakha ARS 2018–2019);
+Kafrelsheikh clay 52.67% FC 40.61 / WP 22.21 / AWC 18.39 (*Misr J. Ag.
+Eng.* 2014, 31(3):765–780); Itai El Baroud ancient Delta clay ~54%
+FC ~32.55 / PWP 16.11 / AWC ~16.44 (*Tishreen Univ. J.* 2008, 30(5)).
+Envelope: FC 32.6–40.8%, WP 16.1–22.2%, AWC 16.4–19.3%.
+
+Basis caution: the papers report % without uniformly stating
+volumetric vs gravimetric in the accessible text, so values are used
+**only** as a reported-% envelope (`soil_limits_plausibility`, ±2 pt
+tolerance, clay ≥ 40% fields). Inputs are flagged, never overwritten.
+Example: Tanta-like SoilGrids limits (FC 32.3 / WP 16.3 / AWC 16.0%)
+sit inside the envelope — the map limits are plausible against Delta
+measurements, at the dry end. Sandy limits (12/5%) on a claimed clay
+field flag all three quantities.
+
+### Measurement assimilation — scalar Kalman, declared variances
+
+Replaces the R11 ad-hoc weight `0.90·0.5^(age/3)`. Standard scalar
+Kalman update: `K = P/(P+R_eff)`, `θ_post = θ_model + K(y−θ_model)`,
+`P_post = (1−K)P`, with `R_eff = σ_meas² + (drift·age)²`. Declared
+assumptions (not measured errors): σ_model = 0.05, σ_meas = 0.02
+default (caller may declare reading accuracy via `theta_sigma_m3m3`,
+e.g. lab 0.01 / hand-feel 0.06), drift = 0.015 m³/m³/day. Readings
+older than 14 days remain stale and unassimilated.
+
+Gain before → after (R11 weight → Kalman K): fresh 0.90 → 0.86,
+1 d 0.71 → 0.80, 3 d 0.45 → 0.51, 6 d 0.225 → 0.227, 14 d 0.035 →
+0.053. Posterior sigma: 0.050 prior → 0.019 fresh, → 0.035 at 3 d,
+→ 0.049 at 14 d — the uncertainty range now narrows by the update's
+own arithmetic. Tanta-like case with measured θ 26% (6 h old): dose
+71.3 → 57.9 mm, range 44.5–71.3 → 28.9–60.2 mm (R11 weighting gave
+58.3 / 29.2–60.8; the numbers barely move, the justification does).
+
+### Verification frame (arithmetic, not field validation)
+
+`blinkengine/tests/test_delta_engine_r14.py` pins hand-computed
+reference cases from the published formulas, with the hand arithmetic
+in the test comments: TAW/RAW on Kafrelsheikh clay (TAW 156.6 mm,
+p 0.660 via Eq. 62, RAW 103.3 mm, depletion dose 86.3 mm), p
+adjustment, leaching LR = 1/29 ≈ 0.0345, Kc curve development
+midpoints (catalog 0.75 vs Delta 0.79), Kalman gain/posterior values,
+envelope flags, and depth ≤ RAW ≤ TAW across a 108-case grid including
+measurements. **This verifies the arithmetic implements the published
+formulas; it does not validate predictions against any real field.**
+Field validation requires probe/lab/yield records that do not exist
+yet, and no accuracy percentage is claimed anywhere.
