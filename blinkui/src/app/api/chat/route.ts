@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { buildSystemPrompt } from '@/lib/ai/systemPromptBuilder';
 import { AGENT_TOOL_DEFINITIONS, executeAgentTool, ToolInvocationResult } from '@/lib/ai/agentTools';
 import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
-import { appendMessage, createConversation, getConversation } from '@/lib/server/store';
+import { appendMessage, createConversation, getConversation, getField } from '@/lib/server/store';
 import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
 
 // Server-only key. Never expose to the client. Read per request so setting
@@ -205,6 +205,14 @@ export async function POST(request: Request) {
       }
     }
     const context = sanitizeContext(body.context);
+    // Ownership: a client-supplied context.fieldId reaches tools (field
+    // history). It is only honoured when it belongs to the signed-in user;
+    // another user's field id (or any id while anonymous) is dropped, so
+    // tools fall back to coordinates and never read someone else's field.
+    if (typeof context.fieldId === 'string') {
+      const ownedField = session ? await getField(session.user.id, context.fieldId) : null;
+      if (!ownedField) delete context.fieldId;
+    }
     const centralMemory = sanitizeCentralMemory(body.centralMemory);
 
     // Groq when GROQ_API_KEY is set; deterministic rules+tools otherwise

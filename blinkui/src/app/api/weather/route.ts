@@ -12,7 +12,29 @@ export const dynamic = 'force-dynamic';
  * provenance (observation date, age, degradation state); NASA POWER daily
  * data is delayed, and a local-estimate fallback is labelled as such.
  */
+const RATE_LIMIT_PER_MINUTE = 60;
+const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+function isRateLimited(request: Request): boolean {
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip') || 'unknown';
+  const now = Date.now();
+  const bucket = rateLimitBuckets.get(ip);
+  if (!bucket || bucket.resetAt <= now) {
+    if (rateLimitBuckets.size > 5000) rateLimitBuckets.clear();
+    rateLimitBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+    return false;
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_LIMIT_PER_MINUTE;
+}
+
 export async function GET(request: Request) {
+  if (isRateLimited(request)) {
+    return NextResponse.json(
+      { success: false, error: 'rate_limited', errorDetail: { code: 'rate_limited', message: 'Too many requests — retry in a minute.', retryable: true } },
+      { status: 429 }
+    );
+  }
   const { searchParams } = new URL(request.url);
   const latStr = searchParams.get('lat');
   const lonStr = searchParams.get('lon');

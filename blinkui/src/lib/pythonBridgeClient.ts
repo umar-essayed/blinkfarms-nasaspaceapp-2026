@@ -44,6 +44,116 @@ export function engineHeaders(): Record<string, string> {
   return key ? { 'X-API-Key': key } : {};
 }
 
+// ---------------------------------------------------------------------------
+// Engine call contract (r9 tools): every engine request is bounded by a
+// timeout, carries the server-side API key, caps the response size, and
+// fails with a coded error. Engine URL comes only from server environment
+// configuration — never from caller/model input — and must be http(s).
+// ---------------------------------------------------------------------------
+export class EngineCallError extends Error {
+  code: string;
+  retryable: boolean;
+  status?: number;
+  constructor(code: string, message: string, opts: { retryable?: boolean; status?: number } = {}) {
+    super(message);
+    this.code = code;
+    this.retryable = opts.retryable ?? false;
+    this.status = opts.status;
+  }
+}
+
+const MAX_ENGINE_RESPONSE_BYTES = 2 * 1024 * 1024;
+const SAFE_ENGINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function assertSafeEngineId(value: string, kind: string): string {
+  if (typeof value !== 'string' || !SAFE_ENGINE_ID.test(value)) {
+    throw new EngineCallError('invalid_id', `Invalid ${kind}: must be a simple identifier.`);
+  }
+  return value;
+}
+
+function engineBaseUrl(): string {
+  let url: URL;
+  try {
+    url = new URL(PYTHON_ENGINE_URL);
+  } catch {
+    throw new EngineCallError('engine_not_configured', 'Python engine URL is not a valid URL.');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new EngineCallError('engine_not_configured', 'Python engine URL must be http(s).');
+  }
+  return PYTHON_ENGINE_URL.replace(/\/+$/, '');
+}
+
+export async function engineFetchJson(
+  path: string,
+  init: { method?: string; body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {}
+): Promise<any> {
+  if (typeof window !== 'undefined') {
+    // These endpoints need the server-side engine key; browser calls must go
+    // through the Next API proxy routes, never directly to the engine.
+    throw new EngineCallError('engine_server_only', 'Engine call attempted from the browser.');
+  }
+  if (!/^\/api\/v1\/[A-Za-z0-9_\/-]+(\?[A-Za-z0-9_=&.%-]+)?$/.test(path)) {
+    throw new EngineCallError('invalid_engine_path', 'Refusing non-allowlisted engine path.');
+  }
+  const timeoutMs = init.timeoutMs ?? 8_000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (init.signal) {
+    if (init.signal.aborted) controller.abort();
+    else init.signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+  try {
+    const res = await fetch(`${engineBaseUrl()}${path}`, {
+      method: init.method ?? (init.body !== undefined ? 'POST' : 'GET'),
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...engineHeaders(),
+      },
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    const declared = Number(res.headers.get('content-length') ?? '0');
+    if (declared > MAX_ENGINE_RESPONSE_BYTES) {
+      throw new EngineCallError('engine_response_too_large', 'Engine response exceeds size cap.');
+    }
+    const text = await res.text();
+    if (text.length > MAX_ENGINE_RESPONSE_BYTES) {
+      throw new EngineCallError('engine_response_too_large', 'Engine response exceeds size cap.');
+    }
+    let data: any = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* handled below */ }
+    if (!res.ok) {
+      const code =
+        res.status === 401 || res.status === 403 ? 'engine_unauthorized'
+        : res.status === 404 ? 'engine_not_found'
+        : res.status === 422 || res.status === 400 ? 'engine_rejected_input'
+        : res.status === 429 ? 'engine_rate_limited'
+        : res.status === 503 ? 'engine_unavailable'
+        : 'engine_error';
+      throw new EngineCallError(code, `Python engine returned HTTP ${res.status}.`, {
+        status: res.status,
+        retryable: res.status >= 500 || res.status === 429,
+      });
+    }
+    if (data === null) {
+      throw new EngineCallError('engine_bad_response', 'Python engine returned a non-JSON response.', { retryable: true });
+    }
+    return data;
+  } catch (err: any) {
+    if (err instanceof EngineCallError) throw err;
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+      throw new EngineCallError('tool_timeout', `Python engine timed out after ${timeoutMs}ms.`, { retryable: true });
+    }
+    throw new EngineCallError('engine_unreachable', 'Python engine unreachable.', { retryable: true });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface PythonTelemetryParams {
   lat: number;
   lon: number;
@@ -298,136 +408,168 @@ export async function fetchSimulationFromPython(
 }
 
 /**
- * Executes fast What-If scenario simulation on Python Engine
+ * Executes fast What-If scenario simulation on Python Engine.
+ * No planted defaults: base crop and area must come from the caller/field;
+ * absent area means per-feddan results only (engine declares the basis).
  */
 export async function fetchWhatIfSimulationFromPython(params: {
   lat?: number;
   lon?: number;
-  baseCropId?: string;
+  baseCropId: string;
   alternateCropId?: string;
   waterCutPercent?: number;
   heatwaveC?: number;
   areaFeddan?: number;
   soilType?: string;
+  timeoutMs?: number;
 }): Promise<any> {
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/simulate/what-if`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  assertSafeEngineId(params.baseCropId, 'base_crop_id');
+  if (params.alternateCropId) assertSafeEngineId(params.alternateCropId, 'alternate_crop_id');
+  return engineFetchJson('/api/v1/simulate/what-if', {
+    timeoutMs: params.timeoutMs ?? 8_000,
+    body: {
       lat: params.lat,
       lon: params.lon,
-      base_crop_id: params.baseCropId || 'wheat',
+      base_crop_id: params.baseCropId,
       alternate_crop_id: params.alternateCropId,
       water_cut_percent: params.waterCutPercent ?? 0.0,
       heatwave_c: params.heatwaveC ?? 0.0,
       area_feddan: params.areaFeddan,
-      soil_type: params.soilType || 'alluvial_clay',
-    }),
+      soil_type: params.soilType,
+    },
   });
-  if (!res.ok) throw new Error(`What-if simulation failed: ${res.statusText}`);
-  return res.json();
 }
 
 /**
- * Computes prescriptive smart irrigation vs traditional flood comparison
+ * Computes prescriptive smart irrigation vs traditional flood comparison.
+ * Irrigation system is not defaulted: efficiency assumptions differ per
+ * system, so the caller must state it (engine rejects unknown systems).
  */
 export async function fetchSmartIrrigationFromPython(params: {
-  thetaFc?: number;
-  thetaCurrent?: number;
-  thetaWp?: number;
-  zrM?: number;
-  areaFeddan?: number;
+  thetaFc: number;
+  thetaCurrent: number;
+  thetaWp: number;
+  zrM: number;
+  areaFeddan: number;
   irrigationSystem?: string;
   pumpingCostEgpM3?: number;
+  timeoutMs?: number;
 }): Promise<any> {
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/irrigation/optimize`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return engineFetchJson('/api/v1/irrigation/optimize', {
+    timeoutMs: params.timeoutMs ?? 8_000,
+    body: {
       theta_fc: params.thetaFc,
       theta_current: params.thetaCurrent,
       theta_wp: params.thetaWp,
       z_r_m: params.zrM,
       area_feddan: params.areaFeddan,
-      irrigation_system: params.irrigationSystem || 'drip',
+      irrigation_system: params.irrigationSystem,
       pumping_cost_egp_m3: params.pumpingCostEgpM3,
-    }),
+    },
   });
-  if (!res.ok) throw new Error(`Irrigation optimization failed: ${res.statusText}`);
-  return res.json();
 }
 
 /**
- * Fetches transparent 4-pillar Field Intelligence Score
+ * Fetches transparent 4-pillar Field Intelligence Score.
+ * Missing inputs stay missing: the engine returns unavailable, no score.
  */
-export async function fetchFieldIntelligenceFromPython(params?: any): Promise<any> {
-  const p = params || {};
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/field-intelligence`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      ndvi: p.ndvi,
-      savi: p.savi,
-      fc: p.fc,
-      esi: p.esi,
-      canopy_fever_c: p.canopyFeverC,
-      theta_root_m3_m3: p.thetaRoot,
-      theta_fc: p.thetaFc,
-      theta_wp: p.thetaWp,
-      ec_salinity_dsm: p.ecSalinity,
-      hardpan_detected: p.hardpanDetected,
-      soc_g_kg: p.socGKg,
-      flash_drought_count_3yr: p.flashDroughtCount,
-      mean_temp_anomaly_c: p.tempAnomaly,
-    }),
+export async function fetchFieldIntelligenceFromPython(params: {
+  ndvi?: number;
+  savi?: number;
+  fc?: number;
+  esi?: number;
+  canopyFeverC?: number;
+  thetaRoot?: number;
+  thetaFc?: number;
+  thetaWp?: number;
+  ecSalinity?: number;
+  hardpanDetected?: boolean;
+  socGKg?: number;
+  flashDroughtCount?: number;
+  tempAnomaly?: number;
+  timeoutMs?: number;
+} = {}): Promise<any> {
+  return engineFetchJson('/api/v1/field-intelligence', {
+    timeoutMs: params.timeoutMs ?? 8_000,
+    body: {
+      ndvi: params.ndvi,
+      savi: params.savi,
+      fc: params.fc,
+      esi: params.esi,
+      canopy_fever_c: params.canopyFeverC,
+      theta_root_m3_m3: params.thetaRoot,
+      theta_fc: params.thetaFc,
+      theta_wp: params.thetaWp,
+      ec_salinity_dsm: params.ecSalinity,
+      hardpan_detected: params.hardpanDetected,
+      soc_g_kg: params.socGKg,
+      flash_drought_count_3yr: params.flashDroughtCount,
+      mean_temp_anomaly_c: params.tempAnomaly,
+    },
   });
-  if (!res.ok) throw new Error(`Field intelligence score failed: ${res.statusText}`);
-  return res.json();
 }
 
 /**
- * Fetches Explainable AI decision rationale for a crop
+ * Fetches Explainable AI decision rationale for a crop.
+ * cropId is allowlist-validated and URL-encoded: it can never traverse to
+ * another engine path.
  */
-export async function fetchCropRationaleFromPython(cropId: string, soil?: string, ec?: number): Promise<any> {
+export async function fetchCropRationaleFromPython(
+  cropId: string,
+  soil?: string,
+  ec?: number,
+  timeoutMs: number = 8_000
+): Promise<any> {
+  assertSafeEngineId(cropId, 'crop_id');
+  if (soil !== undefined) assertSafeEngineId(soil, 'soil');
   const q = new URLSearchParams();
   if (soil) q.set('soil', soil);
-  if (ec != null) q.set('ec', String(ec));
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/xai/rationale/${cropId}?${q}`);
-  if (!res.ok) throw new Error(`Crop rationale failed: ${res.statusText}`);
-  return res.json();
+  if (ec != null) {
+    if (!Number.isFinite(ec) || ec < 0 || ec > 30) {
+      throw new EngineCallError('invalid_input', 'ec must be within [0, 30] dS/m.');
+    }
+    q.set('ec', String(ec));
+  }
+  const qs = q.toString();
+  // Query string is built only from validated values above.
+  return engineFetchJson(
+    `/api/v1/xai/rationale/${encodeURIComponent(cropId)}${qs ? `?${qs}` : ''}`,
+    { method: 'GET', timeoutMs }
+  );
 }
 
 /**
- * Requests field-history ingestion; engine reports unavailable unless a real sourced provider is configured
+ * Requests field-history ingestion; engine reports unavailable unless a real
+ * sourced provider is configured. No default soil/irrigation/preferences are
+ * invented here: absent stays absent.
  */
 export async function ingest5YearFieldHistoryFromPython(params: {
   fieldId: string;
   lat: number;
   lon: number;
   polygonBoundary?: [number, number][];
-  areaFeddan?: number;
+  areaFeddan: number;
   soilType?: string;
   irrigationSystem?: string;
   cropCategoryPreference?: string;
   primaryPriority?: string;
+  timeoutMs?: number;
 }): Promise<any> {
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/field-memory/ingest-5yr-history`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  assertSafeEngineId(params.fieldId, 'field_id');
+  return engineFetchJson('/api/v1/field-memory/ingest-5yr-history', {
+    timeoutMs: params.timeoutMs ?? 12_000,
+    body: {
       field_id: params.fieldId,
       lat: params.lat,
       lon: params.lon,
       polygon_boundary: params.polygonBoundary,
       area_feddan: params.areaFeddan,
-      soil_type: params.soilType || 'clay_loam',
-      irrigation_system: params.irrigationSystem || 'drip',
-      crop_category_preference: params.cropCategoryPreference || 'all',
-      primary_priority: params.primaryPriority || 'water',
-    }),
+      soil_type: params.soilType,
+      irrigation_system: params.irrigationSystem,
+      crop_category_preference: params.cropCategoryPreference,
+      primary_priority: params.primaryPriority,
+    },
   });
-  if (!res.ok) throw new Error(`5-year field history ingestion failed: ${res.statusText}`);
-  return res.json();
 }
 
 // ---------------------------------------------------------------------------

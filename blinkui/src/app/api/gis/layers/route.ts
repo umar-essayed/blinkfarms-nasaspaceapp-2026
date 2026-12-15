@@ -224,8 +224,12 @@ async function moistureLayer(lat: number, lon: number): Promise<MoistureLayerDat
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const layer = searchParams.get('layer');
-  const lat = Number(searchParams.get('lat'));
-  const lon = Number(searchParams.get('lon'));
+  const latRaw = searchParams.get('lat');
+  const lonRaw = searchParams.get('lon');
+  // Missing coordinates are invalid, never 0,0 (Number(null) === 0 would
+  // silently fetch layers for the Gulf of Guinea).
+  const lat = latRaw === null || latRaw.trim() === '' ? NaN : Number(latRaw);
+  const lon = lonRaw === null || lonRaw.trim() === '' ? NaN : Number(lonRaw);
   if (
     (layer !== 'ndvi' && layer !== 'moisture') ||
     !Number.isFinite(lat) ||
@@ -235,7 +239,7 @@ export async function GET(request: Request) {
     lon < -180 ||
     lon > 180
   ) {
-    return NextResponse.json({ error: 'invalid_params' }, { status: 400 });
+    return NextResponse.json({ success: false, error: { code: 'invalid_params', message: 'layer must be ndvi|moisture and lat/lon must be valid coordinates.', retryable: false }, status: 'unavailable' }, { status: 400 });
   }
   const key = `${layer}:${lat.toFixed(4)}:${lon.toFixed(4)}`;
   const hit = cacheGet(key);

@@ -2,6 +2,14 @@ import { CROP_DATABASE } from '@/lib/cropDatabase';
 import { fmtDisplayNum } from './deterministicChat';
 import { DEFAULT_PRIORITIES } from '@/lib/fieldPresets';
 import {
+  errorBodyFromThrown,
+  sanitizeToolContext,
+  toolMeta,
+  validateToolCall,
+  withToolTimeout,
+  type ToolMeta,
+} from './toolContracts';
+import {
   fetchSimulationFromPython,
   fetchTelemetryFromPython,
   fetchWhatIfSimulationFromPython,
@@ -20,6 +28,8 @@ export interface ToolInvocationResult {
   output: any;
   summaryAr: string;
   summaryEn: string;
+  /** Unified contract meta: dataStatus/provenance/generatedAt/units. */
+  meta?: ToolMeta;
 }
 
 
@@ -44,15 +54,23 @@ function notAvailable(
   reasonEn: string,
   extraOutput: Record<string, any> = {}
 ): ToolInvocationResult {
+  const meta = toolMeta('unavailable', 'none', {}, { contextSource: 'client_supplied_unverified' });
   return {
     name: toolName,
     labelAr,
     labelEn,
     status: 'not_available',
     input: args,
-    output: { status: 'not_available', reason: reasonEn, ...extraOutput },
+    output: {
+      status: 'not_available',
+      reason: reasonEn,
+      error: { code: 'not_available', message: reasonEn, retryable: false },
+      meta,
+      ...extraOutput,
+    },
     summaryAr: `غير متاح: ${reasonAr}`,
     summaryEn: `Not available: ${reasonEn}`,
+    meta,
   };
 }
 function toolError(
@@ -62,17 +80,30 @@ function toolError(
   labelEn: string,
   err: any
 ): ToolInvocationResult {
-  const msg = err?.message || String(err);
+  const error = errorBodyFromThrown(err);
+  const meta = toolMeta('error', 'none');
   return {
     name: toolName,
     labelAr,
     labelEn,
     status: 'error',
     input: args,
-    output: { status: 'error', error: msg },
-    summaryAr: `تعذر تنفيذ الأداة فعليًا: ${msg}. لم يتم استبدال النتيجة برقم تقديري.`,
-    summaryEn: `Tool execution failed: ${msg}. No substitute estimate was generated.`,
+    output: { status: 'error', error, meta },
+    summaryAr: `تعذر تنفيذ الأداة فعليًا (${error.code}): ${error.message}. لم يتم استبدال النتيجة برقم تقديري.`,
+    summaryEn: `Tool execution failed (${error.code}): ${error.message}. No substitute estimate was generated.`,
+    meta,
   };
+}
+/** Attach unified meta to a success output (provenance/date/units/degraded). */
+function successMeta(
+  provenance: string,
+  units: Record<string, string>,
+  opts: { degraded?: boolean; observationDate?: string | null } = {}
+): ToolMeta {
+  return toolMeta(opts.degraded ? 'degraded' : 'ok', provenance, units, {
+    observationDate: opts.observationDate ?? null,
+    contextSource: 'client_supplied_unverified',
+  });
 }
 const findCrop = (query: string) => {
   const q = (query || '').toLowerCase().trim();
@@ -99,9 +130,10 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Simulates biophysical crop growth, FAO-56 water deficit, and soil salinity yield penalty (e.g., when a farmer asks "What if I plant Rice, Potatoes, Fava Beans, Wheat, etc.?"). Returns real expected yield ratio, water consumption in m3/feddan, and salinity compatibility.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           crop_name: {
-            type: 'string',
+            type: 'string', maxLength: 60,
             description: 'Name of the crop in Arabic or English (e.g. rice / أرز, potatoes / بطاطس, wheat / قمح, faba / فول, clover / برسيم, maize / ذرة, sorghum / سورجم, sunflower / عباد شمس).',
           },
           salinity_level: {
@@ -110,7 +142,7 @@ export const AGENT_TOOL_DEFINITIONS = [
             description: 'Soil salinity level. Defaults to field state if omitted.',
           },
           water_availability_percent: {
-            type: 'number',
+            type: 'number', minimum: 0, maximum: 100,
             description: 'Percentage of water available (100 = full irrigation, 70 = 30% deficit). Defaults to 100.',
           },
         },
@@ -125,6 +157,7 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Executes the 3-Year / 6-Season FieldShift rotation optimizer using multi-criteria TOPSIS decision theory. Use when farmer asks to maximize profit, save water, break subsoil hardpan, or plan next seasons.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           primary_goal: {
             type: 'string',
@@ -132,12 +165,12 @@ export const AGENT_TOOL_DEFINITIONS = [
             description: 'The farmer objective: balanced (recommended), water_saving (drought/water cuts), profit (cash margin), or soil_health (fixing nitrogen/hardpan).',
           },
           water_cut_percent: {
-            type: 'number',
-            description: 'Simulated water shortage percentage (0 to 30%). Defaults to 0.',
+            type: 'number', minimum: 0, maximum: 100,
+            description: 'Simulated water shortage percentage (0 to 100%). Defaults to 0.',
           },
           heatwave_c: {
-            type: 'number',
-            description: 'Simulated heatwave temperature rise above normal in Celsius (0 to 4). Defaults to 0.',
+            type: 'number', minimum: -5, maximum: 15,
+            description: 'Simulated heatwave temperature rise above normal in Celsius (-5 to 15). Defaults to 0.',
           },
         },
         required: ['primary_goal'],
@@ -151,6 +184,7 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Requests telemetry for the active parcel from the Python engine. Requires real field coordinates in context; returns not_available without them or when the engine is unreachable. Never fabricate values.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           include_14day_forecast: {
             type: 'boolean',
@@ -167,9 +201,10 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Returns INTERNAL estimated agronomic guidance (planting windows, fertilizer, pests, rough economics) from a built-in table. This is NOT official and NOT from the Ministry of Agriculture; always present it as an internal estimate.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           crop_name: {
-            type: 'string',
+            type: 'string', maxLength: 60,
             description: 'Target crop (e.g., wheat, rice, maize, clover, faba, potato, tomato, cotton, beet, sesame).',
           },
           topic: {
@@ -189,9 +224,10 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Records a PROPOSED field-parameter change from chat. It does not persist anything by itself and returns not_available with the proposed values; never claim the field was updated or saved.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           area_feddan: {
-            type: 'number',
+            type: 'number', minimum: 0.01, maximum: 1000000,
             description: 'Updated field acreage in feddans.',
           },
           irrigation_type: {
@@ -200,11 +236,11 @@ export const AGENT_TOOL_DEFINITIONS = [
             description: 'Updated irrigation system.',
           },
           previous_crop: {
-            type: 'string',
+            type: 'string', maxLength: 60,
             description: 'Last harvested crop on the parcel.',
           },
           soil_type: {
-            type: 'string',
+            type: 'string', maxLength: 60,
             description: 'Updated soil texture.',
           },
         },
@@ -218,9 +254,10 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Explains why a specific crop is recommended over others using Explainable AI (XAI) multi-criteria trade-offs, why competitor crops were rejected (e.g. nematode host, water greed), and risks of deviating.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           crop_name: {
-            type: 'string',
+            type: 'string', maxLength: 60,
             description: 'Target crop to explain (e.g. wheat, clover, maize, sugar beet, faba bean, rice, peanut).',
           },
         },
@@ -235,17 +272,18 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Executes rapid What-If scenario on the biophysical engine: simulates water shortages (e.g. -20%), heatwaves (+2°C), or switching crops, and returns exact yield, water, and profit changes in EGP.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           water_cut_percent: {
-            type: 'number',
-            description: 'Simulated percentage cut in available irrigation water (e.g. 15, 20, 30).',
+            type: 'number', minimum: 0, maximum: 100,
+            description: 'Simulated percentage cut in available irrigation water (0 to 100, e.g. 15, 20, 30).',
           },
           heatwave_c: {
-            type: 'number',
-            description: 'Simulated heatwave temperature rise above seasonal average in Celsius (e.g. 2.0, 3.5).',
+            type: 'number', minimum: -5, maximum: 15,
+            description: 'Simulated heatwave temperature rise above seasonal average in Celsius (-5 to 15, e.g. 2.0, 3.5).',
           },
           alternate_crop: {
-            type: 'string',
+            type: 'string', maxLength: 60,
             description: 'Optional different crop to simulate planting instead of the baseline.',
           },
         },
@@ -259,9 +297,11 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Asks the Python engine for an irrigation prescription. Requires real soil-moisture inputs (theta values, root depth, area) in context; otherwise returns not_available instead of inventing a dose.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           irrigation_type: {
             type: 'string',
+            enum: ['drip', 'flood', 'sprinkler', 'pivot', 'تنقيط', 'غمر', 'رش', 'بيفوت'],
             description: 'Irrigation method (drip / تنقيط, flood / غمر, sprinkler / رش).',
           },
         },
@@ -275,6 +315,7 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Returns the transparent 4-pillar Field Intelligence Score (0 to 100) decomposed into: Vegetation Health (25), Water Stress (25), Soil Conditions (25), and Climate Resilience (25).',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {},
       },
     },
@@ -286,6 +327,7 @@ export const AGENT_TOOL_DEFINITIONS = [
       description: 'Requests the 5-year field history from the Python engine. Requires real coordinates and area in context; returns not_available/error instead of a fabricated history.',
       parameters: {
         type: 'object',
+        additionalProperties: false,
         properties: {},
       },
     },
@@ -515,13 +557,94 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
 // Python engine contract with real context values, or (c) returns
 // not_available / error. There is no silent fallback with planted numbers.
 // ============================================================================
+const TOOL_UNITS: Record<string, Record<string, string>> = {
+  simulate_crop_scenario: {
+    expectedYieldRatio: 'ratio', totalYieldPenaltyPercent: '%',
+    waterDemandM3Feddan: 'm3/feddan', salinityThresholdDsM: 'dS/m',
+  },
+  run_topsis_rotation_optimizer: {
+    totalWaterSavedPercent: '%', totalWaterSavedM3Feddan: 'm3/feddan',
+    ureaBagsSavedPerFeddan: 'bags/feddan', fertilizerSavingsEgp: 'EGP', topsisScore: 'ratio',
+  },
+  fetch_nasa_drought_telemetry: {
+    canopyTempAnomalyC: 'degC', rootZoneMoistureMm: 'mm',
+    prescribedIrrigationMmToday: 'mm', evaporativeStressIndex: 'ratio', currentNDVI: 'ratio',
+  },
+  query_ithmar_knowledge_base: { economicsEgpEstimate: 'EGP/feddan (undated internal estimate)' },
+  update_field_parameters: { areaFeddan: 'feddan' },
+  explain_crop_decision_xai: {},
+  simulate_what_if_scenario: { delta: 'ton/feddan and EGP/feddan (see field names)' },
+  get_smart_irrigation_prescription: { prescription: 'mm and m3/feddan (see field names)' },
+  compute_field_intelligence_score: { overall_score: 'score/100' },
+  fetch_5year_field_history: {},
+};
+
+/**
+ * Public entry: validate the model-proposed call against the strict tool
+ * contract, sanitize the client-supplied field context, enforce the tool
+ * timeout, and attach unified meta. Unknown tools / invented arguments are
+ * rejected here and never reach execution.
+ */
 export async function executeAgentTool(
   toolName: string,
   args: any,
   context: any
 ): Promise<ToolInvocationResult> {
-  const ctx = context && typeof context === 'object' ? context : {};
-  const a = args && typeof args === 'object' ? args : {};
+  const validation = validateToolCall(toolName, args);
+  if (!validation.ok) {
+    const meta = toolMeta('error', 'none');
+    return {
+      name: typeof toolName === 'string' ? toolName.slice(0, 64) : 'unknown_tool',
+      labelAr: 'الأداة الذكية', labelEn: 'Smart Tool',
+      status: 'error',
+      input: args && typeof args === 'object' ? args : {},
+      output: { status: 'error', error: validation.error, meta },
+      summaryAr: `رُفض استدعاء الأداة قبل التنفيذ (${validation.error.code}): ${validation.error.message}`,
+      summaryEn: `Tool call rejected before execution (${validation.error.code}): ${validation.error.message}`,
+      meta,
+    };
+  }
+  const { context: ctx, dropped } = sanitizeToolContext(context);
+  let result: ToolInvocationResult;
+  try {
+    result = await withToolTimeout(
+      executeValidatedTool(validation.contract.name, validation.args, ctx),
+      validation.contract.timeoutMs,
+      validation.contract.name
+    );
+  } catch (err) {
+    result = toolError(validation.contract.name, validation.args, 'الأداة الذكية', 'Smart Tool', err);
+  }
+  if (result.status === 'success' && result.output && typeof result.output === 'object') {
+    const degraded =
+      result.output.irrigationDepthDegraded === true || dropped.length > 0;
+    const meta = successMeta(
+      typeof result.output.provenance === 'string' ? result.output.provenance : 'unknown',
+      TOOL_UNITS[result.name] || {},
+      {
+        degraded,
+        observationDate:
+          typeof result.output.observationDate === 'string' ? result.output.observationDate : null,
+      }
+    );
+    if (dropped.length) meta.droppedContextFields = dropped;
+    result.output = { ...result.output, meta };
+    result.meta = meta;
+  } else if (dropped.length && result.meta) {
+    result.meta = { ...result.meta, droppedContextFields: dropped };
+    if (result.output && typeof result.output === 'object' && result.output.meta) {
+      result.output = { ...result.output, meta: result.meta };
+    }
+  }
+  return result;
+}
+
+async function executeValidatedTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  ctx: Record<string, any>
+): Promise<ToolInvocationResult> {
+  const a: any = args;
   try {
     switch (toolName) {
       // --------------------------------------------------------------------
@@ -544,8 +667,7 @@ export async function executeAgentTool(
             'مستوى ملوحة التربة غير معروف (غير ممرر من حالة الحقل ولا من السؤال)، والمحاكاة بدونه تخمين.',
             'Soil salinity level is unknown (not in field state or the question); simulating without it would be a guess.');
         }
-        const waterAvailRaw = num(a.water_availability_percent) ?? 100;
-        const waterAvail = Math.min(100, Math.max(0, waterAvailRaw));
+        const waterAvail = num(a.water_availability_percent) ?? 100;
         const matchedCrop = found?.crop;
         // Maas-Hoffman salinity penalty + Stewart FAO-56 water-deficit penalty.
         // EC per level is a modeling assumption, disclosed in the output.
@@ -763,7 +885,7 @@ export async function executeAgentTool(
             `Crop "${a.crop_name || ''}" is not in the catalog.`);
         }
         const ec = num(ctx.ecSalinity);
-        if (!ctx.soilType || ec === null) {
+        if (!ctx.soilType || !/^[A-Za-z0-9_-]{1,64}$/.test(ctx.soilType) || ec === null) {
           return notAvailable(toolName, a, labelAr, labelEn,
             'يلزم نوع تربة وملوحة مقاسة/مسجلة لتفسير القرار؛ غير متاحة حاليًا.',
             'Explaining the decision needs recorded soil type and salinity; unavailable.');
@@ -787,7 +909,9 @@ export async function executeAgentTool(
         const labelAr = 'محاكي سيناريوهات ماذا لو';
         const labelEn = 'What-If Scenario Engine';
         const area = num(ctx.areaFeddan);
-        const baseCropId = ctx.currentCropId || findCrop(ctx.previousCrop || '')?.id;
+        const baseCropId =
+          (typeof ctx.currentCropId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(ctx.currentCropId)
+            ? ctx.currentCropId : null) || findCrop(ctx.previousCrop || '')?.id;
         if (!hasCoords(ctx) || area === null || !baseCropId || !ctx.soilType) {
           return notAvailable(toolName, a, labelAr, labelEn,
             'يلزم إحداثيات ومساحة ومحصول أساسي ونوع تربة من حالة الحقل لتشغيل المحاكاة؛ بعضها غير متاح.',
@@ -829,6 +953,11 @@ export async function executeAgentTool(
         const thetaWp = num(ctx.thetaWp);
         const zrM = num(ctx.zrM);
         const area = num(ctx.areaFeddan);
+        if (thetaFc !== null && thetaWp !== null && thetaWp >= thetaFc) {
+          return notAvailable(toolName, a, labelAr, labelEn,
+            'قياسات رطوبة متناقضة: نقطة الذبول أكبر من أو تساوي السعة الحقلية، فلا توجد جرعة صحيحة.',
+            'Contradictory moisture inputs: wilting point >= field capacity, so no valid dose exists.');
+        }
         if (thetaFc === null || thetaCurrent === null || thetaWp === null || zrM === null || area === null) {
           return notAvailable(toolName, a, labelAr, labelEn,
             'لا توجد قياسات رطوبة تربة حقيقية (سعة حقلية/رطوبة حالية/نقطة ذبول/عمق جذور) ممررة، فلا يمكن حساب جرعة ري صادقة.',
@@ -949,9 +1078,11 @@ export async function executeAgentTool(
         }
       }
 
-      default:
-        return toolError(toolName, a, 'الأداة الذكية', 'Smart Tool',
-          new Error(`Unknown tool name: ${toolName}`));
+      default: {
+        const err: any = new Error(`Unknown tool name: ${toolName}`);
+        err.code = 'unknown_tool';
+        return toolError(toolName, a, 'الأداة الذكية', 'Smart Tool', err);
+      }
     }
   } catch (err: any) {
     return toolError(toolName, a, 'الأداة الذكية', 'Smart Tool', err);
