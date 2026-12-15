@@ -112,11 +112,12 @@ test('deterministic: what-if without a lever asks instead of simulating zeros', 
   assert.equal(r.calls.length, 0);
 });
 
-test('deterministic: field update is a proposal, never claimed saved', async () => {
+test('deterministic: field update asks confirmation first, executes nothing', async () => {
   const r = await det('غيّر مساحة الحقل إلى ٢٠ فدان');
-  assert.equal(r.calls[0].name, 'update_field_parameters');
-  assert.equal(r.calls[0].args.area_feddan, 20);
-  assert.match(r.reply, /لم يتم تحديث أو حفظ/);
+  assert.equal(r.intent, 'update_confirm_request');
+  assert.equal(r.calls.length, 0);
+  assert.match(r.reply, /لسه ما اتحفظش حاجة/);
+  assert.match(r.reply, /للتأكيد اكتب «أكد»/);
 });
 
 test('deterministic: unknown question is honest scope, no invented answer', async () => {
@@ -332,4 +333,219 @@ test('fieldFacts: out-of-range values are unavailable, not facts', () => {
 
 test('extractNumbers: sign is part of the number', () => {
   assert.deepEqual(extractNumbers('خسارة -450 جنيه وربح 450'), [-450, 450]);
+});
+
+// --- r9: deterministic intent routing (brain) -------------------------------
+import { classifyIntents } from '../.test-dist/deterministicChat.js';
+import { buildSystemPrompt } from '../.test-dist/systemPromptBuilder.js';
+
+const detH = (message, history, ctx = {}) => {
+  const calls = [];
+  return deterministicReply({ message, lang: 'ar', context: ctx, executeTool: stubTools(calls), disclosure: 'not_configured', history })
+    .then((r) => ({ ...r, calls }));
+};
+
+test('r9 defect: irrigation question with امتى/ميعاد never becomes planting date', async () => {
+  for (const m of ['أروي القمح امتى؟', 'ميعاد ري القمح؟', 'امتى أروي؟', 'جرعة الري كام؟']) {
+    const plan = classifyIntents(m);
+    assert.equal(plan[0].kind, 'irrigation', m);
+    assert.equal(plan[0].tool, 'get_smart_irrigation_prescription', m);
+    assert.ok(!plan.some((p) => p.topic === 'planting_window'), m);
+  }
+  const planting = classifyIntents('امتى أزرع القمح؟');
+  assert.equal(planting[0].topic, 'planting_window');
+});
+
+test('r9: bare امتى / bare crop clarify with zero tool calls', async () => {
+  for (const m of ['امتى؟', 'قمح', 'القمح امتى؟']) {
+    const r = await det(m);
+    assert.equal(r.intent, 'clarify', m);
+    assert.equal(r.calls.length, 0, m);
+    assert.match(r.reply, /[؟?]/);
+  }
+});
+
+test('r9: multi-intent runs each planned tool once, in message order', async () => {
+  const r = await det('أروي القمح امتى وتسميده ازاي؟', { thetaCurrent: 0.21 });
+  assert.deepEqual(r.intents, ['irrigation', 'guidance']);
+  assert.deepEqual(r.calls.map((c) => c.name), ['get_smart_irrigation_prescription', 'query_ithmar_knowledge_base']);
+  assert.match(r.reply, /12\.5/);
+  assert.match(r.reply, /75/);
+  const dup = await det('أروي قد ايه؟ وأروي قد ايه؟', { thetaCurrent: 0.21 });
+  assert.equal(dup.calls.length, 1);
+});
+
+test('r9: follow-ups inherit crop/topic from history', async () => {
+  const history = [
+    { role: 'user', content: 'امتى أزرع القمح؟' },
+    { role: 'assistant', content: 'إرشادات داخلية تقديرية.' },
+  ];
+  const fert = await detH('والتسميد؟', history);
+  assert.equal(fert.calls[0].name, 'query_ithmar_knowledge_base');
+  assert.equal(fert.calls[0].args.crop_name, 'قمح');
+  assert.equal(fert.calls[0].args.topic, 'fertilization_schedule');
+  const when = await detH('وامتى؟', [
+    { role: 'user', content: 'أروي القمح قد ايه؟' },
+    { role: 'assistant', content: 'غير متاح.' },
+  ]);
+  assert.equal(when.intent, 'irrigation');
+  const why = await detH('ليه؟', history);
+  assert.equal(why.intent, 'explain_crop');
+  assert.equal(why.calls[0].args.crop_name, 'قمح');
+});
+
+test('r9: cancellation executes nothing, even with action words', async () => {
+  for (const m of ['لأ بلاش تغير المساحة', 'الغي التحديث', 'بلاش']) {
+    const r = await det(m);
+    assert.equal(r.intent, 'cancel', m);
+    assert.equal(r.calls.length, 0, m);
+    assert.match(r.reply, /ما نفذتش حاجة/);
+  }
+});
+
+test('r9: confirmation flow — propose, confirm executes proposal, cancel drops it', async () => {
+  const propose = await det('غيّر مساحة الحقل إلى 20 فدان');
+  assert.equal(propose.calls.length, 0);
+  const history = [
+    { role: 'user', content: 'غيّر مساحة الحقل إلى 20 فدان' },
+    { role: 'assistant', content: propose.reply },
+  ];
+  const confirmed = await detH('أكد', history);
+  assert.equal(confirmed.intent, 'update_field');
+  assert.equal(confirmed.calls[0].name, 'update_field_parameters');
+  assert.equal(confirmed.calls[0].args.area_feddan, 20);
+  assert.match(confirmed.reply, /لم يتم تحديث أو حفظ/);
+  const cancelled = await detH('بلاش', history);
+  assert.equal(cancelled.intent, 'cancel');
+  assert.equal(cancelled.calls.length, 0);
+  const stray = await det('تمام');
+  assert.equal(stray.intent, 'confirm_none');
+  assert.equal(stray.calls.length, 0);
+});
+
+test('r9: concept explanation needs no tool and no field number', async () => {
+  const r = await det('يعني ايه NDVI؟');
+  assert.equal(r.intent, 'concept');
+  assert.equal(r.calls.length, 0);
+  assert.match(r.reply, /مؤشر خضرة/);
+  assert.match(r.reply, /مش قياس/);
+  const ec = await det('يعني ايه ملوحة؟');
+  assert.equal(ec.intent, 'concept');
+  assert.equal(ec.calls.length, 0);
+});
+
+test('r9: guidance without crop clarifies; with history crop it runs', async () => {
+  const noCrop = await det('التسميد ازاي؟');
+  assert.equal(noCrop.intent, 'guidance_clarify');
+  assert.equal(noCrop.calls.length, 0);
+});
+
+// --- r9: model is language layer only (mock models) --------------------------
+
+test('r9 mock stupid model: tool hallucination is blocked, brain tool runs once', async () => {
+  const d = deps({
+    groqApiKey: 'test-key',
+    groqChat: async (model, messages, withTools) => {
+      assert.equal(withTools, false);
+      return { choices: [{ message: { content: null, tool_calls: [
+        { id: 'x', function: { name: 'delete_everything', arguments: '{}' } },
+        { id: 'y', function: { name: 'query_ithmar_knowledge_base', arguments: '{"crop_name":"قمح","topic":"planting_window"}' } },
+      ] } }] };
+    },
+  });
+  const { body } = await runChat(d, input('أروي القمح امتى؟', { areaFeddan: 5 }));
+  assert.equal(body.mode, 'deterministic_fallback');
+  assert.equal(body.blockedToolCalls, 4); // 2 per candidate model, none executed
+  assert.deepEqual(d.calls.map((c) => c.name), ['get_smart_irrigation_prescription']);
+  assert.match(body.reply, /غير متاح/);
+});
+
+test('r9 mock inventing model: small-int schedule + official source + promise rejected', async () => {
+  const d = deps({
+    groqApiKey: 'test-key',
+    groqChat: async () => ({ choices: [{ message: { content: 'اروِ كل 3 أيام، دي توصية رسمية من وزارة الزراعة ومضمونة.' } }] }),
+  });
+  const { body } = await runChat(d, input('أروي قد ايه؟', { areaFeddan: 5 }));
+  assert.equal(body.mode, 'deterministic_fallback');
+  assert.equal(body.guard.inventedSourceOrPromise, true);
+  assert.doesNotMatch(body.reply, /وزارة|مضمون/);
+});
+
+test('r9 mock inventing model: dropping غير متاح / estimate label rejected', async () => {
+  const dropUnavailable = deps({
+    groqApiKey: 'test-key',
+    groqChat: async () => ({ choices: [{ message: { content: 'الري تمام، متقلقش.' } }] }),
+  });
+  const a = await runChat(dropUnavailable, input('أروي قد ايه؟', { areaFeddan: 5 }));
+  assert.equal(a.body.mode, 'deterministic_fallback');
+  assert.equal(a.body.guard.droppedUnavailable, true);
+  const dropLabel = deps({
+    groqApiKey: 'test-key',
+    groqChat: async () => ({ choices: [{ message: { content: 'تسميد القمح: 75 وحدة أزوت على 3 دفعات.' } }] }),
+  });
+  const b = await runChat(dropLabel, input('تسميد القمح ازاي؟'));
+  assert.equal(b.body.mode, 'deterministic_fallback');
+  assert.equal(b.body.guard.droppedLabels, true);
+});
+
+test('r9 mock failing/absent model: deterministic answer stands', async () => {
+  const failing = deps({ groqApiKey: 'test-key', groqChat: async () => { throw new Error('down'); } });
+  const a = await runChat(failing, input('تسميد القمح ازاي؟'));
+  assert.equal(a.body.mode, 'deterministic_fallback');
+  assert.match(a.body.reply, /75/);
+  const absent = await runChat(deps(), input('تسميد القمح ازاي؟'));
+  assert.equal(absent.body.mode, 'deterministic');
+  assert.match(absent.body.reply, /75/);
+});
+
+test('r9 mock good rephrase: passes, tools from brain only, downgrade disclosed', async () => {
+  let n = 0;
+  const d = deps({
+    groqApiKey: 'test-key',
+    groqChat: async () => {
+      n += 1;
+      if (n === 1) return null;
+      return { choices: [{ message: { content: 'جرعة الري المحسوبة 12.5 مم، وده تقدير المحرك مش قياس.' } }] };
+    },
+  });
+  const { body } = await runChat(d, input('جرعة الري كام؟', { thetaCurrent: 0.21 }));
+  assert.equal(body.mode, 'groq');
+  assert.equal(body.model, 'model-b');
+  assert.equal(body.modelDowngraded, true);
+  assert.deepEqual(d.calls.map((c) => c.name), ['get_smart_irrigation_prescription']);
+});
+
+test('r9: model cannot confirm an update the user never confirmed', async () => {
+  const d = deps({
+    groqApiKey: 'test-key',
+    groqChat: async () => ({ choices: [{ message: { content: 'تم تحديث مساحة الحقل إلى 20 فدان.' } }] }),
+  });
+  const { body } = await runChat(d, input('غيّر مساحة الحقل إلى 20 فدان'));
+  assert.equal(body.mode, 'deterministic_fallback');
+  assert.equal(body.guard.falseActionClaim, true);
+  assert.equal(d.calls.length, 0);
+  assert.match(body.reply, /للتأكيد/);
+});
+
+test('r9 guard: unverified local notes never ground a number', () => {
+  const g = guardModelReply({
+    reply: 'مساحتك 999 فدان.',
+    userMessage: 'مساحتي كام؟',
+    context: {},
+    centralMemory: ['المساحة = 999 فدان'],
+    invokedTools: [],
+  });
+  assert.equal(g.ok, false);
+  assert.ok(g.untraceable.includes(999));
+});
+
+test('r9 system prompt: taxonomy, no invented source/promise/action, no banned names', () => {
+  const ar = buildSystemPrompt({ lang: 'ar', context: { areaFeddan: 12 }, centralMemory: [] });
+  for (const s of ['قياس', 'نموذج', 'تقدير', 'غير متاح', 'طبقة لغة فقط', 'تأكيد', 'سؤال ري يفضل سؤال ري']) {
+    assert.match(ar, new RegExp(s));
+  }
+  assert.doesNotMatch(ar, /NASA|ناسا|Space Apps|Challenge/i);
+  const en = buildSystemPrompt({ lang: 'en', context: {}, centralMemory: [] });
+  assert.match(en, /language layer only/);
+  assert.doesNotMatch(en, /NASA|Space Apps|Challenge/i);
 });
