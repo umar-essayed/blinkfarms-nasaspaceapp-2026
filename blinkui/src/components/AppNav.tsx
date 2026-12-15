@@ -1,13 +1,18 @@
 'use client';
 
-// Shared app chrome: a sticky cream top bar (logo + name, icon-only
-// segmented pill nav on md+, ONE profile icon) and a mobile bottom
-// nav. Round 10 declutter: language / settings / account / usage live
-// on /profile, not in the header (round 11: /settings itself is gone —
-// a permanent redirect to /profile in next.config.mjs) — the header keeps only the brand,
-// the four main sections (dashboard/fields/rotation/chat, icons over
-// words) and the single profile link. No sidebar. Active state is
-// passed explicitly by each page (no route guessing).
+// Shared app chrome: ONE top bar for every app page (sticky cream,
+// logo + name, icon-only segmented pill nav on md+, ONE profile icon)
+// and a mobile bottom nav. Round 10 declutter: language / settings /
+// account / usage live on /profile, not in the header (round 11:
+// /settings itself is gone — a permanent redirect to /profile in
+// next.config.mjs). عمور 2026-12-15: dashboard and chat used to
+// hand-roll their own top bars (dashboard: 3-item nav, no Fields,
+// BlinkAI image icon; chat: no brand, no section nav at all) — both
+// now render this same AppHeader. The only page-specific pieces ride
+// inside the shared bar as slots: `context` (dashboard field picker /
+// chat title+field, they scope what is below) and `leading` (chat
+// sidebar toggle). No page may hand-roll a header (header-nav test).
+// Active state is passed explicitly by each page (no route guessing).
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -103,13 +108,26 @@ export function MobileNav({
 export function AppHeader({
   active,
   lang,
+  onSection,
+  leading,
+  context,
+  sticky = true,
 }: {
   active: AppSection;
   lang: Language;
+  /** Dashboard handles its own tabs in-page instead of reloading. */
+  onSection?: (section: AppSection) => boolean;
+  /** Page-functional control before the brand (chat sidebar toggle). */
+  leading?: React.ReactNode;
+  /** Page-functional context between brand and nav (field picker /
+      chat title). Flexes and truncates; never a second bar. */
+  context?: React.ReactNode;
+  /** Chat's header sits in a fixed-height flex column, not page flow. */
+  sticky?: boolean;
 }) {
   const ar = lang === 'ar';
   return (
-    <header className="bf-header">
+    <header className={sticky ? 'bf-header' : 'bf-header bf-header-static'}>
       {/* Keyboard/screen-reader shortcut past the chrome. Pages render a
           bare <main> (no shared id), so focus the first main directly. */}
       <a
@@ -127,29 +145,46 @@ export function AppHeader({
         {ar ? 'تخطَّ إلى المحتوى' : 'Skip to content'}
       </a>
       <div className="bf-header-inner">
+        {leading}
         <Link href="/dashboard" className="bf-brand" aria-label="BlinkFarms">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.svg" alt="" width={36} height={36} />
           <span className="bf-brand-name" dir="ltr">BlinkFarms</span>
         </Link>
+        {context ? <div className="bf-header-context">{context}</div> : null}
         {/* Desktop/tablet icon-only pill nav: icons over words, the
-            label lives in aria-label + title. */}
+            label lives in aria-label + title. Same 4 sections, same
+            order and icons as the mobile bottom nav, on every page. */}
         <nav
           aria-label={ar ? 'التنقل الرئيسي' : 'Main navigation'}
           className="bf-nav-pill"
         >
-          {ORDER.map((s) => (
-            <Link
-              key={s}
-              href={LABELS[s].href}
-              aria-current={active === s ? 'page' : undefined}
-              aria-label={ar ? LABELS[s].ar : LABELS[s].en}
-              title={ar ? LABELS[s].ar : LABELS[s].en}
-              className="bf-nav-item"
-            >
-              {ICONS[s]}
-            </Link>
-          ))}
+          {ORDER.map((s) =>
+            onSection && (s === 'dashboard' || s === 'rotation') ? (
+              <button
+                key={s}
+                type="button"
+                onClick={() => onSection(s)}
+                aria-current={active === s ? 'page' : undefined}
+                aria-label={ar ? LABELS[s].ar : LABELS[s].en}
+                title={ar ? LABELS[s].ar : LABELS[s].en}
+                className="bf-nav-item"
+              >
+                {ICONS[s]}
+              </button>
+            ) : (
+              <Link
+                key={s}
+                href={LABELS[s].href}
+                aria-current={active === s ? 'page' : undefined}
+                aria-label={ar ? LABELS[s].ar : LABELS[s].en}
+                title={ar ? LABELS[s].ar : LABELS[s].en}
+                className="bf-nav-item"
+              >
+                {ICONS[s]}
+              </Link>
+            )
+          )}
         </nav>
         {/* The one account entry point: language, settings, account
             and usage all live on /profile now. */}

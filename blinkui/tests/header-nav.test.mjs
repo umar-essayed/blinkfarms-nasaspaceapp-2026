@@ -22,21 +22,56 @@ test('AppNav: nav order is the 4 main sections, no settings/language in header',
   assert.match(s, /profile: \{ ar: 'حسابي', en: 'Profile', href: '\/profile' \}/);
 });
 
-test('dashboard header: one profile link, no language button, no profile modal', () => {
+test('dashboard header: shared AppHeader, no language button, no profile modal', () => {
   const s = read('src/app/dashboard/page.tsx');
-  assert.equal((s.match(/href="\/profile"/g) || []).length, 1);
   assert.ok(!s.includes('GlobeIcon'));
   assert.ok(!s.includes('toggleLang'));
   assert.ok(!s.includes('ProfileModal'));
-  // Field picker stays (documented: it scopes the map + every number).
+  // Field picker stays (documented: it scopes the map + every number),
+  // as context inside the shared bar.
   assert.ok(s.includes('id="field-picker"'));
 });
 
-test('chat header: one profile link, no language button', () => {
+test('chat header: shared AppHeader, no language button', () => {
   const s = read('src/app/chat/page.tsx');
-  assert.equal((s.match(/href="\/profile"/g) || []).length, 1);
   assert.ok(!s.includes('GlobeIcon'));
   assert.ok(!s.includes('toggleLang'));
+});
+
+test('one shared top bar on every app page (عمور 2026-12-15)', () => {
+  // Dashboard used to hand-roll a 3-item pill nav (no Fields, BlinkAI
+  // image icon, logo.png) and chat had no brand/section nav at all
+  // (profile + X only). Every app page now renders the same AppHeader:
+  // brand + 4-section pill nav + one profile icon.
+  const pages = {
+    'src/app/dashboard/page.tsx': /<AppHeader\s+active=\{activeTab === 'rotation' \? 'rotation' : 'dashboard'\}/,
+    'src/app/chat/page.tsx': /<AppHeader\s+active="chat"/,
+    'src/app/fields/page.tsx': /<AppHeader active="fields" lang=\{lang\} \/>/,
+    'src/app/fields/new/page.tsx': /<AppHeader active="fields" lang=\{lang\} \/>/,
+    'src/app/map/page.tsx': /<AppHeader active="fields" lang=\{lang\} \/>/,
+    'src/app/profile/page.tsx': /<AppHeader active="profile" lang=\{lang\} \/>/,
+  };
+  for (const [f, re] of Object.entries(pages)) {
+    const s = read(f);
+    assert.match(s, re, `${f} renders the shared AppHeader`);
+    assert.equal((s.match(/<AppHeader/g) || []).length, 1, `${f} renders it once`);
+    assert.ok(!s.includes('<header'), `${f} does not hand-roll a header`);
+    assert.ok(!/bf-header(-inner|-context)?["\s]/.test(s), `${f} does not hand-roll header classes`);
+    assert.ok(!s.includes('bf-nav-pill') && !s.includes('bf-brand'),
+      `${f} does not hand-roll nav/brand`);
+    assert.ok(!s.includes('href="/profile"'), `${f} profile link lives in AppHeader only`);
+  }
+  const dash = read('src/app/dashboard/page.tsx');
+  assert.match(dash, /onSection=\{\(section\) => \{/, 'dashboard tabs switch in-page');
+  const chat = read('src/app/chat/page.tsx');
+  assert.ok(!chat.includes('الرجوع للرادار'), 'chat X-back is gone; the nav covers it');
+  assert.match(chat, /sticky=\{false\}/, 'chat header is a shell row, declared');
+  assert.match(chat, /leading=\{/, 'chat sidebar toggle rides inside the shared bar');
+  // Pre-account screens keep their marketing bar / none.
+  for (const f of ['src/app/page.tsx', 'src/app/login/page.tsx', 'src/app/onboarding/page.tsx',
+    'src/app/forgot-password/page.tsx', 'src/app/reset-password/page.tsx']) {
+    assert.ok(!read(f).includes('AppHeader'), `${f} has no app top bar`);
+  }
 });
 
 test('pre-account screens keep the language toggle (no profile yet)', () => {

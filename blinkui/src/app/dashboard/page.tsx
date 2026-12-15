@@ -66,7 +66,7 @@ import {
   readDeviceFieldState,
   saveBoundaryToAccount,
 } from '@/lib/fieldSync';
-import { MobileNav, PageLoading } from '@/components/AppNav';
+import { AppHeader, MobileNav, PageLoading } from '@/components/AppNav';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
 import { UserProfile } from '@/components/AuthGateway';
@@ -86,10 +86,8 @@ import FarmerMorningVitals from '@/components/FarmerMorningVitals';
 import NasaScienceLabModal from '@/components/NasaScienceLabModal';
 import {
   InfoIcon,
-  LightningIcon,
   RefreshIcon,
   SatelliteIcon,
-  UserIcon,
 } from '@/components/Icons';
 
 // Round 6: the map is the first thing under the header, full-bleed
@@ -1272,27 +1270,6 @@ export default function BlinkFarmsApp() {
       targetMetric: targetMetric || 'health',
     });
 
-  const navButton = (
-    tab: 'radar' | 'rotation',
-    label: string,
-    icon: React.ReactNode
-  ) => (
-    <button
-      type="button"
-      onClick={() => setActiveTab(tab)}
-      aria-current={activeTab === tab ? 'page' : undefined}
-      aria-label={label}
-      title={label}
-      className={`min-h-11 min-w-11 justify-center rounded-full transition-all flex items-center ${
-        activeTab === tab
-          ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold'
-          : 'text-[#576855] hover:text-[#243023]'
-      }`}
-    >
-      {icon}
-    </button>
-  );
-
   if (!bootReady) return <PageLoading lang={lang} />;
 
   const checklist = setupChecklist({
@@ -1333,13 +1310,6 @@ export default function BlinkFarmsApp() {
       dir={dirFor(lang)}
       className="min-h-screen bg-[#F8F5EE] text-[#243023] transition-colors pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none"
     >
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[6000] focus:bg-[#384536] focus:text-[#FAF7F2] focus:px-3 focus:py-2 focus:rounded-xl text-sm font-bold"
-      >
-        {d.skipToContent}
-      </a>
-
       {/* Farm Selection Gateway */}
       {appStep === 'farm_setup' && (
         <FarmSetupGateway
@@ -1349,118 +1319,77 @@ export default function BlinkFarmsApp() {
         />
       )}
 
-      {/* Top bar (round 10 declutter): logo + field picker + icon nav +
-          ONE profile icon. Language/settings/account/usage live on
-          /profile. The picker stays: it switches the field the map and
-          every number below belong to, so it cannot move off-page.
-          It flexes into whatever room is left so its name is never cut. */}
-      <header className="sticky top-0 z-40 w-full border-b border-[#384536]/10 bg-[#F8F5EE]/85 backdrop-blur-2xl">
-        <div className="mx-auto flex h-14 w-full max-w-[1400px] items-center gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
-          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => setActiveTab('radar')}
-              className="flex min-h-11 min-w-11 items-center justify-center gap-2 shrink-0 group"
-              aria-label="BlinkFarms"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/logo.png"
-                alt=""
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover ring-1 ring-[#384536]/10 group-hover:scale-105 active:scale-95 transition-transform"
-              />
-              <span dir="ltr" className="text-sm sm:text-base font-extrabold tracking-tight text-[#243023] leading-none hidden sm:block [unicode-bidi:isolate]">
-                BlinkFarms
-              </span>
-            </button>
-
-            {/* Field picker: flex-1 + min-w-0, no fixed cap to clip against */}
-            <div className="flex min-w-0 flex-1 items-center rounded-full bg-[#EDE6D9] p-1 sm:max-w-[400px]">
-              <label htmlFor="field-picker" className="sr-only">
-                {d.fieldLabel}
-              </label>
-              <select
-                id="field-picker"
-                value={
-                  selectedPresetId === 'custom'
-                    ? accountFieldId
-                      ? `account:${accountFieldId}`
-                      : 'custom'
-                    : selectedPresetId
-                }
-                onChange={(e) => {
-                  const value = e.target.value;
-                  if (value === 'open_setup') {
-                    setAppStep('farm_setup');
-                  } else if (value.startsWith('account:')) {
-                    const f = accountFields.find(
-                      (x) => x.id === value.slice('account:'.length));
-                    if (f) handleSelectAccountField(f);
-                  } else if (value !== 'custom') {
-                    const preset = DEMO_FIELDS.find((f) => f.id === value);
-                    if (preset) handleSelectPreset(preset);
-                  }
-                }}
-                title={displayFieldName}
-                className="min-h-11 min-w-0 flex-1 cursor-pointer truncate bg-transparent px-2 text-[13px] font-bold text-[#243023] focus:outline-none [unicode-bidi:isolate]"
+      {/* One shared top bar (عمور 2026-12-15): same brand, 4-section
+          pill nav and profile icon as every app page. The field
+          picker rides inside it as context — it switches the field
+          the map and every number below belong to. Dashboard/rotation
+          switch tabs in-page; fields/chat are links. */}
+      <AppHeader
+        active={activeTab === 'rotation' ? 'rotation' : 'dashboard'}
+        lang={lang}
+        onSection={(section) => {
+          setActiveTab(section === 'rotation' ? 'rotation' : 'radar');
+          return true;
+        }}
+        context={
+          // Field picker: flex-1 + min-w-0, no fixed cap to clip against
+        <div className="flex min-w-0 flex-1 items-center rounded-full bg-[#EDE6D9] px-1 sm:max-w-[400px]">
+          <label htmlFor="field-picker" className="sr-only">
+            {d.fieldLabel}
+          </label>
+          <select
+            id="field-picker"
+            value={
+              selectedPresetId === 'custom'
+                ? accountFieldId
+                  ? `account:${accountFieldId}`
+                  : 'custom'
+                : selectedPresetId
+            }
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value === 'open_setup') {
+                setAppStep('farm_setup');
+              } else if (value.startsWith('account:')) {
+                const f = accountFields.find(
+                  (x) => x.id === value.slice('account:'.length));
+                if (f) handleSelectAccountField(f);
+              } else if (value !== 'custom') {
+                const preset = DEMO_FIELDS.find((f) => f.id === value);
+                if (preset) handleSelectPreset(preset);
+              }
+            }}
+            title={displayFieldName}
+            className="min-h-11 min-w-0 flex-1 cursor-pointer truncate bg-transparent px-2 text-[13px] font-bold text-[#243023] focus:outline-none [unicode-bidi:isolate]"
+          >
+            {selectedPresetId === 'custom' && !accountFieldId && (
+              <option value="custom" className="bg-[#FAF7F2] font-bold text-[#2F6E3E]">
+                {displayFieldName}
+              </option>
+            )}
+            {accountFields.map((f) => (
+              <option
+                key={f.id}
+                value={`account:${f.id}`}
+                className="bg-[#FAF7F2] font-bold text-[#2F6E3E]"
               >
-                {selectedPresetId === 'custom' && !accountFieldId && (
-                  <option value="custom" className="bg-[#FAF7F2] font-bold text-[#2F6E3E]">
-                    {displayFieldName}
-                  </option>
-                )}
-                {accountFields.map((f) => (
-                  <option
-                    key={f.id}
-                    value={`account:${f.id}`}
-                    className="bg-[#FAF7F2] font-bold text-[#2F6E3E]"
-                  >
-                    {f.name}
-                  </option>
-                ))}
-                {DEMO_FIELDS.map((f) => (
-                  <option key={f.id} value={f.id} className="bg-[#FAF7F2] text-[#243023]">
-                    {lang === 'ar'
-                      ? `${f.nameAr.replace(/^عينة توضيحية\s+/, '')} · عينة`
-                      : `${f.nameEn.replace(/^Illustrative sample\s+/i, '')} · sample`}
-                  </option>
-                ))}
-                <option value="open_setup" className="bg-[#FAF7F2] font-bold text-[#384536]">
-                  {lang === 'ar' ? 'حقل آخر…' : 'Another field…'}
-                </option>
-              </select>
-            </div>
-          </div>
-
-          {/* Desktop/Tablet 3 Navigation Tabs (original) */}
-          <nav
-            aria-label={d.mainNav}
-            className="hidden shrink-0 items-center rounded-full bg-[#EDE6D9] p-1 text-xs font-bold md:flex"
-          >
-            {navButton('radar', d.tabRadar, <LightningIcon className="w-4 h-4" />)}
-            {navButton('rotation', d.tabRotation, <RefreshIcon className="w-4 h-4" />)}
-            <Link
-              href="/chat"
-              aria-label={lang === 'ar' ? 'المساعد' : 'Assistant'}
-              title={lang === 'ar' ? 'المساعد' : 'Assistant'}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-full font-bold text-[#576855] transition hover:text-[#384536] active:scale-95"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/blink-ai-logo.png" alt="" className="w-5 h-5 rounded-full object-cover border border-[#384536]/30 shadow-sm" />
-            </Link>
-          </nav>
-
-          {/* One profile icon: language/settings/account/usage on /profile */}
-          <Link
-            href="/profile"
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-[#EDE6D9] text-[#243023] ring-1 ring-[#384536]/10 transition hover:bg-[#384536] hover:text-[#FAF7F2] active:scale-95"
-            title={d.profile}
-            aria-label={d.profile}
-          >
-            <UserIcon className="h-5 w-5" />
-          </Link>
+                {f.name}
+              </option>
+            ))}
+            {DEMO_FIELDS.map((f) => (
+              <option key={f.id} value={f.id} className="bg-[#FAF7F2] text-[#243023]">
+                {lang === 'ar'
+                  ? `${f.nameAr.replace(/^عينة توضيحية\s+/, '')} · عينة`
+                  : `${f.nameEn.replace(/^Illustrative sample\s+/i, '')} · sample`}
+              </option>
+            ))}
+            <option value="open_setup" className="bg-[#FAF7F2] font-bold text-[#384536]">
+              {lang === 'ar' ? 'حقل آخر…' : 'Another field…'}
+            </option>
+          </select>
         </div>
-      </header>
+        }
+      />
 
       {/* Map first, full-bleed; everything below flows in one column. */}
       <main id="main" className="w-full min-w-0">

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import { CheckIcon, LeafIcon, MenuIcon, MessageCircleIcon, MicIcon, PencilIcon, RefreshIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, UserIcon, VolumeIcon, XIcon } from '@/components/Icons';
+import { CheckIcon, LeafIcon, MenuIcon, MessageCircleIcon, MicIcon, PencilIcon, RefreshIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import { useVoiceInput } from '@/lib/useVoiceInput';
 import {
@@ -34,7 +34,7 @@ import {
   selectSampleField,
   writeLang,
 } from '@/lib/flow';
-import { MobileNav, PageLoading } from '@/components/AppNav';
+import { AppHeader, MobileNav, PageLoading } from '@/components/AppNav';
 import { Alert } from '@/components/ui';
 import { fmtDisplayDate } from '@/lib/i18n';
 import { accountApi, csrfHeaders, type AccountField } from '@/lib/accountClient';
@@ -1301,142 +1301,132 @@ export default function DedicatedChatPage() {
          ========================================================================= */}
       <main className="relative flex-1 flex flex-col h-full min-h-0 overflow-hidden min-w-0 bg-[#F8F5EE]">
         <h1 className="sr-only">{lang === 'ar' ? 'المساعد — اسأل عن حقلّك' : 'Assistant — ask about your field'}</h1>
-        {/* Top Header Bar */}
-        <header className="min-h-14 sm:min-h-16 px-3 sm:px-6 py-1.5 bg-[#FAF7F2] border-b border-[#384536]/10 flex items-center gap-2 shrink-0 shadow-xs">
-          <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+        {/* One shared top bar (عمور 2026-12-15): same brand, 4-section
+            pill nav and profile icon as every app page — chat used to
+            have no brand and no section nav, only profile + X. The
+            sidebar toggle rides as `leading`, the conversation title
+            + field context as `context`; sticky=false because this
+            header is a row in the fixed-height chat shell. */}
+        <AppHeader
+          active="chat"
+          lang={lang}
+          sticky={false}
+          leading={
             <button
+              type="button"
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-[#EDE6D9] hover:bg-[#384536] hover:text-[#FAF7F2] text-[#243023] text-xs font-bold transition-all active:scale-95 shadow-xs shrink-0"
+              className="bf-header-btn"
               title={lang === 'ar' ? 'المحادثات والذاكرة' : 'Toggle Sidebar'}
               aria-label={lang === 'ar' ? 'المحادثات والذاكرة' : 'Toggle sidebar'}
+              aria-expanded={isSidebarOpen}
             >
               <MenuIcon className="w-5 h-5" />
             </button>
-
-            <div className="flex items-center gap-2.5 flex-1 min-w-0">
-              <img src="/blink-ai-logo.png" alt="" className="hidden sm:block w-8 h-8 rounded-full object-cover border border-[#384536]/30 shrink-0 shadow-sm" />
-              <div className="flex-1 min-w-0">
-                {renamingId && activeSession && renamingId === activeSession.id ? (
-                  <span className="flex items-center gap-1 min-w-0">
-                    <input
-                      autoFocus
-                      dir="auto"
-                      value={renameDraft}
-                      maxLength={80}
-                      onChange={(e) => setRenameDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitRename();
-                        if (e.key === 'Escape') cancelRename();
-                      }}
-                      onBlur={commitRename}
-                      aria-label={lang === 'ar' ? 'اسم المحادثة' : 'Chat name'}
-                      placeholder={displayChatTitle('', lang)}
-                      className="flex-1 min-w-0 min-h-11 px-2 rounded-lg bg-white border border-[#384536]/25 text-sm font-black text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
-                    />
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={commitRename}
-                      title={lang === 'ar' ? 'حفظ' : 'Save'}
-                      aria-label={lang === 'ar' ? 'حفظ الاسم' : 'Save name'}
-                      className="flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-[#384536] text-[#FAF7F2] shrink-0"
-                    >
-                      <CheckIcon className="w-4 h-4" />
-                    </button>
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={cancelRename}
-                      title={lang === 'ar' ? 'إلغاء' : 'Cancel'}
-                      aria-label={lang === 'ar' ? 'إلغاء إعادة التسمية' : 'Cancel rename'}
-                      className="flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-[#EDE6D9] text-[#576855] shrink-0"
-                    >
-                      <XIcon className="w-4 h-4" />
-                    </button>
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1 min-w-0">
-                    <bdi
-                      className="text-sm font-black text-[#243023] truncate"
-                      title={displayChatTitle(activeSession?.title, lang)}
-                    >
-                      {displayChatTitle(activeSession?.title, lang)}
-                    </bdi>
-                    {activeSession && (
-                      <button
-                        onClick={() => startRename(activeSession)}
-                        title={lang === 'ar' ? 'إعادة تسمية' : 'Rename'}
-                        aria-label={lang === 'ar' ? 'إعادة تسمية المحادثة' : 'Rename chat'}
-                        className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-[#7E907C] hover:bg-[#EDE6D9] hover:text-[#384536] shrink-0 transition-colors"
-                      >
-                        <PencilIcon className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </span>
-                )}
-                <span className="text-[11px] text-[#7E907C] font-semibold flex items-center gap-1.5 min-w-0">
-                  <LeafIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  {fieldOptions.length > 1 ? (
-                    <select
-                      value={field.key}
-                      onChange={(e) => {
-                        const option = fieldOptions.find((o) => o.snapshot.key === e.target.value);
-                        if (option) switchField(option);
-                      }}
-                      aria-label={lang === 'ar' ? 'بدّل الحقل' : 'Switch field'}
-                      className="bg-transparent font-bold text-[#384536] max-w-[42vw] sm:max-w-[220px] truncate focus:outline-none cursor-pointer min-h-11"
-                    >
-                      {fieldOptions.map((o) => (
-                        <option key={o.snapshot.key} value={o.snapshot.key}>
-                          {o.snapshot.source === 'sample'
-                            ? `${lang === 'ar' ? 'عينة' : 'Sample'} · ${o.snapshot.name ?? ''}`
-                            : o.snapshot.name ?? (lang === 'ar' ? 'حقلّي' : 'My field')}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <bdi className="truncate font-bold text-[#384536]">
-                      {field.source === 'none'
-                        ? lang === 'ar' ? 'مفيش حقل مختار' : 'No field selected'
-                        : `${field.source === 'sample' ? (lang === 'ar' ? 'عينة · ' : 'Sample · ') : ''}${field.name ?? ''}`}
-                    </bdi>
-                  )}
-                  <span className="truncate tabular-nums">
-                    {fieldCropLabel(field.cropId, lang === 'ar')}
-                    {field.plantingDate && (
-                      <span className="hidden sm:inline"> · <bdi>{fmtDisplayDate(field.plantingDate, lang) ?? field.plantingDate}</bdi></span>
-                    )}
-                    {field.areaFeddan !== null && (
-                      <> · <span dir="ltr" className="[unicode-bidi:isolate]">{formatAreaValue(field.areaFeddan, areaUnit)}</span>{' '}
-                      {areaUnitLabel(areaUnit, lang === 'ar')}</>
-                    )}
-                    {fieldsError && (
-                      <> · {lang === 'ar' ? 'حقول الحساب غير متاحة' : 'account fields unavailable'}</>
-                    )}
-                  </span>
+          }
+          context={
+          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+            <div className="flex-1 min-w-0">
+              {renamingId && activeSession && renamingId === activeSession.id ? (
+                <span className="flex items-center gap-1 min-w-0">
+                  <input
+                    autoFocus
+                    dir="auto"
+                    value={renameDraft}
+                    maxLength={80}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitRename();
+                      if (e.key === 'Escape') cancelRename();
+                    }}
+                    onBlur={commitRename}
+                    aria-label={lang === 'ar' ? 'اسم المحادثة' : 'Chat name'}
+                    placeholder={displayChatTitle('', lang)}
+                    className="flex-1 min-w-0 min-h-11 px-2 rounded-lg bg-white border border-[#384536]/25 text-sm font-black text-[#243023] focus:outline-none focus:ring-2 focus:ring-[#384536]"
+                  />
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={commitRename}
+                    title={lang === 'ar' ? 'حفظ' : 'Save'}
+                    aria-label={lang === 'ar' ? 'حفظ الاسم' : 'Save name'}
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-[#384536] text-[#FAF7F2] shrink-0"
+                  >
+                    <CheckIcon className="w-4 h-4" />
+                  </button>
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={cancelRename}
+                    title={lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                    aria-label={lang === 'ar' ? 'إلغاء إعادة التسمية' : 'Cancel rename'}
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-[#EDE6D9] text-[#576855] shrink-0"
+                  >
+                    <XIcon className="w-4 h-4" />
+                  </button>
                 </span>
-              </div>
+              ) : (
+                <span className="flex items-center gap-1 min-w-0">
+                  <bdi
+                    className="text-sm font-black text-[#243023] truncate"
+                    title={displayChatTitle(activeSession?.title, lang)}
+                  >
+                    {displayChatTitle(activeSession?.title, lang)}
+                  </bdi>
+                  {activeSession && (
+                    <button
+                      onClick={() => startRename(activeSession)}
+                      title={lang === 'ar' ? 'إعادة تسمية' : 'Rename'}
+                      aria-label={lang === 'ar' ? 'إعادة تسمية المحادثة' : 'Rename chat'}
+                      className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-[#7E907C] hover:bg-[#EDE6D9] hover:text-[#384536] shrink-0 transition-colors"
+                    >
+                      <PencilIcon className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </span>
+              )}
+              <span className="text-[11px] text-[#7E907C] font-semibold flex items-center gap-1.5 min-w-0">
+                <LeafIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                {fieldOptions.length > 1 ? (
+                  <select
+                    value={field.key}
+                    onChange={(e) => {
+                      const option = fieldOptions.find((o) => o.snapshot.key === e.target.value);
+                      if (option) switchField(option);
+                    }}
+                    aria-label={lang === 'ar' ? 'بدّل الحقل' : 'Switch field'}
+                    className="bg-transparent font-bold text-[#384536] max-w-[42vw] sm:max-w-[220px] truncate focus:outline-none cursor-pointer min-h-11"
+                  >
+                    {fieldOptions.map((o) => (
+                      <option key={o.snapshot.key} value={o.snapshot.key}>
+                        {o.snapshot.source === 'sample'
+                          ? `${lang === 'ar' ? 'عينة' : 'Sample'} · ${o.snapshot.name ?? ''}`
+                          : o.snapshot.name ?? (lang === 'ar' ? 'حقلّي' : 'My field')}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <bdi className="truncate font-bold text-[#384536]">
+                    {field.source === 'none'
+                      ? lang === 'ar' ? 'مفيش حقل مختار' : 'No field selected'
+                      : `${field.source === 'sample' ? (lang === 'ar' ? 'عينة · ' : 'Sample · ') : ''}${field.name ?? ''}`}
+                  </bdi>
+                )}
+                <span className="truncate tabular-nums">
+                  {fieldCropLabel(field.cropId, lang === 'ar')}
+                  {field.plantingDate && (
+                    <span className="hidden sm:inline"> · <bdi>{fmtDisplayDate(field.plantingDate, lang) ?? field.plantingDate}</bdi></span>
+                  )}
+                  {field.areaFeddan !== null && (
+                    <> · <span dir="ltr" className="[unicode-bidi:isolate]">{formatAreaValue(field.areaFeddan, areaUnit)}</span>{' '}
+                    {areaUnitLabel(areaUnit, lang === 'ar')}</>
+                  )}
+                  {fieldsError && (
+                    <> · {lang === 'ar' ? 'حقول الحساب غير متاحة' : 'account fields unavailable'}</>
+                  )}
+                </span>
+              </span>
             </div>
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {/* One profile icon: language/settings/account/usage on /profile */}
-            <Link
-              href="/profile"
-              aria-label={lang === 'ar' ? 'حسابي' : 'Profile'}
-              title={lang === 'ar' ? 'حسابي' : 'Profile'}
-              className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] active:scale-95 transition-all"
-            >
-              <UserIcon className="w-5 h-5" />
-            </Link>
-            <Link
-              href="/dashboard"
-              className="text-xs font-bold rounded-full bg-[#EDE6D9] text-[#576855] hover:bg-[#384536] hover:text-white active:scale-95 transition-all flex items-center justify-center w-11 h-11"
-              title={lang === 'ar' ? 'الرجوع للرادار' : 'Back to Radar'}
-              aria-label={lang === 'ar' ? 'الرجوع للرادار' : 'Back to Radar'}
-            >
-              <XIcon className="w-5 h-5" />
-            </Link>
-          </div>
-        </header>
+          }
+        />
 
         {(field.source === 'account' || field.source === 'custom') &&
           (!field.cropId || !field.plantingDate) && (
