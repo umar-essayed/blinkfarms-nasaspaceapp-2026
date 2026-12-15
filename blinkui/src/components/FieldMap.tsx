@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import 'leaflet/dist/leaflet.css';
-import type { Language } from '@/lib/types';
+import type { Language, SubParcel } from '@/lib/types';
 import {
   calculatePolygonAreaFeddan,
   isValidCoordinate,
@@ -11,7 +11,17 @@ import {
   type BoundaryProvenance,
   type LatLon,
 } from '@/lib/fieldPresets';
-import { SatelliteIcon, LayersIcon, CompassIcon } from './Icons';
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  CompassIcon,
+  LayersIcon,
+  MapIcon,
+  MapPinIcon,
+  SatelliteIcon,
+  TrashIcon,
+  XIcon,
+} from './Icons';
 
 interface FieldMapProps {
   lat: number;
@@ -24,29 +34,52 @@ interface FieldMapProps {
   isShockActive?: boolean;
   polygonBoundary?: LatLon[];
   boundaryProvenance?: BoundaryProvenance;
+  subParcels?: SubParcel[];
   onCustomPolygonChange?: (coords: LatLon[], areaFeddan: number) => void;
+  onBoundaryClear?: () => void;
 }
 
 type MapMode = 'satellite' | 'street' | 'topo';
 
-const LAYERS: Record<MapMode, { url: string; maxZoom: number; attribution: string }> = {
-  satellite: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    maxZoom: 19,
-    attribution: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community',
-  },
-  street: {
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    maxZoom: 19,
-    attribution: '© OpenStreetMap contributors',
-  },
-  topo: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-    maxZoom: 19,
-    attribution: 'Esri, HERE, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors',
-  },
-};
+/** Short, quiet attribution — one small line, never crossing the edge. */
+function layerFor(mode: MapMode, ar: boolean) {
+  switch (mode) {
+    case 'street':
+      return {
+        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        maxZoom: 19,
+        attribution: '© OpenStreetMap',
+      };
+    case 'topo':
+      return {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        maxZoom: 19,
+        attribution: ar ? 'خريطة — Esri' : 'Map — Esri',
+      };
+    default:
+      return {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        maxZoom: 19,
+        attribution: ar
+          ? 'صور أقمار صناعية — Esri · Maxar'
+          : 'Satellite imagery — Esri · Maxar',
+      };
+  }
+}
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Full-bleed field map: edge to edge, no card, no border, no radius.
+ * Icon controls only; the field pill wraps instead of truncating.
+ */
 export default function FieldMap({
   lat,
   lon,
@@ -55,7 +88,9 @@ export default function FieldMap({
   onLocationChange,
   polygonBoundary,
   boundaryProvenance = 'unknown',
+  subParcels,
   onCustomPolygonChange,
+  onBoundaryClear,
 }: FieldMapProps) {
   const ar = lang === 'ar';
   const coordsValid = isValidCoordinate(lat, lon);
@@ -84,15 +119,39 @@ export default function FieldMap({
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
-  const boundary = useMemo(() => normalizePolygonBoundary(polygonBoundary), [polygonBoundary]);
-  const boundaryArea = useMemo(() => calculatePolygonAreaFeddan(boundary), [boundary]);
+  const boundary = useMemo(
+    () => normalizePolygonBoundary(polygonBoundary),
+    [polygonBoundary]
+  );
+  const boundaryArea = useMemo(
+    () => calculatePolygonAreaFeddan(boundary),
+    [boundary]
+  );
   const draftValidation = useMemo(() => validatePolygonBoundary(draft), [draft]);
 
-  const drawBoundary = (L: any, ring: LatLon[]) => {
+  const drawBoundary = (L: any, ring: LatLon[], subs: SubParcel[] | undefined) => {
     if (!boundaryLayerRef.current) return;
     boundaryLayerRef.current.clearLayers();
-    // No supplied ring means no polygon. There is deliberately no default
-    // box and no inward "core" buffer: both would invent land geometry.
+    // Sub-parcels only when supplied; area from their own ring.
+    subs?.forEach((sp) => {
+      const subRing = normalizePolygonBoundary(sp.boundary);
+      if (subRing.length < 3) return;
+      const area = calculatePolygonAreaFeddan(subRing);
+      const poly = L.polygon(subRing, {
+        color: '#2F6E3E',
+        weight: 2,
+        dashArray: '4, 4',
+        fillOpacity: 0.16,
+        fillColor: '#2F6E3E',
+      }).addTo(boundaryLayerRef.current);
+      poly.bindTooltip(
+        `<div style="font-family:sans-serif;font-size:11px;font-weight:bold;text-align:center">` +
+          `<div>${escapeHtml(ar ? sp.nameAr : sp.nameEn)}</div>` +
+          `<div>${area.toFixed(2)} ${ar ? 'فدان' : 'feddan'}</div></div>`,
+        { sticky: true }
+      );
+    });
+    // No supplied ring means no polygon — no default box, no invented land.
     if (ring.length < 3) return;
     L.polygon(ring, {
       color: '#2F6E3E',
@@ -114,7 +173,9 @@ export default function FieldMap({
         fillColor: '#2F6E3E',
       }).addTo(draftLayerRef.current);
     } else if (corners.length === 2) {
-      L.polyline(corners, { color: '#2F6E3E', weight: 3, dashArray: '5, 5' }).addTo(draftLayerRef.current);
+      L.polyline(corners, { color: '#2F6E3E', weight: 3, dashArray: '5, 5' }).addTo(
+        draftLayerRef.current
+      );
     }
     corners.forEach((corner, idx) => {
       const icon = L.divIcon({
@@ -125,7 +186,9 @@ export default function FieldMap({
         iconSize: [28, 28],
         iconAnchor: [14, 14],
       });
-      const handle = L.marker(corner, { icon, draggable: true }).addTo(draftLayerRef.current);
+      const handle = L.marker(corner, { icon, draggable: true }).addTo(
+        draftLayerRef.current
+      );
       handle.on('dragend', () => {
         const pos = handle.getLatLng();
         const updated = [...draftRef.current];
@@ -153,9 +216,10 @@ export default function FieldMap({
         attributionControl: true,
       });
       map.attributionControl?.setPrefix(false);
-      baseLayerRef.current = L.tileLayer(LAYERS.satellite.url, {
-        maxZoom: LAYERS.satellite.maxZoom,
-        attribution: LAYERS.satellite.attribution,
+      const layer = layerFor('satellite', langRef.current === 'ar');
+      baseLayerRef.current = L.tileLayer(layer.url, {
+        maxZoom: layer.maxZoom,
+        attribution: layer.attribution,
       }).addTo(map);
       boundaryLayerRef.current = L.layerGroup().addTo(map);
       draftLayerRef.current = L.layerGroup().addTo(map);
@@ -174,12 +238,11 @@ export default function FieldMap({
         if (isDrawingRef.current) return;
         const pos = marker.getLatLng();
         if (!isValidCoordinate(pos.lat, pos.lng)) return;
-        onLocationChangeRef.current(Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6)));
-        setNotice(
-          langRef.current === 'ar'
-            ? 'تم تحريك نقطة الموقع فقط — الحدود لم تتغير.'
-            : 'Point moved only — the boundary did not change.',
+        onLocationChangeRef.current(
+          Number(pos.lat.toFixed(6)),
+          Number(pos.lng.toFixed(6))
         );
+        setNotice(langRef.current === 'ar' ? 'نقطة فقط — الحدود زي ما هي' : 'Point only — boundary unchanged');
       });
 
       map.on('click', (e: any) => {
@@ -196,16 +259,12 @@ export default function FieldMap({
         } else {
           marker.setLatLng(e.latlng);
           onLocationChangeRef.current(clickLat, clickLon);
-          setNotice(
-            langRef.current === 'ar'
-              ? 'تم تحديد نقطة موقع فقط — لم يتم إنشاء أي حدود.'
-              : 'Point set only — no boundary was created.',
-          );
+          setNotice(langRef.current === 'ar' ? 'نقطة فقط — بدون حدود' : 'Point only — no boundary');
         }
       });
 
       mapInstanceRef.current = map;
-      drawBoundary(L, boundary);
+      drawBoundary(L, boundary, subParcels);
       if (boundary.length >= 3) {
         try {
           map.fitBounds(L.latLngBounds(boundary), { padding: [32, 32], maxZoom: 16 });
@@ -228,9 +287,9 @@ export default function FieldMap({
     const map = mapInstanceRef.current;
     if (!L || !map || !coordsValid) return;
     markerRef.current?.setLatLng([lat, lon]);
-    if (!isDrawing) drawBoundary(L, boundary);
+    if (!isDrawing) drawBoundary(L, boundary, subParcels);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lat, lon, boundary, isDrawing, coordsValid]);
+  }, [lat, lon, boundary, subParcels, isDrawing, coordsValid]);
 
   const handleLayerChange = (mode: MapMode) => {
     setMapMode(mode);
@@ -238,9 +297,10 @@ export default function FieldMap({
     const map = mapInstanceRef.current;
     if (!L || !map) return;
     if (baseLayerRef.current) map.removeLayer(baseLayerRef.current);
-    baseLayerRef.current = L.tileLayer(LAYERS[mode].url, {
-      maxZoom: LAYERS[mode].maxZoom,
-      attribution: LAYERS[mode].attribution,
+    const layer = layerFor(mode, ar);
+    baseLayerRef.current = L.tileLayer(layer.url, {
+      maxZoom: layer.maxZoom,
+      attribution: layer.attribution,
     }).addTo(map);
     baseLayerRef.current.bringToBack();
   };
@@ -253,11 +313,7 @@ export default function FieldMap({
     setDraft(initial);
     setIsDrawing(true);
     setError(null);
-    setNotice(
-      ar
-        ? 'انقر زوايا الأرض بالترتيب (3 نقاط على الأقل)، ثم احفظ.'
-        : 'Tap the field corners in order (at least 3 points), then save.',
-    );
+    setNotice(ar ? 'انقر الزوايا بالترتيب، ثم احفظ' : 'Tap corners in order, then save');
     boundaryLayerRef.current?.clearLayers();
     drawDraft(L, initial);
   };
@@ -268,7 +324,7 @@ export default function FieldMap({
     draftRef.current = [];
     setDraft([]);
     draftLayerRef.current?.clearLayers();
-    if (L) drawBoundary(L, boundary);
+    if (L) drawBoundary(L, boundary, subParcels);
   };
 
   const saveDrawing = () => {
@@ -276,39 +332,38 @@ export default function FieldMap({
       setError(
         draftValidation.error === 'self_intersecting'
           ? ar
-            ? 'الحدود متقاطعة مع نفسها. رتّب النقاط حول محيط الأرض.'
-            : 'The boundary crosses itself. Order points around the perimeter.'
+            ? 'الحدود متقاطعة — رتّب النقاط حول الأرض'
+            : 'Boundary crosses itself — order points around the field'
           : ar
-            ? 'ارسم 3 نقاط صالحة على الأقل قبل الحفظ.'
-            : 'Draw at least 3 valid points before saving.',
+            ? '٣ نقاط على الأقل'
+            : 'At least 3 points'
       );
       return;
     }
     if (!onCustomPolygonChange) {
-      setError(
-        ar
-          ? 'لا توجد جهة لحفظ الحدود في هذه الصفحة بعد — لم يتم الحفظ.'
-          : 'This page has no boundary save handler yet — nothing was saved.',
-      );
+      setError(ar ? 'مفيش حفظ هنا — لم يُحفظ شيء' : 'No save handler here — nothing saved');
       return;
     }
-    onCustomPolygonChange(draftValidation.ring, Number(draftValidation.areaFeddan.toFixed(2)));
+    onCustomPolygonChange(
+      draftValidation.ring,
+      Number(draftValidation.areaFeddan.toFixed(2))
+    );
     setNotice(
       ar
-        ? `تم حفظ حدود رسمتها بنفسك (${draftValidation.areaFeddan.toFixed(2)} فدان من المضلع).`
-        : `Saved the boundary you drew (${draftValidation.areaFeddan.toFixed(2)} feddan from the polygon).`,
+        ? `اتحفظت حدودك — ${draftValidation.areaFeddan.toFixed(2)} فدان`
+        : `Boundary saved — ${draftValidation.areaFeddan.toFixed(2)} feddan`
     );
     setIsDrawing(false);
     draftRef.current = [];
     setDraft([]);
     draftLayerRef.current?.clearLayers();
     const L = leafletRef.current;
-    if (L) drawBoundary(L, draftValidation.ring);
+    if (L) drawBoundary(L, draftValidation.ring, undefined);
   };
 
   const handleLocateMe = () => {
     if (!navigator.geolocation) {
-      setError(ar ? 'المتصفح لا يدعم تحديد الموقع.' : 'This browser does not support geolocation.');
+      setError(ar ? 'المتصفح لا يدعم الموقع' : 'Geolocation unsupported');
       return;
     }
     setIsLocating(true);
@@ -319,78 +374,72 @@ export default function FieldMap({
         const uLat = Number(pos.coords.latitude.toFixed(6));
         const uLon = Number(pos.coords.longitude.toFixed(6));
         if (!isValidCoordinate(uLat, uLon)) {
-          setError(ar ? 'رجع الـ GPS بإحداثيات غير صالحة.' : 'GPS returned invalid coordinates.');
+          setError(ar ? 'إحداثيات غير صالحة' : 'Invalid coordinates');
           return;
         }
-        const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
-        onLocationChange(uLat, uLon, ar ? 'نقطة موقعي (GPS)' : 'My GPS point');
+        const accuracy = Number.isFinite(pos.coords.accuracy)
+          ? Math.round(pos.coords.accuracy)
+          : null;
+        onLocationChange(uLat, uLon, ar ? 'موقعي' : 'My location');
         setNotice(
           ar
-            ? `نقطة GPS فقط${accuracy ? ` (دقة تقريبية ±${accuracy} م)` : ''} — لم يتم إنشاء حدود حولها.`
-            : `GPS point only${accuracy ? ` (approx. ±${accuracy} m)` : ''} — no boundary was created around it.`,
+            ? `نقطة موقع${accuracy ? ` ±${accuracy} م` : ''} — بدون حدود`
+            : `GPS point${accuracy ? ` ±${accuracy} m` : ''} — no boundary`
         );
       },
-      (geoError) => {
+      () => {
         setIsLocating(false);
-        setError(
-          ar
-            ? `فشل تحديد الموقع: ${geoError.message || 'تم رفض الإذن أو انتهت المهلة'}. لم يتغير موقع الحقل.`
-            : `Location failed: ${geoError.message || 'permission denied or timed out'}. The field point did not change.`,
-        );
+        setError(ar ? 'تعذر تحديد الموقع' : 'Location failed');
       },
-      { timeout: 10_000, maximumAge: 60_000 },
+      { timeout: 10_000, maximumAge: 60_000 }
     );
   };
 
   if (!coordsValid) {
     return (
-      <div className="flex min-h-[260px] w-full items-center justify-center rounded-2xl border border-red-300 bg-red-50 p-5 text-center text-sm font-bold text-red-800">
-        {ar
-          ? 'إحداثيات الحقل غير صالحة. صحح خط العرض (-90..90) وخط الطول (-180..180) قبل عرض الخريطة.'
-          : 'Invalid field coordinates. Fix latitude (-90..90) and longitude (-180..180) before showing the map.'}
+      <div
+        className="flex h-[54dvh] min-h-[320px] w-full items-center justify-center gap-2.5 bg-[#EDE6D9] px-4 text-sm font-black text-[#A8382B]"
+        role="alert"
+      >
+        <AlertTriangleIcon className="h-6 w-6 shrink-0" />
+        {ar ? 'إحداثيات غير صالحة' : 'Invalid coordinates'}
       </div>
     );
   }
 
-  const provenanceLabel =
+  const provenanceShort =
     boundary.length < 3
       ? ar
-        ? 'لا توجد حدود مرسومة بعد'
-        : 'No boundary drawn yet'
+        ? 'بدون حدود'
+        : 'No boundary'
       : boundaryProvenance === 'user_drawn'
         ? ar
-          ? `حدود رسمها المستخدم · ${boundaryArea.toFixed(2)} فدان`
-          : `User-drawn boundary · ${boundaryArea.toFixed(2)} feddan`
+          ? 'حدودك'
+          : 'Your boundary'
         : boundaryProvenance === 'illustrative_sample'
           ? ar
-            ? `مضلع عينة توضيحية — ليس رسميًا · ${boundaryArea.toFixed(2)} فدان`
-            : `Illustrative sample polygon — not official · ${boundaryArea.toFixed(2)} feddan`
+            ? 'عينة توضيحية'
+            : 'Sample'
           : ar
-            ? `مضلع بمصدر غير مؤكد · ${boundaryArea.toFixed(2)} فدان`
-            : `Polygon of unverified origin · ${boundaryArea.toFixed(2)} feddan`;
+            ? 'مصدر غير مؤكد'
+            : 'Unverified';
 
-  const attributionNote =
-    mapMode === 'satellite'
-      ? ar
-        ? 'صور Esri World Imagery (Esri وMaxar وEarthstar Geographics) — تاريخ الصورة غير معروف، وليست NASA أو Sentinel.'
-        : 'Esri World Imagery (Esri, Maxar, Earthstar Geographics) — capture date unknown; not NASA or Sentinel.'
-      : mapMode === 'street'
-        ? ar
-          ? 'خريطة © مساهمي OpenStreetMap.'
-          : 'Map © OpenStreetMap contributors.'
-        : ar
-          ? 'خريطة Esri World Topo (Esri وHERE وGarmin وFAO وNOAA وUSGS و© OpenStreetMap).'
-          : 'Esri World Topo Map (Esri, HERE, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors).';
+  const iconBtn =
+    'pointer-events-auto flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[#FAF7F2]/95 text-[#243023] shadow-md transition active:scale-95';
 
   return (
-    <div dir={ar ? 'rtl' : 'ltr'} className="relative h-[360px] w-full overflow-hidden rounded-2xl border border-[#384536]/15 bg-[#1B241A] shadow-sm sm:h-[440px]">
+    <div
+      dir={ar ? 'rtl' : 'ltr'}
+      className="relative h-[54dvh] min-h-[360px] w-full overflow-hidden bg-[#1B241A] sm:h-[58dvh] sm:max-h-[640px] [&_.leaflet-control-attribution]:!max-w-[72vw] [&_.leaflet-control-attribution]:!overflow-hidden [&_.leaflet-control-attribution]:!text-ellipsis [&_.leaflet-control-attribution]:!whitespace-nowrap [&_.leaflet-control-attribution]:!bg-black/45 [&_.leaflet-control-attribution]:!px-2 [&_.leaflet-control-attribution]:!py-0.5 [&_.leaflet-control-attribution]:!text-[10px] [&_.leaflet-control-attribution]:!text-white/90"
+    >
       <div ref={mapContainerRef} className="absolute inset-0 z-0" />
 
+      {/* Top: layer switcher (icons) + drawing / GPS actions */}
       <div className="pointer-events-none absolute inset-x-3 top-3 z-[1000] flex flex-wrap items-start justify-between gap-2">
-        <div className="pointer-events-auto flex items-center rounded-xl border border-[#384536]/10 bg-[#FAF7F2]/95 p-1 text-xs shadow-md">
+        <div className="pointer-events-auto flex items-center gap-0.5 rounded-full bg-[#FAF7F2]/95 p-1 shadow-md">
           {(
             [
-              ['satellite', SatelliteIcon, ar ? 'صور جوية' : 'Imagery'],
+              ['satellite', SatelliteIcon, ar ? 'صور أقمار صناعية' : 'Satellite imagery'],
               ['street', LayersIcon, ar ? 'شوارع' : 'Street'],
               ['topo', CompassIcon, ar ? 'تضاريس' : 'Topo'],
             ] as const
@@ -400,24 +449,30 @@ export default function FieldMap({
               type="button"
               onClick={() => handleLayerChange(mode)}
               aria-pressed={mapMode === mode}
-              className={`flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 font-semibold transition active:scale-95 ${
+              aria-label={label}
+              title={label}
+              className={`flex min-h-11 min-w-11 items-center justify-center rounded-full transition active:scale-95 ${
                 mapMode === mode ? 'bg-[#384536] text-white' : 'text-[#576855]'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
+              <Icon className="h-5 w-5" />
             </button>
           ))}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="flex items-center gap-2">
           {!isDrawing ? (
             <button
               type="button"
               onClick={startDrawing}
-              className="min-h-11 rounded-xl bg-[#FAF7F2]/95 px-3 text-xs font-bold text-[#243023] shadow-md transition active:scale-95"
+              aria-label={boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
+              title={boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
+              className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full bg-[#FAF7F2]/95 px-3.5 text-xs font-black text-[#243023] shadow-md transition active:scale-95"
             >
-               {boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
+              <MapIcon className="h-4 w-4" />
+              <span className="hidden min-[420px]:inline">
+                {boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
+              </span>
             </button>
           ) : (
             <>
@@ -425,9 +480,13 @@ export default function FieldMap({
                 type="button"
                 onClick={saveDrawing}
                 disabled={!draftValidation.valid}
-                className="min-h-11 rounded-xl bg-[#2F6E3E] px-3 text-xs font-bold text-white shadow-md transition active:scale-95 disabled:opacity-40"
+                aria-label={ar ? 'حفظ الحدود' : 'Save boundary'}
+                className="pointer-events-auto flex min-h-11 items-center gap-1 rounded-full bg-[#2F6E3E] px-3.5 text-xs font-black text-white shadow-md transition active:scale-95 disabled:opacity-40"
               >
-                ✓ {ar ? `حفظ (${draft.length})` : `Save (${draft.length})`}
+                <CheckIcon className="h-4 w-4" />
+                <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
+                  {draft.length}
+                </span>
               </button>
               <button
                 type="button"
@@ -439,16 +498,33 @@ export default function FieldMap({
                   if (L) drawDraft(L, updated);
                 }}
                 disabled={draft.length === 0}
-                className="min-h-11 rounded-xl bg-[#FAF7F2]/95 px-3 text-xs font-bold text-[#243023] shadow-md transition active:scale-95 disabled:opacity-40"
+                className="pointer-events-auto min-h-11 rounded-full bg-[#FAF7F2]/95 px-3.5 text-xs font-black text-[#243023] shadow-md transition active:scale-95 disabled:opacity-40"
               >
                 {ar ? 'تراجع' : 'Undo'}
               </button>
+              {boundary.length >= 3 && onBoundaryClear && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBoundaryClear();
+                    cancelDrawing();
+                    setNotice(ar ? 'اتحذفت الحدود — النقطة باقية' : 'Boundary deleted — point remains');
+                  }}
+                  aria-label={ar ? 'حذف الحدود' : 'Delete boundary'}
+                  title={ar ? 'حذف الحدود' : 'Delete boundary'}
+                  className={`${iconBtn} text-[#A8382B]`}
+                >
+                  <TrashIcon className="h-5 w-5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={cancelDrawing}
-                className="min-h-11 rounded-xl bg-[#FAF7F2]/95 px-3 text-xs font-bold text-[#243023] shadow-md transition active:scale-95"
+                aria-label={ar ? 'إلغاء' : 'Cancel'}
+                title={ar ? 'إلغاء' : 'Cancel'}
+                className={iconBtn}
               >
-                {ar ? 'إلغاء' : 'Cancel'}
+                <XIcon className="h-5 w-5" />
               </button>
             </>
           )}
@@ -456,38 +532,53 @@ export default function FieldMap({
             type="button"
             onClick={handleLocateMe}
             disabled={isLocating}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl bg-[#FAF7F2]/95 px-3 text-xs font-bold text-[#243023] shadow-md transition active:scale-95 disabled:opacity-60"
+            aria-label={ar ? 'موقعي' : 'My location'}
+            title={ar ? 'موقعي' : 'My location'}
+            className={`${iconBtn} disabled:opacity-60`}
           >
-            <span className={`h-2 w-2 rounded-full ${isLocating ? 'animate-ping bg-amber-500' : 'bg-emerald-500'}`} />
-            {isLocating ? (ar ? 'جارٍ التحديد…' : 'Locating…') : ar ? 'موقعي (نقطة)' : 'GPS point'}
+            <MapPinIcon className={`h-5 w-5 ${isLocating ? 'animate-pulse text-[#B87314]' : ''}`} />
           </button>
         </div>
       </div>
 
-      <div className="pointer-events-none absolute inset-x-3 bottom-7 z-[1000] flex flex-col gap-2">
+      {/* Bottom: notice, field pill (wraps, never truncates), zoom.
+          Attribution is Leaflet's own small control under this row. */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-8 z-[1000] flex flex-col gap-2">
         {(notice || error) && (
           <p
             role={error ? 'alert' : 'status'}
-            className={`pointer-events-auto rounded-xl px-3 py-2 text-xs font-bold leading-relaxed shadow-md ${
+            className={`pointer-events-auto flex items-center gap-2 self-start rounded-full px-3.5 py-2 text-xs font-black shadow-md ${
               error ? 'bg-red-50/95 text-red-800' : 'bg-[#FAF7F2]/95 text-[#243023]'
             }`}
           >
+            {error && <AlertTriangleIcon className="h-4 w-4 shrink-0" />}
             {error || notice}
           </p>
         )}
         <div className="flex items-end justify-between gap-2">
-          <div className="pointer-events-auto min-w-0 max-w-[78%] rounded-xl bg-black/65 px-3 py-2 text-[11px] font-semibold text-white">
-            <span className="block truncate text-xs font-bold">{fieldName}</span>
-            <span className="mt-0.5 block text-white/85">
-              {provenanceLabel} · <span className="font-mono">{lat.toFixed(4)}, {lon.toFixed(4)}</span>
+          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-6.5rem)] rounded-2xl bg-black/60 px-3.5 py-2 text-white sm:max-w-sm">
+            <span className="block break-words text-sm font-black leading-snug">
+              {fieldName}
+            </span>
+            <span className="mt-0.5 block text-[11px] font-bold text-white/85">
+              {provenanceShort}
+              {boundary.length >= 3 && (
+                <>
+                  {' · '}
+                  <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
+                    {boundaryArea.toFixed(2)}
+                  </span>{' '}
+                  {ar ? 'فدان' : 'feddan'}
+                </>
+              )}
             </span>
           </div>
-          <div className="pointer-events-auto flex gap-1">
+          <div className="pointer-events-auto flex shrink-0 gap-1.5">
             <button
               type="button"
               aria-label={ar ? 'تكبير' : 'Zoom in'}
               onClick={() => mapInstanceRef.current?.zoomIn()}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-[#FAF7F2]/95 text-base font-bold shadow-md transition active:scale-90"
+              className={`${iconBtn} text-lg font-black`}
             >
               +
             </button>
@@ -495,15 +586,12 @@ export default function FieldMap({
               type="button"
               aria-label={ar ? 'تصغير' : 'Zoom out'}
               onClick={() => mapInstanceRef.current?.zoomOut()}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-[#FAF7F2]/95 text-base font-bold shadow-md transition active:scale-90"
+              className={`${iconBtn} text-lg font-black`}
             >
               −
             </button>
           </div>
         </div>
-        <p className="pointer-events-auto rounded-lg bg-black/55 px-2.5 py-1.5 text-[10px] font-semibold leading-relaxed text-white/95">
-          {attributionNote}
-        </p>
       </div>
     </div>
   );

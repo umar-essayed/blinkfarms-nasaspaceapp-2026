@@ -2,13 +2,25 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import type { Language } from '@/lib/types';
+import {
+  AlertTriangleIcon,
+  DropletsIcon,
+  LayersIcon,
+  LeafIcon,
+  RefreshIcon,
+  SatelliteIcon,
+  SunIcon,
+  ThermometerIcon,
+} from './Icons';
 
 /**
- * Live numbers for the active field, one row per real source.
+ * Live numbers per source, collapsed by default: one summary row
+ * (icon + «المصادر» + how many answered), fluid icon rows inside.
  * Wired to GET /api/live-data?lat&lon (proxy to the engine bundle).
  * Engine envelope per source: { source, status, data, provenance, error }
  * status: ok | degraded | no_data | unavailable | not_configured.
- * A source with no value shows its honest state — never an invented number.
+ * Source names are descriptive; raw engine ids never reach the UI.
+ * A source with no value shows icon + «غير متاح» — never a fake number.
  */
 
 type SourceStatus = 'ok' | 'degraded' | 'no_data' | 'unavailable' | 'not_configured';
@@ -42,14 +54,25 @@ const ORDER = [
   'earthdata',
 ];
 
+/** Descriptive names only — a word or two, no agency or mission names. */
 const NAMES: Record<string, { ar: string; en: string }> = {
-  open_meteo: { ar: 'الطقس دلوقتي', en: 'Weather now' },
-  nasa_power: { ar: 'طقس ناسا اليومي', en: 'NASA daily weather' },
-  sentinel2: { ar: 'خضرة المحصول — Sentinel-2', en: 'Crop greenness — Sentinel-2' },
-  landsat: { ar: 'خضرة المحصول — Landsat', en: 'Crop greenness — Landsat' },
-  modis_ndvi: { ar: 'خضرة المحصول — MODIS', en: 'Crop greenness — MODIS' },
+  open_meteo: { ar: 'الطقس', en: 'Weather' },
+  nasa_power: { ar: 'طقس تاريخي', en: 'Historical weather' },
+  sentinel2: { ar: 'خضرة المحصول', en: 'Crop greenness' },
+  landsat: { ar: 'خضرة المحصول', en: 'Crop greenness' },
+  modis_ndvi: { ar: 'خضرة المحصول', en: 'Crop greenness' },
   soilgrids: { ar: 'التربة', en: 'Soil' },
-  earthdata: { ar: 'رطوبة التربة بالقمر — SMAP', en: 'Satellite soil moisture — SMAP' },
+  earthdata: { ar: 'رطوبة تربة', en: 'Soil moisture' },
+};
+
+const ICONS: Record<string, React.ReactNode> = {
+  open_meteo: <SunIcon className="h-5 w-5" />,
+  nasa_power: <ThermometerIcon className="h-5 w-5" />,
+  sentinel2: <LeafIcon className="h-5 w-5" />,
+  landsat: <LeafIcon className="h-5 w-5" />,
+  modis_ndvi: <LeafIcon className="h-5 w-5" />,
+  soilgrids: <LayersIcon className="h-5 w-5" />,
+  earthdata: <DropletsIcon className="h-5 w-5" />,
 };
 
 const num = (v: unknown): number | null =>
@@ -67,11 +90,7 @@ function N({ children }: { children: React.ReactNode }) {
   );
 }
 
-/**
- * One headline value per source, or null when the source has none.
- * Arabic labels stay outside the LTR number spans — mixing them inside a
- * dir=ltr string is what scrambled the r3 readings.
- */
+/** One headline value per source, or null when the source has none. */
 function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
   const data = env.data;
   if (!data) return null;
@@ -87,9 +106,9 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
       ) : (
         <>
           <N>{fmt(temp)}°</N>
-          <span className="text-[11px] font-sans font-bold text-[#576855]">
+          <span className="text-[11px] font-bold text-[#7E907C]">
             {' · '}
-            {ar ? 'رطوبة تربة' : 'soil moisture'} <N>{fmt(moisture * 100)}%</N>
+            {ar ? 'رطوبة' : 'moisture'} <N>{fmt(moisture * 100)}%</N>
           </span>
         </>
       );
@@ -108,7 +127,7 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
           <N>
             {fmt(tMax)}° / {fmt(tMin)}°
           </N>
-          <span className="text-[11px] font-sans font-bold text-[#576855]">
+          <span className="text-[11px] font-bold text-[#7E907C]">
             {' · '}
             {ar ? 'مطر' : 'rain'} <N>{fmt(precip, 1)}</N> {ar ? 'مم' : 'mm'}
           </span>
@@ -118,12 +137,12 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
     case 'sentinel2':
     case 'landsat': {
       const ndvi = num(data.ndvi);
-      return ndvi === null ? null : <N>NDVI {fmt(ndvi, 2)}</N>;
+      return ndvi === null ? null : <N>{fmt(ndvi, 2)}</N>;
     }
     case 'modis_ndvi': {
       const latest = (data.latest ?? null) as Record<string, unknown> | null;
       const ndvi = latest ? num(latest.ndvi) : null;
-      return ndvi === null ? null : <N>NDVI {fmt(ndvi, 2)}</N>;
+      return ndvi === null ? null : <N>{fmt(ndvi, 2)}</N>;
     }
     case 'soilgrids': {
       const props = (data.properties ?? {}) as Record<string, Record<string, unknown>>;
@@ -131,9 +150,7 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
       const mean = clay ? num(clay['0-5cm']?.mean) : null;
       return mean === null ? null : (
         <>
-          <span className="text-[11px] font-sans font-bold text-[#576855]">
-            {ar ? 'طين' : 'clay'}{' '}
-          </span>
+          <span className="text-[11px] font-bold text-[#7E907C]">{ar ? 'طين' : 'clay'} </span>
           <N>{fmt(mean)}%</N>
         </>
       );
@@ -143,39 +160,20 @@ function headline(env: SourceEnvelope, ar: boolean): React.ReactNode | null {
   }
 }
 
-function stateText(env: SourceEnvelope, ar: boolean): string {
-  switch (env.status) {
-    case 'not_configured':
-      return ar ? 'غير مهيأ' : 'Not configured';
-    case 'no_data':
-      return ar ? 'لا بيانات هنا' : 'No data here';
-    case 'unavailable':
-      return ar ? 'المصدر مش بيرد' : 'Source not responding';
-    case 'degraded':
-      return ar ? 'بيانات ناقصة' : 'Incomplete data';
-    default:
-      return ar ? 'لا قيمة' : 'No value';
-  }
-}
-
+/** Short data age: «النهاردة» / «منذ ٣ أيام» as digits, or nothing known. */
 function ageText(env: SourceEnvelope, ar: boolean): React.ReactNode {
-  if (env.source === 'soilgrids') return ar ? 'خريطة تربة ثابتة' : 'Static soil map';
+  if (env.source === 'soilgrids') return ar ? 'خريطة ثابتة' : 'Static map';
   const age = env.provenance?.observation_age_days;
-  if (age === null || age === undefined) return ar ? 'بدون تاريخ رصد' : 'No observation date';
-  if (age <= 0) return ar ? 'رصد النهاردة' : 'Observed today';
-  if (age === 1)
-    return ar ? 'رصد من يوم' : (
-      <>
-        Observed <N>1</N> day ago
-      </>
-    );
+  if (age === null || age === undefined) return ar ? 'بدون تاريخ' : 'No date';
+  if (age <= 0) return ar ? 'النهاردة' : 'Today';
+  if (age === 1) return ar ? 'منذ يوم' : '1 day ago';
   return ar ? (
     <>
-      رصد من <N>{age}</N> يوم
+      منذ <N>{age}</N> يوم
     </>
   ) : (
     <>
-      Observed <N>{age}</N> days ago
+      <N>{age}</N> days ago
     </>
   );
 }
@@ -193,27 +191,31 @@ export default function LiveDataList({
   const [state, setState] = useState<BundleState>({ kind: 'loading' });
   const [nonce, setNonce] = useState(0);
 
-  const load = useCallback(async (signal: AbortSignal) => {
-    setState({ kind: 'loading' });
-    try {
-      const res = await fetch(`/api/live-data?lat=${lat}&lon=${lon}`, { signal });
-      const body = await res.json().catch(() => null);
-      if (signal.aborted) return;
-      if (body?.sources && typeof body.sources === 'object') {
-        const sources = ORDER.map((id) => body.sources[id] as SourceEnvelope | undefined)
-          .filter((s): s is SourceEnvelope => Boolean(s));
-        setState(sources.length ? { kind: 'ready', sources } : { kind: 'unavailable' });
-        return;
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      setState({ kind: 'loading' });
+      try {
+        const res = await fetch(`/api/live-data?lat=${lat}&lon=${lon}`, { signal });
+        const body = await res.json().catch(() => null);
+        if (signal.aborted) return;
+        if (body?.sources && typeof body.sources === 'object') {
+          const sources = ORDER.map((id) => body.sources[id] as SourceEnvelope | undefined).filter(
+            (s): s is SourceEnvelope => Boolean(s)
+          );
+          setState(sources.length ? { kind: 'ready', sources } : { kind: 'unavailable' });
+          return;
+        }
+        setState(
+          body?.status === 'not_configured' || res.status === 503
+            ? { kind: 'not_configured' }
+            : { kind: 'unavailable' }
+        );
+      } catch {
+        if (!signal.aborted) setState({ kind: 'unavailable' });
       }
-      setState(
-        body?.status === 'not_configured' || res.status === 503
-          ? { kind: 'not_configured' }
-          : { kind: 'unavailable' }
-      );
-    } catch {
-      if (!signal.aborted) setState({ kind: 'unavailable' });
-    }
-  }, [lat, lon]);
+    },
+    [lat, lon]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -221,106 +223,94 @@ export default function LiveDataList({
     return () => controller.abort();
   }, [load, nonce]);
 
-  const retry = (
-    <button
-      type="button"
-      onClick={() => setNonce((n) => n + 1)}
-      className="mt-3 px-4 py-2 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"
-    >
-      {ar ? 'حاول تاني' : 'Retry'}
-    </button>
+  const okCount =
+    state.kind === 'ready'
+      ? state.sources.filter((s) => headline(s, ar) !== null).length
+      : null;
+
+  const quietRow = (word: string, withRetry: boolean) => (
+    <div className="flex items-center gap-2.5 py-2" role="status">
+      <AlertTriangleIcon className="h-5 w-5 shrink-0 text-[#B87314]" />
+      <span className="flex-1 text-sm font-bold text-[#576855]">{word}</span>
+      {withRetry && (
+        <button
+          type="button"
+          onClick={() => setNonce((n) => n + 1)}
+          aria-label={ar ? 'حاول تاني' : 'Retry'}
+          title={ar ? 'حاول تاني' : 'Retry'}
+          className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[#384536] text-[#FAF7F2] shadow-sm transition active:scale-95"
+        >
+          <RefreshIcon className="h-5 w-5" />
+        </button>
+      )}
+    </div>
   );
 
   return (
-    <section
-      aria-label={ar ? 'أرقام الحقل اللايف' : 'Live field numbers'}
-      className="rounded-3xl bg-white border border-[#384536]/10 p-4 sm:p-5 lg:p-6 shadow-[0_4px_24px_rgba(56,69,54,0.04)] space-y-4 font-sans select-none"
-    >
-      {/* Banner header, same slot as the original bottom-gauges banner */}
-      <div className="flex items-center justify-between gap-2 flex-wrap pb-3 border-b border-[#384536]/8">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-base" aria-hidden="true">🛰️</span>
-          <h2 className="text-sm font-black text-[#243023]">
-            {ar ? 'أرقام الحقل بمصادرها' : 'Field numbers, with sources'}
-          </h2>
-        </div>
-        <span className="text-[10px] font-bold text-[#576855] bg-[#EDE6D9] px-2.5 py-0.5 rounded-full">
-          {ar ? 'كل رقم بمصدره وعمر رصده' : 'Every number sourced and dated'}
-        </span>
-      </div>
+    <section aria-label={ar ? 'المصادر' : 'Sources'} className="w-full font-sans select-none">
+      <details className="group">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-black text-[#243023] [&::-webkit-details-marker]:hidden">
+          <SatelliteIcon className="h-5 w-5 text-[#576855]" />
+          {ar ? 'المصادر' : 'Sources'}
+          <span className="ms-auto text-xs font-bold text-[#7E907C]">
+            {state.kind === 'loading' ? (
+              <RefreshIcon className="h-4 w-4 animate-spin" />
+            ) : okCount !== null ? (
+              <N>
+                {okCount}/{(state as { sources: SourceEnvelope[] }).sources.length}
+              </N>
+            ) : (
+              ar ? 'غير متاح' : 'Unavailable'
+            )}
+          </span>
+        </summary>
 
-      {state.kind === 'loading' && (
-        <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-          {[0, 1, 2].map((i) => (
-            <div
-              key={i}
-              className="bg-[#FAF7F2] p-3.5 rounded-2xl border border-[#384536]/8 h-[76px] animate-pulse"
-            />
-          ))}
-          <p className="text-xs font-bold text-[#576855] sm:col-span-2 lg:col-span-3">
-            {ar ? 'بنقرأ المصادر…' : 'Reading sources…'}
-          </p>
-        </div>
-      )}
+        {state.kind === 'loading' && (
+          <div className="flex items-center gap-2.5 py-2" role="status" aria-busy="true">
+            <RefreshIcon className="h-5 w-5 animate-spin text-[#576855]" />
+            <span className="text-sm font-bold text-[#576855]">
+              {ar ? 'بنقرأ…' : 'Reading…'}
+            </span>
+          </div>
+        )}
 
-      {state.kind === 'not_configured' && (
-        <div role="status">
-          <p className="text-xs font-bold text-[#576855]">
-            {ar
-              ? 'محرك البيانات مش مهيأ على السيرفر — مفيش أرقام تتعرض.'
-              : 'The data engine is not configured on the server — no numbers to show.'}
-          </p>
-          {retry}
-        </div>
-      )}
+        {state.kind === 'not_configured' &&
+          quietRow(ar ? 'غير مهيأ' : 'Not configured', true)}
+        {state.kind === 'unavailable' && quietRow(ar ? 'غير متاح' : 'Unavailable', true)}
 
-      {state.kind === 'unavailable' && (
-        <div role="status">
-          <p className="text-xs font-bold text-[#576855]">
-            {ar ? 'المحرك مش بيرد دلوقتي.' : 'The engine is not responding.'}
-          </p>
-          {retry}
-        </div>
-      )}
-
-      {state.kind === 'ready' && (
-        <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-          {state.sources.map((env) => {
-            const value = headline(env, ar);
-            const name = NAMES[env.source]?.[ar ? 'ar' : 'en'] ?? env.provenance?.source_name ?? env.source;
-            const incomplete = env.status !== 'ok';
-            return (
-              <li
-                key={env.source}
-                className="bg-[#FAF7F2] p-3.5 rounded-2xl border border-[#384536]/8 space-y-1.5 min-w-0 hover:border-[#384536]/20 transition-all"
-              >
-                <div className="flex justify-between items-start gap-2">
-                  <span className="text-xs font-bold text-[#576855] min-w-0">
-                    <bdi>{name}</bdi>
+        {state.kind === 'ready' && (
+          <ul className="divide-y divide-[#384536]/8">
+            {state.sources.map((env) => {
+              const value = headline(env, ar);
+              const name = NAMES[env.source]?.[ar ? 'ar' : 'en'] ?? (ar ? 'مصدر آخر' : 'Other source');
+              return (
+                <li key={env.source} className="flex min-h-[52px] items-center gap-3 py-2">
+                  <span className="shrink-0 text-[#576855]">
+                    {ICONS[env.source] ?? <SatelliteIcon className="h-5 w-5" />}
                   </span>
-                  {value ? (
-                    <span className="font-mono text-[#243023] font-black text-base shrink-0">
-                      {value}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-bold text-[#243023]">{name}</span>
+                    <span className="block text-[11px] font-medium text-[#7E907C]">
+                      {ageText(env, ar)}
+                      {value !== null && env.status !== 'ok'
+                        ? ` · ${ar ? 'ناقصة' : 'incomplete'}`
+                        : ''}
                     </span>
+                  </span>
+                  {value !== null ? (
+                    <span className="shrink-0 text-base font-black text-[#243023]">{value}</span>
                   ) : (
-                    <span className="text-xs font-black text-[#B87314] shrink-0">
-                      {stateText(env, ar)}
+                    <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-[#B87314]">
+                      <AlertTriangleIcon className="h-4 w-4" />
+                      {ar ? 'غير متاح' : 'Unavailable'}
                     </span>
                   )}
-                </div>
-                <p className="text-[10px] text-[#7E907C] font-medium leading-snug">
-                  <span dir="ltr" className="[unicode-bidi:isolate]">
-                    {env.provenance?.source_name ?? env.source}
-                  </span>
-                  {' · '}
-                  {ageText(env, ar)}
-                  {incomplete && value ? ` · ${stateText(env, ar)}` : ''}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </details>
     </section>
   );
 }

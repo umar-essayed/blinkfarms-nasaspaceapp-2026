@@ -8,7 +8,16 @@ import {
   UnifiedFarmVitals,
 } from '@/lib/types';
 import { fmtNum, t } from '@/lib/i18n';
-import ProvenanceBadge from './ProvenanceBadge';
+import { ageLabel, descriptiveSource } from './FarmerMorningVitals';
+import {
+  AlertTriangleIcon,
+  GaugeIcon,
+  InfoIcon,
+  RefreshIcon,
+  SatelliteIcon,
+  SlidersIcon,
+  XIcon,
+} from './Icons';
 
 export type DiagnosticTargetMetric =
   | 'health'
@@ -18,7 +27,7 @@ export type DiagnosticTargetMetric =
   | 'drought'
   | 'rotation';
 
-interface NasaScienceLabModalProps {
+interface ScienceLabModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialTab?: 'diagnostic' | 'satellites' | 'equations' | 'topsis';
@@ -33,10 +42,9 @@ interface NasaScienceLabModalProps {
 type Tab = 'diagnostic' | 'satellites' | 'equations' | 'topsis';
 
 /**
- * Details inspector. It displays only values that were actually returned
- * for this field, each with source/state/date when the contract carries
- * them. Anything else is "unavailable" — no fixed diagnostic, no
- * satellite fleet theatre, no invented rotation winner.
+ * Details inspector behind the dashboard's icon stats. Only values
+ * actually returned for this field, each with descriptive source and
+ * data age; anything else is «غير متاح». No agency names, no theatre.
  */
 export default function NasaScienceLabModal({
   isOpen,
@@ -48,7 +56,7 @@ export default function NasaScienceLabModal({
   telemetry,
   vitals,
   status = telemetry ? 'ready' : 'empty',
-}: NasaScienceLabModalProps) {
+}: ScienceLabModalProps) {
   const d = t(lang);
   const [activeTab, setActiveTab] = useState<Tab>(initialTab);
   const [selectedMetric, setSelectedMetric] =
@@ -83,81 +91,130 @@ export default function NasaScienceLabModal({
   const ready = status === 'ready' && telemetry != null;
   const prov = telemetry?.provenance;
   const obsDate = prov?.nasa_observation_date || telemetry?.currentDate;
+  const source = descriptiveSource(prov?.data_source, ar);
+  const historicalUsed = (prov?.data_source ?? '').toUpperCase().includes('POWER');
 
-  const row = (label: string, value: string) => (
+  const row = (label: string, value: React.ReactNode) => (
     <div
       key={label}
-      className="flex items-baseline justify-between gap-3 py-2 border-b border-[#384536]/10 last:border-0"
+      className="flex items-baseline justify-between gap-3 border-b border-[#384536]/8 py-2 last:border-0"
     >
-      <span className="text-[13px] font-bold text-[#243023]">{label}</span>
-      <span className="[direction:ltr] [unicode-bidi:isolate] tabular-nums text-[13px] font-bold text-[#243023] text-end">{value}</span>
+      <span className="text-[13px] font-bold text-[#576855]">{label}</span>
+      <span className="text-end text-[13px] font-black text-[#243023]">{value}</span>
     </div>
+  );
+
+  const num = (v: string) => (
+    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
+      {v}
+    </span>
   );
 
   const metricRows: Record<DiagnosticTargetMetric, React.ReactNode> = {
     health: ready ? (
       <>
-        {row(d.esi, fmtNum(telemetry.currentESI, lang, 2))}
-        {row(d.deltaEsi, fmtNum(telemetry.deltaESI7d, lang, 2))}
-        {row(d.ndvi, fmtNum(telemetry.currentNDVI, lang, 2))}
+        {row(ar ? 'إجهاد النبات' : 'Plant stress', num(fmtNum(telemetry.currentESI, lang, 2)))}
+        {row(ar ? 'تغير الإجهاد — أسبوع' : 'Stress change — week', num(fmtNum(telemetry.deltaESI7d, lang, 2)))}
+        {row(ar ? 'خضرة المحصول' : 'Crop greenness', num(fmtNum(telemetry.currentNDVI, lang, 2)))}
         {row(
-          d.rootMoisture,
-          `${fmtNum(telemetry.rootZoneMoistureMm, lang, 0)} ${ar ? 'مم' : 'mm'}`
+          ar ? 'رطوبة الجذور' : 'Root moisture',
+          <>
+            {num(fmtNum(telemetry.rootZoneMoistureMm, lang, 0))} {ar ? 'مم' : 'mm'}
+          </>
         )}
       </>
     ) : null,
     drought: ready ? (
       <>
-        {row(ar ? 'حالة التنبيه' : 'Alert state', telemetry.isFlashDroughtAlert ? d.alertActive : d.alertNone)}
-        {row(d.esi, fmtNum(telemetry.currentESI, lang, 2))}
-        {row(d.deltaEsi, fmtNum(telemetry.deltaESI7d, lang, 2))}
         {row(
-          ar ? 'زمن السبق (lead time)' : 'Lead time',
-          ar ? 'غير مثبت ميدانيًا — لا رقم' : 'Not field-validated — no figure'
+          ar ? 'التنبيه' : 'Alert',
+          telemetry.isFlashDroughtAlert ? (ar ? 'نشط' : 'Active') : ar ? 'لا تنبيه' : 'None'
         )}
+        {row(ar ? 'إجهاد النبات' : 'Plant stress', num(fmtNum(telemetry.currentESI, lang, 2)))}
+        {row(ar ? 'تغير الإجهاد — أسبوع' : 'Stress change — week', num(fmtNum(telemetry.deltaESI7d, lang, 2)))}
+        {row(ar ? 'زمن السبق' : 'Lead time', ar ? 'غير مثبت — لا رقم' : 'Not validated — no figure')}
       </>
     ) : null,
     irrigation: ready && vitals ? (
       <>
-        {row(d.irrigationDepth, `${fmtNum(vitals.irrigationPrescription.depthMm, lang, 1)} ${ar ? 'مم' : 'mm'}`)}
-        {row(d.perFeddan, fmtNum(vitals.irrigationPrescription.volumePerFeddanM3, lang, 0))}
         {row(
-          d.totalForField,
-          `${fmtNum(vitals.irrigationPrescription.volumeTotalFieldM3, lang, 0)} ${ar ? 'م³' : 'm³'}`
+          ar ? 'عمق المياه' : 'Water depth',
+          <>
+            {num(fmtNum(vitals.irrigationPrescription.depthMm, lang, 1))} {ar ? 'مم' : 'mm'}
+          </>
+        )}
+        {row(d.perFeddan, num(fmtNum(vitals.irrigationPrescription.volumePerFeddanM3, lang, 0)))}
+        {row(
+          ar ? 'إجمالي الحقل' : 'Field total',
+          <>
+            {num(fmtNum(vitals.irrigationPrescription.volumeTotalFieldM3, lang, 0))}{' '}
+            {ar ? 'م³' : 'm³'}
+          </>
         )}
         {row(
-          ar ? 'موعد الري الأمثل' : 'Optimal timing',
-          ar ? vitals.irrigationPrescription.optimalWindowAr : vitals.irrigationPrescription.optimalWindowEn
+          ar ? 'الموعد الأمثل' : 'Optimal timing',
+          ar ? 'غير محسوب' : 'Not computed'
         )}
       </>
     ) : null,
     spray: ready && vitals ? (
       <>
         {row(
-          d.sprayWindow,
+          ar ? 'الرش' : 'Spray',
           vitals.sprayWindow.isSafeToSpray === null
-            ? d.sprayUnknown
+            ? ar
+              ? 'غير محسوب'
+              : 'Unknown'
             : vitals.sprayWindow.isSafeToSpray
-              ? d.spraySafe
-              : d.sprayUnsafe
+              ? ar
+                ? 'ينفع'
+                : 'OK'
+              : ar
+                ? 'لأ'
+                : 'No'
         )}
-        {row(d.wind, vitals.sprayWindow.windSpeedKmH === null ? d.unavailable : `${fmtNum(vitals.sprayWindow.windSpeedKmH, lang, 0)} ${ar ? 'كم/س' : 'km/h'}`)}
-        {row(d.humidity, vitals.sprayWindow.relativeHumidityPct === null ? d.unavailable : `${fmtNum(vitals.sprayWindow.relativeHumidityPct, lang, 0)}%`)}
-        {row(d.rain, vitals.sprayWindow.rainMm === null ? d.unavailable : `${fmtNum(vitals.sprayWindow.rainMm, lang, 1)} ${ar ? 'مم' : 'mm'}`)}
+        {row(
+          ar ? 'الرياح' : 'Wind',
+          vitals.sprayWindow.windSpeedKmH === null ? (
+            ar ? 'غير متاح' : 'Unavailable'
+          ) : (
+            <>
+              {num(fmtNum(vitals.sprayWindow.windSpeedKmH, lang, 0))} {ar ? 'كم/س' : 'km/h'}
+            </>
+          )
+        )}
+        {row(
+          ar ? 'الرطوبة' : 'Humidity',
+          vitals.sprayWindow.relativeHumidityPct === null
+            ? ar
+              ? 'غير متاح'
+              : 'Unavailable'
+            : num(`${fmtNum(vitals.sprayWindow.relativeHumidityPct, lang, 0)}%`)
+        )}
+        {row(
+          ar ? 'المطر' : 'Rain',
+          vitals.sprayWindow.rainMm === null ? (
+            ar ? 'غير متاح' : 'Unavailable'
+          ) : (
+            <>
+              {num(fmtNum(vitals.sprayWindow.rainMm, lang, 1))} {ar ? 'مم' : 'mm'}
+            </>
+          )
+        )}
       </>
     ) : null,
     temp: ready ? (
       <>
-        {row(d.canopyTemp, `${fmtNum(telemetry.canopyTempC, lang, 1)}°`)}
-        {row(d.airTemp, `${fmtNum(telemetry.airTempC, lang, 1)}°`)}
-        {row(d.tempDiff, `${fmtNum(telemetry.canopyTempAnomalyC, lang, 1)}°`)}
+        {row(ar ? 'حرارة الورق' : 'Canopy temp', num(`${fmtNum(telemetry.canopyTempC, lang, 1)}°`))}
+        {row(ar ? 'حرارة الهواء' : 'Air temp', num(`${fmtNum(telemetry.airTempC, lang, 1)}°`))}
+        {row(ar ? 'الفرق' : 'Difference', num(`${fmtNum(telemetry.canopyTempAnomalyC, lang, 1)}°`))}
       </>
     ) : null,
     rotation: (
-      <p className="text-sm text-[#576855] leading-relaxed py-2">
+      <p className="py-2 text-sm leading-relaxed text-[#576855]">
         {ar
-          ? 'أرقام الدورة تظهر في تبويب الدورة مع مصدرها (محرك أو محاكاة محلية). لا نعرض هنا فائزًا أو ربحًا ثابتًا.'
-          : 'Rotation figures live in the Rotation tab with their source (engine or local simulation). No fixed winner or profit is shown here.'}
+          ? 'أرقام الدورة في تبويب الدورة، بمصدرها.'
+          : 'Rotation figures are in the Rotation tab, with their source.'}
       </p>
     ),
   };
@@ -174,259 +231,203 @@ export default function NasaScienceLabModal({
   const equations = [
     {
       id: 11,
-      name: ar ? 'مؤشر الإجهاد التبخري' : 'Evaporative stress index',
+      name: ar ? 'إجهاد النبات' : 'Plant stress',
       formula: 'ESI = ETa / PET',
-      note: ar
-        ? 'تعريف المؤشر؛ قيمته هنا مخرج نموذج المحرك، مش قياس مباشر.'
-        : 'Definition of the index; its value here is an engine model output, not a direct measurement.',
+      note: ar ? 'تعريف؛ القيمة هنا تقدير نموذج.' : 'Definition; the value here is a model estimate.',
     },
     {
       id: 14,
-      name: ar ? 'تحويل عمق الري لحجم' : 'Irrigation depth to volume',
+      name: ar ? 'عمق الري ← حجم' : 'Depth to volume',
       formula: 'V (m³/feddan) = depth (mm) / 1000 × 4200.83',
-      note: ar
-        ? 'تحويل وحدات فقط (الفدان = ٤٢٠٠٫٨٣ م²).'
-        : 'Unit conversion only (1 feddan = 4200.83 m²).',
+      note: ar ? 'تحويل وحدات فقط.' : 'Unit conversion only.',
     },
     {
       id: 1,
-      name: 'NDVI',
+      name: ar ? 'خضرة المحصول' : 'Crop greenness',
       formula: 'NDVI = (ρNIR − ρRed) / (ρNIR + ρRed)',
       note: ar
-        ? 'تعريف المؤشر. مصدر الانعكاسات غير موثق في عقد البيانات الحالي.'
-        : 'Definition of the index. Reflectance source is not documented in the current data contract.',
+        ? 'تعريف؛ مصدر الانعكاسات غير موثق في العقد الحالي.'
+        : 'Definition; reflectance source undocumented in the current contract.',
     },
     {
       id: 20,
-      name: 'TOPSIS',
+      name: ar ? 'ترتيب الدورة' : 'Rotation ranking',
       formula: 'Ci = Di− / (Di+ + Di−)',
       note: ar
-        ? 'طريقة ترتيب متعددة المعايير؛ نتيجتها تعتمد على أوزان ومدخلات تبويب الدورة.'
-        : 'Multi-criteria ranking method; its result depends on Rotation-tab weights and inputs.',
+        ? 'ترتيب متعدد المعايير؛ يعتمد على أوزان تبويب الدورة.'
+        : 'Multi-criteria ranking; depends on Rotation-tab weights.',
     },
   ];
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: 'diagnostic', label: ar ? '🔍 القيم والسبب' : '🔍 Values & cause' },
-    { id: 'satellites', label: ar ? '🛰️ المصادر وحالتها' : '🛰️ Sources & state' },
-    { id: 'equations', label: `📐 ${d.equations}` },
-    { id: 'topsis', label: ar ? '🔄 الدورة' : '🔄 Rotation' },
+  const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
+    { id: 'diagnostic', label: ar ? 'القيم' : 'Values', icon: <GaugeIcon className="h-4 w-4" /> },
+    { id: 'satellites', label: ar ? 'المصادر' : 'Sources', icon: <SatelliteIcon className="h-4 w-4" /> },
+    { id: 'equations', label: ar ? 'المعادلات' : 'Equations', icon: <SlidersIcon className="h-4 w-4" /> },
+    { id: 'topsis', label: ar ? 'الدورة' : 'Rotation', icon: <RefreshIcon className="h-4 w-4" /> },
   ];
+
+  const sourceRow = (name: string, state: React.ReactNode, ok: boolean) => (
+    <div key={name} className="flex min-h-[52px] items-center gap-3 border-b border-[#384536]/8 py-2 last:border-0">
+      <span className={ok ? 'text-[#2F6E3E]' : 'text-[#B87314]'}>
+        {ok ? <SatelliteIcon className="h-5 w-5" /> : <AlertTriangleIcon className="h-5 w-5" />}
+      </span>
+      <span className="flex-1 text-sm font-bold text-[#243023]">{name}</span>
+      <span className="text-xs font-bold text-[#7E907C]">{state}</span>
+    </div>
+  );
 
   return (
     <div
-      className="fixed inset-0 z-[3000] flex items-center justify-center p-3 sm:p-5 md:p-6 bg-black/40 backdrop-blur-xl animate-fadeIn"
+      className="fixed inset-0 z-[3000] flex items-end justify-center bg-black/40 backdrop-blur-xl animate-fadeIn sm:items-center sm:p-5"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={d.details}
-        className="relative w-full max-w-4xl max-h-[92dvh] flex flex-col rounded-3xl bg-[#FAF7F2] border border-[#384536]/15 shadow-2xl overflow-hidden text-[#243023] font-sans"
+        aria-label={ar ? 'التفاصيل' : 'Details'}
+        className="relative flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[#384536]/15 bg-[#FAF7F2] font-sans text-[#243023] shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#384536]/10 bg-white/80">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="p-2 rounded-2xl bg-[#EDE6D9] text-[#384536] text-base border border-[#384536]/15 shrink-0" aria-hidden="true">
-              🔬
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-black text-[#243023] flex items-center gap-2 flex-wrap">
-                <span>{d.details}</span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#EDE6D9] text-[#384536] font-bold border border-[#384536]/15">
-                  {ar ? 'بالمصدر والحالة' : 'SOURCED'}
-                </span>
-              </h2>
-              <p className="text-[11px] text-[#576855] hidden sm:block">
-                {ar
-                  ? 'كل رقم بمصدره وحالته وتاريخه، أو «غير متاح»'
-                  : 'Every number with its source, state, and date — or “unavailable”'}
-              </p>
-            </div>
-          </div>
+        <div className="flex items-center gap-2.5 px-5 py-3.5">
+          <InfoIcon className="h-5 w-5 text-[#576855]" />
+          <h2 className="flex-1 text-base font-black">{ar ? 'التفاصيل' : 'Details'}</h2>
+          <span className="min-w-0 max-w-[45%] truncate text-xs font-bold text-[#7E907C]">
+            {ready ? (
+              <>
+                {source} · {ageLabel(obsDate, ar)}
+              </>
+            ) : ar ? (
+              'غير متاح'
+            ) : (
+              'Unavailable'
+            )}
+          </span>
           <button
             ref={closeRef}
             type="button"
             onClick={onClose}
             aria-label={ar ? 'إغلاق' : 'Close'}
-            className="shrink-0 w-8 h-8 rounded-full bg-[#EDE6D9] hover:bg-[#E3D9C9] active:scale-95 text-[#576855] hover:text-[#243023] flex items-center justify-center transition-all text-sm font-bold"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[#EDE6D9] text-[#576855] transition active:scale-95"
           >
-            ✕
+            <XIcon className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="px-5 pt-3 pb-2 bg-[#EDE6D9]/50 border-b border-[#384536]/10">
-          <div
-            role="tablist"
-            aria-label={d.details}
-            className="flex p-1 rounded-2xl bg-[#EDE6D9] border border-[#384536]/10 max-w-2xl mx-auto overflow-x-auto no-scrollbar"
-          >
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 shrink-0 px-2 py-1.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap ${
-                  activeTab === tab.id
-                    ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold'
-                    : 'text-[#576855] hover:text-[#243023]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+        <div
+          role="tablist"
+          aria-label={ar ? 'التفاصيل' : 'Details'}
+          className="flex gap-1 overflow-x-auto px-4 pb-3 no-scrollbar"
+        >
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition active:scale-95 ${
+                activeTab === tab.id
+                  ? 'bg-[#384536] text-[#FAF7F2]'
+                  : 'bg-[#EDE6D9] text-[#576855]'
+              }`}
+            >
+              {tab.icon}
+              {tab.label}
+            </button>
+          ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 text-xs sm:text-sm">
+        <div className="flex-1 overflow-y-auto px-5 pb-5 text-sm">
           {activeTab === 'diagnostic' && (
-            <div className="space-y-3">
-              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
-                {(Object.keys(metricLabels) as DiagnosticTargetMetric[]).map(
-                  (key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={selectedMetric === key}
-                      onClick={() => setSelectedMetric(key)}
-                      className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                        selectedMetric === key
-                          ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold'
-                          : 'bg-white text-[#576855] border border-[#384536]/10 hover:text-[#243023]'
-                      }`}
-                    >
-                      {metricLabels[key]}
-                    </button>
-                  )
-                )}
+            <div>
+              <div className="flex gap-1.5 overflow-x-auto pb-2 no-scrollbar">
+                {(Object.keys(metricLabels) as DiagnosticTargetMetric[]).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={selectedMetric === key}
+                    onClick={() => setSelectedMetric(key)}
+                    className={`min-h-11 shrink-0 rounded-full px-3.5 text-xs font-bold transition active:scale-95 ${
+                      selectedMetric === key
+                        ? 'bg-[#384536] text-[#FAF7F2]'
+                        : 'border border-[#384536]/10 bg-white text-[#576855]'
+                    }`}
+                  >
+                    {metricLabels[key]}
+                  </button>
+                ))}
               </div>
 
-              <ProvenanceBadge
-                state={
-                  ready
-                    ? 'ESTIMATED'
-                    : status === 'degraded'
-                      ? 'DEGRADED'
-                      : status === 'not_configured'
-                        ? 'NOT_CONFIGURED'
-                        : 'UNAVAILABLE'
-                }
-                source={prov?.data_source}
-                timestamp={obsDate}
-                lang={lang}
-              />
-
               {ready || selectedMetric === 'rotation' ? (
-                <div className="rounded-2xl bg-white border border-[#384536]/10 px-3.5 py-1.5">
-                  {metricRows[selectedMetric]}
-                </div>
+                <div>{metricRows[selectedMetric]}</div>
               ) : (
-                <p className="rounded-2xl bg-white border border-[#384536]/10 px-3.5 py-3 text-sm text-[#576855] leading-relaxed" role="status">
-                  {status === 'degraded'
-                    ? d.degradedNote
-                    : status === 'not_configured'
-                      ? d.notConfiguredNote
-                      : d.errorNote}
-                </p>
+                <div className="flex items-center gap-2.5 py-3" role="status">
+                  <AlertTriangleIcon className="h-5 w-5 shrink-0 text-[#B87314]" />
+                  <span className="text-sm font-bold text-[#576855]">
+                    {ar ? 'غير متاح' : 'Unavailable'}
+                  </span>
+                </div>
               )}
-              <p className="text-[11px] text-[#576855] leading-relaxed">
-                {d.modelEstimateNote}
-              </p>
+              <details>
+                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-xs font-bold text-[#576855] [&::-webkit-details-marker]:hidden">
+                  <InfoIcon className="h-4 w-4" />
+                  {ar ? 'ملحوظة' : 'Note'}
+                </summary>
+                <p className="pb-2 text-[11px] leading-relaxed text-[#7E907C]">
+                  {ready ? d.modelEstimateNote : status === 'degraded' ? d.degradedNote : status === 'not_configured' ? d.notConfiguredNote : d.errorNote}
+                </p>
+              </details>
             </div>
           )}
 
           {activeTab === 'satellites' && (
-            <div className="space-y-2.5">
-              {[
-                {
-                  name: 'NASA POWER (طقس يومي)',
-                  state: prov?.data_source?.includes('NASA_POWER')
-                    ? ar
-                      ? `مستخدم في هذا الرد${obsDate ? ` — رصد ${obsDate}` : ''}`
-                      : `Used in this response${obsDate ? ` — observed ${obsDate}` : ''}`
-                    : ar
-                      ? 'غير مؤكد في هذا الرد'
-                      : 'Not confirmed in this response',
-                },
-                {
-                  name: 'ECOSTRESS / SMAP / HLS',
-                  state: ar
-                    ? 'غير مهيأة كمصدر رصد مباشر حاليًا — لا أرقام منها'
-                    : 'Not configured as a direct observation source yet — no figures from them',
-                },
-                {
-                  name: ar ? 'محرك الحساب' : 'Calculation engine',
-                  state: ready
-                    ? ar
-                      ? 'رد بقيم محسوبة لهذا الحقل'
-                      : 'Responded with computed values for this field'
-                    : status === 'degraded'
-                      ? d.degradedNote
-                      : d.errorNote,
-                },
-              ].map((src) => (
-                <div key={src.name} className="rounded-2xl bg-white border border-[#384536]/10 px-3.5 py-3">
-                  <div className="text-[13px] font-bold text-[#243023]" dir="auto">
-                    {src.name}
-                  </div>
-                  <p className="text-[12px] text-[#576855] mt-0.5 leading-relaxed">
-                    {src.state}
-                  </p>
-                </div>
-              ))}
-              {prov?.warning && (
-                <p className="rounded-2xl bg-white border border-[#384536]/10 border-[#B87314]/70 bg-[#B87314]/10/60 px-3.5 py-2.5 text-[12px] font-bold text-[#B87314]" role="status">
-                  {prov.warning}
-                </p>
+            <div>
+              {sourceRow(
+                ar ? 'طقس تاريخي' : 'Historical weather',
+                historicalUsed ? ageLabel(obsDate, ar) : ar ? 'غير مؤكد' : 'Not confirmed',
+                historicalUsed
               )}
-              {prov?.nasa_parameters && prov.nasa_parameters.length > 0 && (
-                <p className="text-[11px] text-[#576855] [direction:ltr] [unicode-bidi:isolate] tabular-nums" dir="ltr">
-                  {prov.nasa_parameters.join(' · ')}
+              {sourceRow(
+                ar ? 'رصد قمري مباشر' : 'Direct satellite observation',
+                ar ? 'غير مهيأ' : 'Not configured',
+                false
+              )}
+              {sourceRow(
+                ar ? 'محرك الحساب' : 'Calculation engine',
+                ready ? (ar ? 'ردّ' : 'Responded') : ar ? 'غير متاح' : 'Unavailable',
+                ready
+              )}
+              {prov?.warning && (
+                <p className="flex items-start gap-2 py-3 text-xs font-bold leading-relaxed text-[#B87314]" role="status">
+                  <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                  {/* Server strings are sanitized: agency names never render. */}
+                  {prov.warning.replace(/nasa( power)?|space apps|challenge|ناسا/gi, ar ? 'المصدر' : 'the source')}
                 </p>
               )}
             </div>
           )}
 
           {activeTab === 'equations' && (
-            <div className="space-y-2.5">
+            <div className="divide-y divide-[#384536]/8">
               {equations.map((eq) => (
                 <div
                   key={eq.id}
-                  className={`rounded-2xl bg-white border border-[#384536]/10 px-3.5 py-3 ${
-                    focusEquationId === eq.id ? 'border-[#384536] border-2' : ''
-                  }`}
+                  className={`py-3 ${focusEquationId === eq.id ? 'rounded-xl bg-[#EDE6D9]/60 px-3' : ''}`}
                 >
-                  <div className="text-[13px] font-bold text-[#243023]">{eq.name}</div>
-                  <div className="[direction:ltr] [unicode-bidi:isolate] tabular-nums text-[13px] text-[#384536] font-bold mt-1" dir="ltr">
+                  <div className="text-[13px] font-bold">{eq.name}</div>
+                  <div
+                    dir="ltr"
+                    className="[unicode-bidi:isolate] tabular-nums mt-0.5 text-start text-[13px] font-bold text-[#384536]"
+                  >
                     {eq.formula}
                   </div>
-                  <p className="text-[12px] text-[#576855] mt-1 leading-relaxed">{eq.note}</p>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-[#7E907C]">{eq.note}</p>
                 </div>
               ))}
-              <p className="text-[11px] text-[#576855] leading-relaxed">
-                {ar
-                  ? 'دي تعريفات مرجعية، مش إثبات إن كل مدخلاتها مرصودة فعليًا لحقلك.'
-                  : 'These are reference definitions, not proof that every input was actually observed for your field.'}
-              </p>
             </div>
           )}
 
-          {activeTab === 'topsis' && (
-            <div className="rounded-2xl bg-white border border-[#384536]/10 px-3.5 py-3">{metricRows.rotation}</div>
-          )}
-        </div>
-
-        <div className="px-5 py-3 border-t border-[#384536]/10 bg-white/80 flex items-center justify-between gap-3">
-          <p className="text-[11px] text-[#576855] leading-snug">{d.disclaimer}</p>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 px-4 py-2 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"
-          >
-            {ar ? 'إغلاق' : 'Close'}
-          </button>
+          {activeTab === 'topsis' && <div>{metricRows.rotation}</div>}
         </div>
       </div>
     </div>
