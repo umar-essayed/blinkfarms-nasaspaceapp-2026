@@ -54,12 +54,15 @@ pure-function imports, tolerated and noted here rather than restructured.
 
 ## Error taxonomy
 
-First-party Next routes return `{ success: false, error: <snake_case code>,
-message: <human text> }` (`apiErrorBody` in `lib/server/proxyGuards.ts`).
-The engine returns `{ success: false, error: <code>, detail: <human text or
-field-error list> }`; `detail` keeps its historical shape for existing
-callers. Validation details never echo caller input. Unhandled engine
-errors return `internal_error` with no internals.
+One taxonomy on both sides (r9 integration): `{ success: false,
+error: <snake_case code>, message: <human text> }` from first-party Next
+routes (`apiErrorBody` in `lib/server/proxyGuards.ts`); the engine returns
+the superset `{ success: false, status: "unavailable", error: <code>,
+message, detail: <message or validation field list>,
+errorDetail: { code, message, retryable, details? } }`. `error` is always
+the machine-readable code string; `detail` keeps its historical shape.
+Validation details never echo caller input. Unhandled engine errors return
+`internal_error` with no internals.
 
 Stable codes in use: `invalid_*` (400, per-field), `invalid_params`,
 `invalid_coordinates`, `invalid_json`, `invalid_body`, `payload_too_large`
@@ -71,8 +74,8 @@ Stable codes in use: `invalid_*` (400, per-field), `invalid_params`,
 `*_not_configured` (503), `weather_unavailable` (500). Engine-side codes by
 status: `invalid_request`, `unauthorized`, `forbidden`, `not_found`,
 `conflict`, `validation_failed`, `rate_limited`, `service_unavailable`,
-`internal_error`. Bridge failures are typed `EngineBridgeError` with code
-`engine_timeout | engine_unreachable | engine_http_error` (+ HTTP status).
+`internal_error`. Bridge failures are typed `EngineCallError`/`EngineBridgeError` with stable
+codes (`tool_timeout`, `engine_unreachable`, `engine_unauthorized`, …).
 
 Known exception: `/api/chat` still returns some free-text `error` strings
 (chat slice owns that route; not changed in r9 to avoid cross-slice churn).

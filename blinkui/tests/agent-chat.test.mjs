@@ -548,6 +548,8 @@ test('r9 system prompt: taxonomy, no invented source/promise/action, no banned n
   const en = buildSystemPrompt({ lang: 'en', context: {}, centralMemory: [] });
   assert.match(en, /language layer only/);
   assert.doesNotMatch(en, /NASA|Space Apps|Challenge/i);
+});
+
 test('deterministic: field status shows current crop + planting date from context', async () => {
   const r = await det('حالة الحقل', {
     fieldName: 'حقل أ', areaFeddan: 3, currentCropId: 'wheat', plantingDate: '2026-11-15',

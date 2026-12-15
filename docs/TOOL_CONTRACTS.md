@@ -16,7 +16,7 @@ surface, with the contract each one enforces. Code sources of truth:
 - **Structured errors everywhere.**
   Agent tools: `output.error = {code, message, retryable, details?}` with
   `output.status = "error" | "not_available"`.
-  Engine API: `{success:false, status:"unavailable", error:{code,message,retryable,details?}, detail:<message>}`
+  Engine API: `{success:false, status:"unavailable", error:<code>, message, errorDetail:{code,message,retryable,details?}, detail:<message or field list>}`
   (`detail` kept for legacy clients). Validation is 422, auth 401, locked
   engine 503, oversized body 413, timeout 504, rate limit 429.
 - **Result meta.** Every agent-tool result carries
