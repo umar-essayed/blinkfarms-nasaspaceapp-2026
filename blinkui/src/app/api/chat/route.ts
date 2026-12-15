@@ -3,8 +3,8 @@ import { buildSystemPrompt } from '@/lib/ai/systemPromptBuilder';
 import { AGENT_TOOL_DEFINITIONS, executeAgentTool, ToolInvocationResult } from '@/lib/ai/agentTools';
 import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
 import {
-  appendMessage, createConversation, createConversationIdempotent,
-  getConversation, getField,
+  appendMessage, appendUserTurnIdempotent, createConversation,
+  createConversationIdempotent, getConversation, getField,
 } from '@/lib/server/store';
 import { createSlidingWindowLimiter, parseIdempotencyKey } from '@/lib/server/proxyGuards';
 import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
@@ -249,7 +249,20 @@ export async function POST(request: Request) {
         }
       }
       if (conversationId) {
-        await appendMessage(session.user.id, conversationId, 'user', message);
+        // Turn key (r12): minted per send attempt, reused on retry, so a
+        // lost response cannot store the question twice. The reply itself
+        // is recomputed on retry (declared limit: no stored response).
+        const turnKey = request.headers.get('x-chat-turn-key') || '';
+        if (/^[A-Za-z0-9_-]{8,128}$/.test(turnKey)) {
+          const outcome = await appendUserTurnIdempotent(
+            session.user.id, conversationId, message, turnKey);
+          if (outcome === 'conflict') {
+            return NextResponse.json(
+              { success: false, error: 'idempotency_conflict' }, { status: 409 });
+          }
+        } else {
+          await appendMessage(session.user.id, conversationId, 'user', message);
+        }
       }
     }
     const context = sanitizeContext(body.context);
@@ -302,7 +315,21 @@ export async function POST(request: Request) {
     if (session && conversationId && typeof (responseBody as any)?.reply === 'string') {
       await appendMessage(session.user.id, conversationId, 'assistant', (responseBody as any).reply).catch(() => undefined);
     }
-    return NextResponse.json({ ...responseBody, conversationId }, { status });
+    const clientBody: any = { ...responseBody, conversationId };
+    if (Array.isArray(clientBody.invokedTools)) {
+      clientBody.invokedTools = clientBody.invokedTools.map((t: any) => {
+        const output = t?.output && typeof t.output === 'object' ? { ...t.output } : t?.output;
+        if (output && typeof output === 'object') {
+          delete output.meta;
+          delete output.error;
+          delete output.reason;
+          delete output.status;
+        }
+        const { meta: _meta, ...rest } = t || {};
+        return { ...rest, output };
+      });
+    }
+    return NextResponse.json(clientBody, { status });
   } catch (error: any) {
     console.error('Chat API Error:', error?.message || error);
     return NextResponse.json(

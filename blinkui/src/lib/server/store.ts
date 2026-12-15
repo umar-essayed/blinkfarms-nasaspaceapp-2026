@@ -549,6 +549,45 @@ export async function appendMessage(ownerId: string, conversationId: string,
   });
   return true;
 }
+/**
+ * Append a user turn once per client turn key (r12): a retry after a lost
+ * response reuses the key, so the question is stored once even though the
+ * reply is recomputed. Same key + different text/conversation = conflict
+ * (caller mints a fresh key). Without a key, plain appendMessage.
+ */
+export async function appendUserTurnIdempotent(
+  ownerId: string, conversationId: string, content: string, key: string
+): Promise<'created' | 'replayed' | 'conflict' | 'gone' | 'not_owned'> {
+  const db = await getDb();
+  const owned = await db.query(
+    'SELECT id FROM chat_conversations WHERE id = $1 AND owner_id = $2',
+    [conversationId, ownerId]);
+  if (!owned.length) return 'not_owned';
+  const result = await idempotentCreate<{ id: string }>({
+    ownerId,
+    scope: 'chat.turn.user',
+    key,
+    payload: { conversationId, content: content.slice(0, 20000) },
+    insert: async (query) => {
+      const id = newId();
+      const now = nowIso();
+      await query(
+        `INSERT INTO chat_messages (id, conversation_id, owner_id, role, content, created_at)
+         VALUES ($1, $2, $3, 'user', $4, $5)`,
+        [id, conversationId, ownerId, content.slice(0, 20000), now]);
+      await query(
+        'UPDATE chat_conversations SET updated_at = $1 WHERE id = $2 AND owner_id = $3',
+        [now, conversationId, ownerId]);
+      return { id, value: { id } };
+    },
+    load: async (id) => {
+      const rows = await db.query(
+        'SELECT id FROM chat_messages WHERE id = $1 AND owner_id = $2', [id, ownerId]);
+      return rows.length ? { id } : null;
+    },
+  });
+  return result.outcome === 'field_not_found' ? 'not_owned' : result.outcome;
+}
 /** Rename only the owner's own conversation; foreign id is a no-op false. */
 export async function renameConversation(
   ownerId: string, id: string, title: string

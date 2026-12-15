@@ -74,8 +74,8 @@ function notAvailable(
       meta,
       ...extraOutput,
     },
-    summaryAr: `غير متاح: ${reasonAr}`,
-    summaryEn: `Not available: ${reasonEn}`,
+    summaryAr: /^(غير متاح|تعذر)/.test(reasonAr) ? reasonAr : `غير متاح: ${reasonAr}`,
+    summaryEn: /^(Not available|Unavailable)/.test(reasonEn) ? reasonEn : `Not available: ${reasonEn}`,
     meta,
   };
 }
@@ -95,8 +95,10 @@ function toolError(
     status: 'error',
     input: args,
     output: { status: 'error', error, meta },
-    summaryAr: `تعذر تنفيذ الأداة فعليًا (${error.code}): ${error.message}. لم يتم استبدال النتيجة برقم تقديري.`,
-    summaryEn: `Tool execution failed (${error.code}): ${error.message}. No substitute estimate was generated.`,
+    // Farmer-facing failure: no error codes or internal messages (r12);
+    // the structured code stays in output for logs/contracts only.
+    summaryAr: 'تعذر جلب النتيجة دلوقتي — حاول تاني بعد شوية. مفيش رقم بديل مخترع.',
+    summaryEn: 'Could not fetch the result right now — try again shortly. No substitute number was invented.',
     meta,
   };
 }
@@ -658,14 +660,25 @@ async function executeValidatedTool(
 
       // --------------------------------------------------------------------
       case 'run_topsis_rotation_optimizer': {
-        const labelAr = 'محرك الدورة الزراعية (TOPSIS)';
-        const labelEn = 'Crop Rotation Optimizer (TOPSIS)';
+        const labelAr = 'بدائل الدورة الزراعية';
+        const labelEn = 'Crop rotation options';
         const area = num(ctx.areaFeddan);
-        const fm = ctx.fieldMemory && typeof ctx.fieldMemory === 'object' ? ctx.fieldMemory : null;
-        if (!hasCoords(ctx) || area === null || !fm) {
+        // Known field facts from context are the field memory (r12: account
+        // fields never carried a separate overrides blob, so rotation was
+        // permanently unavailable for them). Overrides merge on top; the
+        // engine labels every assumption it makes from these.
+        const fm: Record<string, any> = {
+          ...(ctx.soilType ? { soilType: ctx.soilType } : {}),
+          ...(ctx.salinityRiskLevel ? { salinityRiskLevel: ctx.salinityRiskLevel } : {}),
+          ...(typeof ctx.hardpanDetected === 'boolean' ? { hardpanDetected: ctx.hardpanDetected } : {}),
+          ...(ctx.previousCrop ? { previousCrop: ctx.previousCrop } : {}),
+          ...(ctx.currentCropId ? { currentCropId: ctx.currentCropId } : {}),
+          ...(ctx.fieldMemory && typeof ctx.fieldMemory === 'object' ? ctx.fieldMemory : {}),
+        };
+        if (!hasCoords(ctx) || area === null) {
           return notAvailable(toolName, a, labelAr, labelEn,
-            'يلزم إحداثيات حقل حقيقية ومساحة وذاكرة حقل محفوظة لتشغيل محرك الدورة؛ بعضها غير متاح حاليًا.',
-            'Rotation engine needs real field coordinates, area, and saved field memory; some are unavailable.');
+            'بدائل الدورة غير متاحة بلا حقل محدد بموقع ومساحة. اختر حقلّك الأول.',
+            'Rotation options are unavailable without a field with a location and area. Pick your field first.');
         }
         const goal = a.primary_goal || 'balanced';
         const priorities = { ...DEFAULT_PRIORITIES };
@@ -706,16 +719,16 @@ async function executeValidatedTool(
             },
             summaryAr:
               num(chosen.totalWaterSavedPercent) === null
-                ? `حسب محرك الدورة (تقدير): ${sequenceAr} — توفير المياه غير متاح في النتيجة.`
+                ? `بدائل الدورة (تقدير): ${sequenceAr} — توفير المياه غير متاح في النتيجة.`
                 : chosen.totalWaterSavedPercent < 0
-                  ? `حسب محرك الدورة (تقدير): ${sequenceAr} — مياه أعلى من خط الأساس ${fmtDisplayNum(Math.abs(chosen.totalWaterSavedPercent))}%.`
-                  : `حسب محرك الدورة (تقدير): ${sequenceAr} — توفير مياه تقديري ${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
+                  ? `بدائل الدورة (تقدير): ${sequenceAr} — مياه أعلى من خط الأساس ${fmtDisplayNum(Math.abs(chosen.totalWaterSavedPercent))}%.`
+                  : `بدائل الدورة (تقدير): ${sequenceAr} — توفير مياه تقديري ${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
             summaryEn:
               num(chosen.totalWaterSavedPercent) === null
-                ? 'Rotation engine estimate: water saving unavailable in the result.'
+                ? 'Rotation options (estimate): water saving unavailable in the result.'
                 : chosen.totalWaterSavedPercent < 0
-                  ? `Rotation engine estimate: ${fmtDisplayNum(Math.abs(chosen.totalWaterSavedPercent))}% more water than baseline.`
-                  : `Rotation engine estimate: water saving ~${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
+                  ? `Rotation options (estimate): ${fmtDisplayNum(Math.abs(chosen.totalWaterSavedPercent))}% more water than baseline.`
+                  : `Rotation options (estimate): water saving ~${fmtDisplayNum(chosen.totalWaterSavedPercent)}%.`,
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -724,8 +737,8 @@ async function executeValidatedTool(
 
       // --------------------------------------------------------------------
       case 'fetch_nasa_drought_telemetry': {
-        const labelAr = 'بيانات الحقل من محرك Python';
-        const labelEn = 'Field Telemetry (Python engine)';
+        const labelAr = 'بيانات الحقل الحية';
+        const labelEn = 'Live field data';
         if (!hasCoords(ctx)) {
           return notAvailable(toolName, a, labelAr, labelEn,
             'لا توجد إحداثيات حقل حقيقية ممررة، فلا يمكن جلب بيانات لهذا الحقل (لن نستخدم موقعًا افتراضيًا).',
@@ -768,15 +781,15 @@ async function executeValidatedTool(
                 ? 'your field measurement is stale and was not applied — uncalibrated model'
                 : 'uncalibrated model (no ground moisture measurement)';
           const rangeAr = depth !== null && range
-            ? ` جرعة اليوم المحسوبة ${fmtDisplayNum(depth)} مم، ومجال حساسية معلن ${fmtDisplayNum(range.low)}–${fmtDisplayNum(range.high)} مم (مش فترة ثقة).`
+            ? ` جرعة ري اليوم المحسوبة **${fmtDisplayNum(depth)} مم** (مجال حساسية معلن ${fmtDisplayNum(range.low)}–${fmtDisplayNum(range.high)} مم، مش فترة ثقة).`
             : depth !== null
               ? ` جرعة اليوم المحسوبة ${fmtDisplayNum(depth)} مم من غير مجال معلن.`
-              : ' جرعة الري غير متاحة من المحرك دلوقتي.';
+              : ' جرعة ري اليوم غير متاحة دلوقتي — سجّل قياس رطوبة من صفحة الحقل عشان تتحسب.';
           const rangeEn = depth !== null && range
-            ? ` Computed dose today ${fmtDisplayNum(depth)} mm, declared sensitivity range ${fmtDisplayNum(range.low)}–${fmtDisplayNum(range.high)} mm (not a confidence interval).`
+            ? ` Computed irrigation dose today **${fmtDisplayNum(depth)} mm** (declared sensitivity range ${fmtDisplayNum(range.low)}–${fmtDisplayNum(range.high)} mm, not a confidence interval).`
             : depth !== null
               ? ` Computed dose today ${fmtDisplayNum(depth)} mm with no declared range.`
-              : ' Irrigation dose is unavailable from the engine right now.';
+              : ' Today\'s irrigation dose is unavailable right now — record a moisture measurement on the field page to compute it.';
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
             output: {
@@ -800,14 +813,14 @@ async function executeValidatedTool(
             },
             summaryAr:
               (mapped.depthWarning
-                ? 'وصلت بيانات الحقل من محرك Python؛ عمق الري تقدير متدهور (أكبر من 100 مم، غالبًا اختلاف بين النماذج) — اتأكد من رطوبة الأرض قبل الري.'
-                : 'وصلت بيانات الحقل من محرك Python.') +
-              rangeAr + ` المعايرة: ${calibAr}. أي قيمة غائبة تعني غير متاح.`,
+                ? 'تنبيه: عمق الري تقدير متدهور (أكبر من 100 مم، غالبًا اختلاف بين النماذج) — اتأكد من رطوبة الأرض قبل الري.'
+                : 'بيانات حقلّك الحية:') +
+              rangeAr + ` المعايرة: ${calibAr}.`,
             summaryEn:
               (mapped.depthWarning
-                ? 'Field data returned by the Python engine; the irrigation depth is a degraded estimate (>100 mm, likely cross-model disagreement) — check soil moisture before irrigating.'
-                : 'Field data returned by the Python engine.') +
-              rangeEn + ` Calibration: ${calibEn}. Missing values mean unavailable.`,
+                ? 'Warning: the irrigation depth is a degraded estimate (>100 mm, likely cross-model disagreement) — check soil moisture before irrigating.'
+                : 'Your live field data:') +
+              rangeEn + ` Calibration: ${calibEn}.`,
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -898,8 +911,8 @@ async function executeValidatedTool(
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
             output: { provenance: 'python_engine', ...res.rationale },
-            summaryAr: `تفسير محرك Python لاختيار ${res.rationale.chosen_crop_name_ar || found.crop.nameAr}.`,
-            summaryEn: `Python engine rationale for ${found.crop.nameEn}.`,
+            summaryAr: `ليه ${res.rationale.chosen_crop_name_ar || found.crop.nameAr}؟ تفسير الاختيار (تقدير):`,
+            summaryEn: `Why ${found.crop.nameEn}? Choice rationale (estimate):`,
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -938,8 +951,8 @@ async function executeValidatedTool(
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
             output: { provenance: 'python_engine_estimate', ...simResult },
-            summaryAr: simResult.summary_ar || 'اكتملت محاكاة ماذا لو في محرك Python (تقدير).',
-            summaryEn: 'What-if simulation completed in the Python engine (estimate).',
+            summaryAr: simResult.summary_ar || 'محاكاة ماذا لو (تقدير):',
+            summaryEn: 'What-if simulation (estimate):',
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -948,8 +961,8 @@ async function executeValidatedTool(
 
       // --------------------------------------------------------------------
       case 'get_smart_irrigation_prescription': {
-        const labelAr = 'حاسبة الري (محرك Python)';
-        const labelEn = 'Irrigation Calculator (Python engine)';
+        const labelAr = 'حاسبة جرعة الري';
+        const labelEn = 'Irrigation dose calculator';
         const thetaFc = num(ctx.thetaFc);
         const thetaCurrent = num(ctx.thetaCurrent);
         const thetaWp = num(ctx.thetaWp);
@@ -962,8 +975,8 @@ async function executeValidatedTool(
         }
         if (thetaFc === null || thetaCurrent === null || thetaWp === null || zrM === null || area === null) {
           return notAvailable(toolName, a, labelAr, labelEn,
-            'لا توجد قياسات رطوبة تربة حقيقية (سعة حقلية/رطوبة حالية/نقطة ذبول/عمق جذور) ممررة، فلا يمكن حساب جرعة ري صادقة.',
-            'No real soil-moisture inputs (field capacity / current moisture / wilting point / root depth) were provided, so no honest irrigation dose can be computed.');
+            'جرعة الري غير متاحة: مفيش قياس رطوبة تربة فعلي لحقلّك. سجّل قياس رطوبة من صفحة الحقل، أو اسأل «حالة العطش والرطوبة» لبيانات حية تقديرية.',
+            'Irrigation dose unavailable: no real soil-moisture measurement for your field. Record a moisture measurement on the field page, or ask about thirst/moisture for live estimated data.');
         }
         try {
           const res = await fetchSmartIrrigationFromPython({
@@ -993,8 +1006,8 @@ async function executeValidatedTool(
                 num(res.prescription.net_depth_mm) ??
                 num(res.prescription.depthMm);
               return d !== null && d > 100
-                ? 'حسب محرك Python جرعة الري من قياسات الرطوبة الممررة، لكن العمق تقدير متدهور (أكبر من 100 مم) — اتأكد من رطوبة الأرض قبل الري.'
-                : 'حسب محرك Python جرعة الري من قياسات الرطوبة الممررة (تقدير).';
+                ? 'جرعة الري من قياسات الرطوبة الممررة، لكن العمق تقدير متدهور (أكبر من 100 مم) — اتأكد من رطوبة الأرض قبل الري.'
+                : 'جرعة الري محسوبة من قياسات الرطوبة الممررة (تقدير).';
             })(),
             summaryEn: (() => {
               const d =
@@ -1003,8 +1016,8 @@ async function executeValidatedTool(
                 num(res.prescription.net_depth_mm) ??
                 num(res.prescription.depthMm);
               return d !== null && d > 100
-                ? 'Python engine computed the dose from the provided moisture inputs, but the depth is a degraded estimate (>100 mm) — check soil moisture before irrigating.'
-                : 'Python engine computed the irrigation dose from the provided moisture inputs (estimate).';
+                ? 'Dose computed from the provided moisture inputs, but the depth is a degraded estimate (>100 mm) — check soil moisture before irrigating.'
+                : 'Irrigation dose computed from the provided moisture inputs (estimate).';
             })(),
           };
         } catch (err) {
@@ -1014,14 +1027,14 @@ async function executeValidatedTool(
 
       // --------------------------------------------------------------------
       case 'compute_field_intelligence_score': {
-        const labelAr = 'مؤشر صحة الحقل (محرك Python)';
-        const labelEn = 'Field Health Score (Python engine)';
+        const labelAr = 'مؤشر صحة الحقل';
+        const labelEn = 'Field health score';
         const required = ['currentNDVI', 'currentESI', 'canopyTempAnomalyC', 'thetaRoot', 'thetaFc', 'thetaWp', 'ecSalinity'] as const;
         const missing = required.filter((k) => num(ctx[k]) === null);
         if (missing.length > 0) {
           return notAvailable(toolName, a, labelAr, labelEn,
-            `قياسات لازمة لحساب الدرجة غير متاحة: ${missing.join('، ')}. لن تُخترع درجة بديلة.`,
-            `Measurements required for the score are unavailable: ${missing.join(', ')}. No substitute score is invented.`);
+            'درجة صحة الحقل غير متاحة: قياسات لازمة ناقصة (خضرة/عطش/حرارة غطاء/رطوبة/ملوحة). لن تُخترع درجة بديلة.',
+            'Field health score unavailable: required measurements are missing (greenness/thirst/canopy heat/moisture/salinity). No substitute score is invented.');
         }
         try {
           const res = await fetchFieldIntelligenceFromPython({
@@ -1043,8 +1056,8 @@ async function executeValidatedTool(
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
             output: { provenance: 'python_engine_estimate', ...res.intelligence },
-            summaryAr: `درجة الحقل من محرك Python: ${fmtDisplayNum(res.intelligence.overall_score)}/100 (تقدير من القياسات الممررة).`,
-            summaryEn: `Field score from Python engine: ${fmtDisplayNum(res.intelligence.overall_score)}/100 (estimate from provided measurements).`,
+            summaryAr: `درجة صحة الحقل: ${fmtDisplayNum(res.intelligence.overall_score)}/100 (تقدير من القياسات الممررة).`,
+            summaryEn: `Field health score: ${fmtDisplayNum(res.intelligence.overall_score)}/100 (estimate from provided measurements).`,
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);
@@ -1053,8 +1066,8 @@ async function executeValidatedTool(
 
       // --------------------------------------------------------------------
       case 'fetch_5year_field_history': {
-        const labelAr = 'تاريخ الحقل (محرك Python)';
-        const labelEn = 'Field History (Python engine)';
+        const labelAr = 'تاريخ الحقل';
+        const labelEn = 'Field history';
         const area = num(ctx.areaFeddan);
         if (!hasCoords(ctx) || area === null) {
           return notAvailable(toolName, a, labelAr, labelEn,
@@ -1072,8 +1085,8 @@ async function executeValidatedTool(
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
             output: { provenance: 'python_engine', ...historyResult },
-            summaryAr: 'وصل تاريخ الحقل من محرك Python كما هو، دون إضافة مواسم أو أحداث مخترعة.',
-            summaryEn: 'Field history returned by the Python engine as-is, with no invented seasons or events.',
+            summaryAr: 'تاريخ الحقل كما هو، دون إضافة مواسم أو أحداث مخترعة.',
+            summaryEn: 'Field history as-is, with no invented seasons or events.',
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);

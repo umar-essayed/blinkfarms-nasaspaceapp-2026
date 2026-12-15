@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cleanVisible } from '@/lib/ai/deterministicChat';
@@ -19,51 +19,14 @@ interface MarkdownMessageProps {
 
 export function AnimatedStreamingMessage({
   content,
-  isLatest = false,
 }: {
   content: string;
   isLatest?: boolean;
 }) {
-  const [displayedLength, setDisplayedLength] = useState(() => (isLatest ? 0 : content.length));
-  const [isDone, setIsDone] = useState(() => !isLatest);
-
-  useEffect(() => {
-    if (!isLatest) {
-      setDisplayedLength(content.length);
-      setIsDone(true);
-      return;
-    }
-
-    setDisplayedLength(0);
-    setIsDone(false);
-
-    let currentIndex = 0;
-    // Step size calculated for smooth, fluid typewriter animation (~1-2 seconds total)
-    const step = Math.max(3, Math.ceil(content.length / 60));
-    const interval = setInterval(() => {
-      currentIndex += step;
-      if (currentIndex >= content.length) {
-        setDisplayedLength(content.length);
-        setIsDone(true);
-        clearInterval(interval);
-      } else {
-        setDisplayedLength(currentIndex);
-      }
-    }, 18);
-
-    return () => clearInterval(interval);
-  }, [content, isLatest]);
-
-  const visibleContent = isDone ? content : content.slice(0, displayedLength);
-
-  return (
-    <div onClick={() => setIsDone(true)} className="cursor-default">
-      <MarkdownMessage content={visibleContent} />
-      {!isDone && (
-        <span className="inline-block w-2 h-3.5 bg-emerald-400 ml-1 rtl:mr-1 animate-pulse align-middle rounded-sm shadow-sm" />
-      )}
-    </div>
-  );
+  // The reply arrives whole (no token streaming), so it renders whole:
+  // the old typewriter added ~1s of fake delay and drip-fed screen
+  // readers partial text (r12).
+  return <MarkdownMessage content={content} />;
 }
 
 /**
@@ -227,11 +190,18 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
                   {children}
                 </pre>
               ),
-              a: ({ children, href }) => (
-                <a href={href} target="_blank" rel="noreferrer" className="font-bold underline break-all">
-                  {children}
-                </a>
-              ),
+              a: ({ children, href }) => {
+                const internal = typeof href === 'string' && href.startsWith('/');
+                return (
+                  <a
+                    href={href}
+                    {...(internal ? {} : { target: '_blank', rel: 'noreferrer' })}
+                    className="font-bold underline underline-offset-4"
+                  >
+                    {children}
+                  </a>
+                );
+              },
               table: ({ children }) => (
                 <div className="my-3 overflow-x-auto rounded-2xl border border-[#384536]/15 bg-[#FAF7F2] shadow-sm not-prose">
                   <table className="w-full text-start text-xs lg:text-sm border-collapse font-sans">

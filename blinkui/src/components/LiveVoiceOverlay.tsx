@@ -60,6 +60,8 @@ export default function LiveVoiceOverlay({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const genRef = useRef(0);
+  const startBtnRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef<Element | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const propsRef = useRef({ farmContext, centralMemory, headers, conversationId, fieldId });
   propsRef.current = { farmContext, centralMemory, headers, conversationId, fieldId };
@@ -195,8 +197,25 @@ export default function LiveVoiceOverlay({
       setAssistantReply('');
       setErrorMessage(null);
       setNotice(null);
+      returnFocusRef.current = document.activeElement;
+      // Keyboard users land on the one primary action (r12).
+      const t = setTimeout(() => startBtnRef.current?.focus(), 50);
+      return () => clearTimeout(t);
+    }
+    if (returnFocusRef.current instanceof HTMLElement) {
+      returnFocusRef.current.focus();
+      returnFocusRef.current = null;
     }
   }, [isOpen]);
+  // Escape closes, like every other dialog (r12: it silently did nothing).
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, close]);
   useEffect(() => () => {
     genRef.current += 1;
     abortRef.current?.abort();
@@ -260,6 +279,7 @@ export default function LiveVoiceOverlay({
 
       <div className="relative flex-1 flex flex-col items-center justify-center w-full max-w-md my-auto min-h-0">
         <button
+          ref={startBtnRef}
           onClick={() => {
             if (listening) voice.stop();
             else if (!busy) startTalking();
@@ -368,16 +388,11 @@ export default function LiveVoiceOverlay({
               {ar ? 'اتكلم' : 'Speak'}
             </button>
           </>
-        ) : (
-          <button
-            onClick={startTalking}
-            disabled={busy}
-            className="px-6 py-3 rounded-full bg-[#384536] hover:bg-[#253024] disabled:opacity-50 text-[#FAF7F2] border border-[#EFDFC8]/20 text-sm font-bold active:scale-95 transition-all flex items-center gap-2"
-          >
-            <MicIcon className="w-4 h-4" />
-            {ar ? 'ابدأ الكلام' : 'Start speaking'}
-          </button>
-        )}
+        ) : transcribing || state === 'processing' ? (
+          <span className="text-sm font-bold text-[#EDE6D9]" role="status">
+            {ar ? 'لحظة…' : 'One moment…'}
+          </span>
+        ) : null}
         <button
           onClick={close}
           aria-label={ar ? 'إنهاء المحادثة الصوتية' : 'End voice chat'}

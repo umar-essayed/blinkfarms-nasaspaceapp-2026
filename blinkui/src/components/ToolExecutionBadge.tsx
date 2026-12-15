@@ -1,8 +1,12 @@
 'use client';
 
+// Tool chip (r12): one quiet line — what ran and whether it worked.
+// Expanding shows human label/value rows in the reply language, never
+// raw JSON, English reason codes, or internal metadata.
+
 import React, { useState } from 'react';
 import { ToolInvocation, Language } from '@/lib/types';
-import { cleanVisible } from '@/lib/ai/deterministicChat';
+import { cleanVisible, humanizeToolDetails } from '@/lib/ai/deterministicChat';
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -24,7 +28,7 @@ interface ToolExecutionBadgeProps {
 
 export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgeProps) {
   const [isExpanded, setIsExpanded] = useState(false);
-
+  const ar = lang === 'ar';
 
   const getToolIcon = (name: string) => {
     const cls = 'h-3.5 w-3.5 shrink-0';
@@ -52,86 +56,66 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
     }
   };
 
-  const label = cleanVisible(lang === 'ar' ? tool.labelAr : tool.labelEn, lang);
-  const rawSummary = lang === 'ar' ? tool.summaryAr : tool.summaryEn;
-  const summary = rawSummary ? cleanVisible(rawSummary, lang) : rawSummary;
-  // Honest status: success / not_available / error are visually distinct and
-  // a failed or unavailable tool never looks like a successful execution.
+  const label = cleanVisible(ar ? tool.labelAr : tool.labelEn, lang);
   const status = (tool as any).status as string | undefined;
   const statusText =
     status === 'success'
-      ? lang === 'ar' ? 'تم' : 'done'
+      ? ar ? 'تم' : 'done'
       : status === 'not_available'
-        ? lang === 'ar' ? 'غير متاح' : 'unavailable'
+        ? ar ? 'غير متاح' : 'unavailable'
         : status === 'error'
-          ? lang === 'ar' ? 'فشل' : 'failed'
+          ? ar ? 'فشل' : 'failed'
           : '';
   const statusClasses =
     status === 'success'
-      ? 'bg-[#2F6E3E]/10 text-[#2F6E3E] border-[#2F6E3E]/30'
+      ? 'text-[#2F6E3E]'
       : status === 'not_available'
-        ? 'bg-[#B87314]/10 text-[#B87314] border-[#B87314]/40'
-        : 'bg-[#A8382B]/10 text-[#A8382B] border-[#A8382B]/40';
+        ? 'text-[#B87314]'
+        : 'text-[#A8382B]';
+  const details = humanizeToolDetails(tool as any, lang);
+  const hasDetails = details.length > 0;
 
   return (
-    <div className="inline-block max-w-full">
-      {/* Clickable Pill Badge */}
+    <span className="inline-block max-w-full align-top">
       <button
         type="button"
-        onClick={() => setIsExpanded(!isExpanded)}
-        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10px] sm:text-[11px] font-bold transition-all border select-none active:scale-95 ${
+        onClick={() => hasDetails && setIsExpanded(!isExpanded)}
+        aria-expanded={hasDetails ? isExpanded : undefined}
+        aria-label={hasDetails
+          ? (ar ? `${label} — ${statusText}. التفاصيل` : `${label} — ${statusText}. Details`)
+          : `${label} — ${statusText}`}
+        className={`inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-full text-[11px] font-bold transition-all select-none active:scale-95 ${
           isExpanded
-            ? 'bg-[#384536] text-[#FAF7F2] border-[#384536] shadow-xs'
-            : 'bg-[#EDE6D9] hover:bg-[#E2D8C6] text-[#384536] border-[#384536]/15'
+            ? 'bg-[#384536] text-[#FAF7F2]'
+            : 'bg-[#EDE6D9]/80 hover:bg-[#E2D8C6] text-[#384536]'
         }`}
-        title={lang === 'ar' ? 'التفاصيل' : 'Details'}
       >
         {getToolIcon(tool.name)}
         <span dir="auto" className="truncate">{label}</span>
         {statusText && (
-          <span className={`inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 rounded-full border font-bold shrink-0 ${statusClasses}`}>
-            {status === 'success' && <CheckIcon className="h-2.5 w-2.5" />}
-            {status === 'error' && <AlertTriangleIcon className="h-2.5 w-2.5" />}
+          <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold shrink-0 ${isExpanded ? 'text-[#EFDFC8]' : statusClasses}`}>
+            {status === 'success' && <CheckIcon className="h-3 w-3" />}
+            {status === 'error' && <AlertTriangleIcon className="h-3 w-3" />}
             {statusText}
           </span>
         )}
-        <span aria-hidden="true" className="text-[9px] opacity-70 ms-0.5">{isExpanded ? '▲' : '▼'}</span>
+        {hasDetails && (
+          <span aria-hidden="true" className="text-[9px] opacity-70">{isExpanded ? '▲' : '▼'}</span>
+        )}
       </button>
 
-      {/* Expandable Parameter & Telemetry Drawer */}
-      {isExpanded && (
-        <div className="mt-1.5 p-3 rounded-2xl bg-[#FAF7F2] border border-[#384536]/15 text-[#243023] text-[11px] space-y-2 animate-fadeIn max-w-full overflow-hidden shadow-xs">
-          {summary && (
-            <p dir="auto" className={`font-semibold leading-snug text-start ${
-              status === 'success' ? 'text-[#2F6E3E]' : status === 'not_available' ? 'text-[#B87314]' : 'text-[#A8382B]'
-            }`}>
-              {summary}
-            </p>
-          )}
-
-          {tool.input && Object.keys(tool.input).length > 0 && (
-            <div className="space-y-1">
-              <span className="font-bold text-[#7E907C] block text-[10px] uppercase">
-                {lang === 'ar' ? 'المدخلات:' : 'Inputs:'}
+      {isExpanded && hasDetails && (
+        <span className="block mt-1.5 px-3 py-2 rounded-2xl bg-[#FAF7F2] text-[#243023] text-[11px] max-w-full">
+          <dl className="space-y-1">
+            {details.map((row) => (
+              <span key={row.label} className="flex items-baseline justify-between gap-3">
+                <dt className="font-semibold text-[#576855]">{row.label}</dt>
+                <dd dir="auto" className="font-bold tabular-nums text-end">{row.value}</dd>
               </span>
-              <pre dir="ltr" className="p-2 rounded-xl bg-white border border-[#384536]/10 text-[10px] font-mono overflow-x-auto text-left text-[#243023]">
-                {cleanVisible(JSON.stringify(tool.input, null, 2), lang, { isolate: false })}
-              </pre>
-            </div>
-          )}
-
-          {tool.output && Object.keys(tool.output).length > 0 && (
-            <div className="space-y-1">
-              <span className="font-bold text-[#7E907C] block text-[10px] uppercase">
-                {lang === 'ar' ? 'المخرجات:' : 'Outputs:'}
-              </span>
-              <pre dir="ltr" className="p-2 rounded-xl bg-white border border-[#384536]/10 text-[10px] font-mono overflow-x-auto text-left text-[#243023]">
-                {cleanVisible(JSON.stringify(tool.output, null, 2), lang, { isolate: false })}
-              </pre>
-            </div>
-          )}
-        </div>
+            ))}
+          </dl>
+        </span>
       )}
-    </div>
+    </span>
   );
 }
