@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { MoistureLayerData, NdviLayerData } from '@/lib/gis';
+import { apiErrorBody } from '@/lib/server/proxyGuards';
 
 export const dynamic = 'force-dynamic';
 
@@ -235,7 +236,10 @@ export async function GET(request: Request) {
     lon < -180 ||
     lon > 180
   ) {
-    return NextResponse.json({ error: 'invalid_params' }, { status: 400 });
+    return NextResponse.json(
+      apiErrorBody('invalid_params', 'layer must be ndvi|moisture and lat/lon must be valid coordinates.'),
+      { status: 400 },
+    );
   }
   const key = `${layer}:${lat.toFixed(4)}:${lon.toFixed(4)}`;
   const hit = cacheGet(key);

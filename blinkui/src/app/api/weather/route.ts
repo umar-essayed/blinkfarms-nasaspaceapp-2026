@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { fetchNasaPowerDaily, validateCoordinates } from '@/lib/nasaPowerAdapter';
+import { apiErrorBody } from '@/lib/server/proxyGuards';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,10 +20,7 @@ export async function GET(request: Request) {
 
   if (latStr === null || lonStr === null || latStr.trim() === '' || lonStr.trim() === '') {
     return NextResponse.json(
-      {
-        success: false,
-        error: 'lat/lon required',
-      },
+      apiErrorBody('invalid_coordinates', 'lat and lon query parameters are required.'),
       { status: 400 }
     );
   }
@@ -33,10 +31,7 @@ export async function GET(request: Request) {
     validateCoordinates(lat, lon);
   } catch (error: any) {
     return NextResponse.json(
-      {
-        success: false,
-        error: error.message || 'Invalid coordinates',
-      },
+      apiErrorBody('invalid_coordinates', error.message || 'Invalid coordinates.'),
       { status: 400 }
     );
   }
@@ -51,10 +46,7 @@ export async function GET(request: Request) {
   } catch (error: any) {
     console.error('Weather API Error:', error);
     return NextResponse.json(
-      {
-        success: false,
-        error: 'Historical weather unavailable',
-      },
+      apiErrorBody('weather_unavailable', 'Historical weather unavailable.'),
       { status: 500 }
     );
   }

@@ -9,6 +9,7 @@
 import { NextResponse } from 'next/server';
 import { fetchTelemetryFromPython } from '@/lib/pythonBridgeClient';
 import type { Language } from '@/lib/types';
+import { apiErrorBody, createRateLimiter, finiteNumberInRange } from '@/lib/server/proxyGuards';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,31 +20,12 @@ const RATE_LIMIT_PER_MINUTE = 120;
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_NAME_LENGTH = 120;
 
-const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
-
-function isRateLimited(request: Request): boolean {
-  const ip =
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    request.headers.get('x-real-ip') ||
-    'unknown';
-  const now = Date.now();
-  const bucket = rateLimitBuckets.get(ip);
-  if (!bucket || bucket.resetAt <= now) {
-    rateLimitBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
-    return false;
-  }
-  bucket.count += 1;
-  return bucket.count > RATE_LIMIT_PER_MINUTE;
-}
+// Shared proxy guards (rate limit / validation / error shape) live in
+// lib/server/proxyGuards — one implementation, per-route limiter instance.
+const isRateLimited = createRateLimiter(RATE_LIMIT_PER_MINUTE);
 
 function badRequest(error: string, message: string) {
-  return NextResponse.json({ success: false, error, message }, { status: 400 });
-}
-
-function finiteNumberInRange(value: unknown, min: number, max: number): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-  if (value < min || value > max) return null;
-  return value;
+  return NextResponse.json(apiErrorBody(error, message), { status: 400 });
 }
 
 function optionalId(value: unknown, fallback: string): string | null {

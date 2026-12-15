@@ -94,7 +94,7 @@ export async function GET(
     url.searchParams.get('item') ?? undefined,
   );
   if (!parsed.ok) {
-    return NextResponse.json({ error: parsed.error }, { status: 400 });
+    return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
   }
   const tile = parsed.tile;
   const cacheKey = `${tile.source}/${tile.z}/${tile.x}/${tile.y}/${tile.item ?? ''}`;
@@ -115,30 +115,30 @@ export async function GET(
     });
   } catch {
     return NextResponse.json(
-      { error: 'tile_upstream_unreachable', source: tile.source },
+      { success: false, error: 'tile_upstream_unreachable', source: tile.source },
       { status: 502 },
     );
   }
   if (!upstream.ok) {
     return NextResponse.json(
-      { error: 'tile_upstream_error', source: tile.source, upstreamStatus: upstream.status },
+      { success: false, error: 'tile_upstream_error', source: tile.source, upstreamStatus: upstream.status },
       { status: 502 },
     );
   }
   const contentType = (upstream.headers.get('content-type') ?? '').split(';')[0].trim();
   if (!ALLOWED_CONTENT_TYPES.includes(contentType)) {
     return NextResponse.json(
-      { error: 'tile_bad_content_type', source: tile.source },
+      { success: false, error: 'tile_bad_content_type', source: tile.source },
       { status: 502 },
     );
   }
   const declaredLength = Number(upstream.headers.get('content-length') ?? '0');
   if (declaredLength > MAX_TILE_BYTES) {
-    return NextResponse.json({ error: 'tile_too_large', source: tile.source }, { status: 502 });
+    return NextResponse.json({ success: false, error: 'tile_too_large', source: tile.source }, { status: 502 });
   }
   const body = await upstream.arrayBuffer().catch(() => null);
   if (!body || body.byteLength === 0 || body.byteLength > MAX_TILE_BYTES) {
-    return NextResponse.json({ error: 'tile_bad_body', source: tile.source }, { status: 502 });
+    return NextResponse.json({ success: false, error: 'tile_bad_body', source: tile.source }, { status: 502 });
   }
   cacheSet(cacheKey, {
     body,

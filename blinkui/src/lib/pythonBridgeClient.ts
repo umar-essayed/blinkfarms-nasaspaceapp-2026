@@ -25,11 +25,56 @@ import {
 
 export type { DecisionCacheMeta };
 
-export const PYTHON_ENGINE_URL =
-  process.env.NEXT_PUBLIC_PYTHON_ENGINE_URL ||
-  process.env.PYTHON_ENGINE_URL ||
-  process.env.ENGINE_API_URL ||
-  'http://127.0.0.1:8000';
+export {
+  resolveEngineBaseUrl,
+  EngineBridgeError,
+  type EngineBridgeErrorCode,
+} from './engineContract';
+import { resolveEngineBaseUrl, EngineBridgeError, bridgeFailure } from './engineContract';
+
+export function engineBaseUrl(): string {
+  return resolveEngineBaseUrl(process.env, typeof window !== 'undefined');
+}
+
+/** Load-time snapshot kept for compatibility; new code calls engineBaseUrl(). */
+export const PYTHON_ENGINE_URL = engineBaseUrl();
+
+/**
+ * Server-side engine call with the full contract every bridge function must
+ * honour: engine base URL from resolveEngineBaseUrl, X-API-Key header (the
+ * engine is locked by default — omitting it made the secondary tools fail
+ * 401/503 against any correctly configured engine), and a bounded timeout
+ * (omitting it let a hung engine hang the caller forever).
+ */
+export async function engineFetchJson(
+  path: string,
+  init: { method?: string; body?: unknown; timeoutMs?: number; label: string },
+): Promise<any> {
+  const timeoutMs = init.timeoutMs ?? 10_000;
+  let res: Response;
+  try {
+    res = await fetch(`${engineBaseUrl()}${path}`, {
+      method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...engineHeaders(),
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    throw bridgeFailure(init.label, err, timeoutMs);
+  }
+  if (!res.ok) {
+    throw new EngineBridgeError(
+      'engine_http_error',
+      `[PythonBridge] Failed to fetch ${init.label}: Engine returned status ${res.status}`,
+      res.status,
+    );
+  }
+  return res.json();
+}
 
 /**
  * Engine auth header, server-side only. ENGINE_API_KEY has no NEXT_PUBLIC_
@@ -147,7 +192,7 @@ export async function checkPythonEngineHealth(timeoutMs: number = 2000): Promise
     const endpoint =
       typeof window !== 'undefined'
         ? '/api/engine-health'
-        : `${PYTHON_ENGINE_URL}/api/v1/health`;
+        : `${engineBaseUrl()}/api/v1/health`;
     const res = await fetch(endpoint, {
       method: 'GET',
       headers: { Accept: 'application/json' },
@@ -209,7 +254,7 @@ export async function fetchTelemetryFromPython(
   };
 
   try {
-    const endpoint = typeof window !== 'undefined' ? '/api/telemetry' : `${PYTHON_ENGINE_URL}/api/v1/telemetry`;
+    const endpoint = typeof window !== 'undefined' ? '/api/telemetry' : `${engineBaseUrl()}/api/v1/telemetry`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -223,18 +268,18 @@ export async function fetchTelemetryFromPython(
     clearTimeout(timer);
 
     if (!res.ok) {
-      throw new Error(`Python Engine returned status ${res.status} (${res.statusText})`);
+      throw new EngineBridgeError(
+        'engine_http_error',
+        `[PythonBridge] Failed to fetch telemetry: Python Engine returned status ${res.status} (${res.statusText})`,
+        res.status,
+      );
     }
 
     const data: PythonTelemetryResponse = await res.json();
     return data;
   } catch (err: any) {
     clearTimeout(timer);
-    throw new Error(
-      `[PythonBridge] Failed to fetch telemetry: ${
-        err.name === 'AbortError' ? 'Request timed out after ' + timeoutMs + 'ms' : err.message
-      }`
-    );
+    throw bridgeFailure('telemetry', err, timeoutMs);
   }
 }
 
@@ -268,7 +313,7 @@ export async function fetchSimulationFromPython(
 
   try {
     const endpoint =
-      typeof window !== 'undefined' ? '/api/simulate' : `${PYTHON_ENGINE_URL}/api/v1/simulate`;
+      typeof window !== 'undefined' ? '/api/simulate' : `${engineBaseUrl()}/api/v1/simulate`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -282,18 +327,18 @@ export async function fetchSimulationFromPython(
     clearTimeout(timer);
 
     if (!res.ok) {
-      throw new Error(`Python Engine returned status ${res.status} (${res.statusText})`);
+      throw new EngineBridgeError(
+        'engine_http_error',
+        `[PythonBridge] Failed to fetch simulation: Python Engine returned status ${res.status} (${res.statusText})`,
+        res.status,
+      );
     }
 
     const data: PythonSimulationResponse = await res.json();
     return data;
   } catch (err: any) {
     clearTimeout(timer);
-    throw new Error(
-      `[PythonBridge] Failed to fetch simulation: ${
-        err.name === 'AbortError' ? 'Request timed out after ' + timeoutMs + 'ms' : err.message
-      }`
-    );
+    throw bridgeFailure('simulation', err, timeoutMs);
   }
 }
 
@@ -310,10 +355,9 @@ export async function fetchWhatIfSimulationFromPython(params: {
   areaFeddan?: number;
   soilType?: string;
 }): Promise<any> {
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/simulate/what-if`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return engineFetchJson('/api/v1/simulate/what-if', {
+    label: 'what-if simulation',
+    body: {
       lat: params.lat,
       lon: params.lon,
       base_crop_id: params.baseCropId || 'wheat',
@@ -322,10 +366,8 @@ export async function fetchWhatIfSimulationFromPython(params: {
       heatwave_c: params.heatwaveC ?? 0.0,
       area_feddan: params.areaFeddan,
       soil_type: params.soilType || 'alluvial_clay',
-    }),
+    },
   });
-  if (!res.ok) throw new Error(`What-if simulation failed: ${res.statusText}`);
-  return res.json();
 }
 
 /**
@@ -340,10 +382,9 @@ export async function fetchSmartIrrigationFromPython(params: {
   irrigationSystem?: string;
   pumpingCostEgpM3?: number;
 }): Promise<any> {
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/irrigation/optimize`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return engineFetchJson('/api/v1/irrigation/optimize', {
+    label: 'irrigation optimization',
+    body: {
       theta_fc: params.thetaFc,
       theta_current: params.thetaCurrent,
       theta_wp: params.thetaWp,
@@ -351,10 +392,8 @@ export async function fetchSmartIrrigationFromPython(params: {
       area_feddan: params.areaFeddan,
       irrigation_system: params.irrigationSystem || 'drip',
       pumping_cost_egp_m3: params.pumpingCostEgpM3,
-    }),
+    },
   });
-  if (!res.ok) throw new Error(`Irrigation optimization failed: ${res.statusText}`);
-  return res.json();
 }
 
 /**
@@ -362,10 +401,9 @@ export async function fetchSmartIrrigationFromPython(params: {
  */
 export async function fetchFieldIntelligenceFromPython(params?: any): Promise<any> {
   const p = params || {};
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/field-intelligence`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return engineFetchJson('/api/v1/field-intelligence', {
+    label: 'field intelligence score',
+    body: {
       ndvi: p.ndvi,
       savi: p.savi,
       fc: p.fc,
@@ -379,10 +417,8 @@ export async function fetchFieldIntelligenceFromPython(params?: any): Promise<an
       soc_g_kg: p.socGKg,
       flash_drought_count_3yr: p.flashDroughtCount,
       mean_temp_anomaly_c: p.tempAnomaly,
-    }),
+    },
   });
-  if (!res.ok) throw new Error(`Field intelligence score failed: ${res.statusText}`);
-  return res.json();
 }
 
 /**
@@ -392,9 +428,9 @@ export async function fetchCropRationaleFromPython(cropId: string, soil?: string
   const q = new URLSearchParams();
   if (soil) q.set('soil', soil);
   if (ec != null) q.set('ec', String(ec));
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/xai/rationale/${cropId}?${q}`);
-  if (!res.ok) throw new Error(`Crop rationale failed: ${res.statusText}`);
-  return res.json();
+  return engineFetchJson(`/api/v1/xai/rationale/${encodeURIComponent(cropId)}?${q}`, {
+    label: 'crop rationale',
+  });
 }
 
 /**
@@ -411,10 +447,11 @@ export async function ingest5YearFieldHistoryFromPython(params: {
   cropCategoryPreference?: string;
   primaryPriority?: string;
 }): Promise<any> {
-  const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/field-memory/ingest-5yr-history`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return engineFetchJson('/api/v1/field-memory/ingest-5yr-history', {
+    label: '5-year field history ingestion',
+    // History-provider path; slower than a pure computation, still bounded.
+    timeoutMs: 20_000,
+    body: {
       field_id: params.fieldId,
       lat: params.lat,
       lon: params.lon,
@@ -424,10 +461,8 @@ export async function ingest5YearFieldHistoryFromPython(params: {
       irrigation_system: params.irrigationSystem || 'drip',
       crop_category_preference: params.cropCategoryPreference || 'all',
       primary_priority: params.primaryPriority || 'water',
-    }),
+    },
   });
-  if (!res.ok) throw new Error(`5-year field history ingestion failed: ${res.statusText}`);
-  return res.json();
 }
 
 // ---------------------------------------------------------------------------
@@ -535,7 +570,7 @@ export async function fetchLiveDecisionFromPython(params: {
       const endpoint =
         typeof window !== 'undefined'
           ? '/api/decision'
-          : `${PYTHON_ENGINE_URL}/api/v1/telemetry/live`;
+          : `${engineBaseUrl()}/api/v1/telemetry/live`;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -557,14 +592,16 @@ export async function fetchLiveDecisionFromPython(params: {
         }),
         signal: controller.signal,
       });
-      if (!res.ok) throw new Error(`Engine returned status ${res.status}`);
+      if (!res.ok) {
+        throw new EngineBridgeError(
+          'engine_http_error',
+          `[PythonBridge] Failed to fetch live decision: Engine returned status ${res.status}`,
+          res.status,
+        );
+      }
       return (await res.json()) as LiveDecisionResponse;
     } catch (err: any) {
-      throw new Error(
-        `[PythonBridge] Failed to fetch live decision: ${
-          err.name === 'AbortError' ? 'Request timed out after ' + timeoutMs + 'ms' : err.message
-        }`
-      );
+      throw bridgeFailure('live decision', err, timeoutMs);
     } finally {
       clearTimeout(timer);
     }

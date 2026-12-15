@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 
 from fastapi import FastAPI, HTTPException, Header, Depends, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -123,9 +124,68 @@ async def rate_limit_middleware(request: Request, call_next):
         while bucket and bucket[0] <= now - 60.0:
             bucket.popleft()
         if len(bucket) >= RATE_LIMIT_PER_MINUTE:
-            return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded; retry later."})
+            return JSONResponse(status_code=429, content={
+                "success": False, "error": "rate_limited",
+                "detail": "Rate limit exceeded; retry later."})
         bucket.append(now)
     return await call_next(request)
+
+
+# --- Error taxonomy (docs/ARCHITECTURE.md) -----------------------------------
+# Every engine error body is {success: false, error: <stable snake_case code>,
+# detail: <human-readable>}. `detail` keeps its historical meaning/shape for
+# existing callers; `error` is the machine-readable code the UI branches on.
+_ERROR_CODE_BY_STATUS = {
+    400: "invalid_request",
+    401: "unauthorized",
+    403: "forbidden",
+    404: "not_found",
+    409: "conflict",
+    422: "validation_failed",
+    429: "rate_limited",
+    503: "service_unavailable",
+}
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "success": False,
+            "error": _ERROR_CODE_BY_STATUS.get(exc.status_code, "engine_error"),
+            "detail": exc.detail,
+        },
+        headers=getattr(exc, "headers", None),
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    # Detail entries are pydantic's field errors (loc/msg/type). Strip the
+    # echoed input value: coordinates/ids a caller sent must not bounce back
+    # into logs or other clients.
+    detail = [
+        {"loc": list(e.get("loc", [])), "msg": e.get("msg", ""), "type": e.get("type", "")}
+        for e in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content={"success": False, "error": "validation_failed", "detail": detail},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    # Never leak internals (paths, SQL, upstream bodies) to callers.
+    return JSONResponse(
+        status_code=500,
+        content={
+            "success": False,
+            "error": "internal_error",
+            "detail": "Internal engine error.",
+        },
+    )
 
 
 def _clean_id(value: Optional[str], kind: str = "field_id") -> Optional[str]:
@@ -252,8 +312,6 @@ def health_check():
             ],
             "not_ingested": ["SMAP", "ECOSTRESS", "HLS (Earthdata token required; metadata search only when configured)", "Sentinel-1 SAR", "GPM IMERG", "SRTM"],
             "live_data_endpoint": "/api/v1/live-data?lat=<lat>&lon=<lon>",
-            "connected": ["NASA POWER daily agroclimatology (gridded, delayed; not real-time, not a field sensor)", "Open-Meteo forecast model (weather/soil-moisture/ET0, keyless; model output, not field sensors)", "ISRIC SoilGrids 2.0 (static 250m soil map, keyless; not a soil lab test)"],
-            "not_ingested": ["SMAP", "ECOSTRESS", "HLS/Sentinel-2/Landsat", "Sentinel-1 SAR", "GPM IMERG", "SRTM"],
         },
         "anonymous_access": ALLOW_ANONYMOUS,
         "server_time_utc": datetime.now(timezone.utc).isoformat(),
