@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { engineBaseUrl, engineHeaders } from '@/lib/pythonBridgeClient';
 import { apiErrorBody, createRateLimiter } from '@/lib/server/proxyGuards';
+import { requireProxySession } from '@/lib/server/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +37,8 @@ export async function GET(request: Request) {
   if (isRateLimited(request)) {
     return structuredError('rate_limited', 'Too many requests — retry in a minute.', 429, true);
   }
+  const gate = await requireProxySession(request, false);
+  if (!gate.ok) return structuredError(gate.error, gate.message, gate.status);
   const { searchParams } = new URL(request.url);
   const latRaw = searchParams.get('lat');
   const lonRaw = searchParams.get('lon');

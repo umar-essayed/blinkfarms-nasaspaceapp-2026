@@ -32,6 +32,38 @@ export function csrfHeaders(): Record<string, string> {
   return match ? { 'x-csrf-token': decodeURIComponent(match[1]) } : {};
 }
 
+// Idempotency keys for creation calls: one key per attempt, where an
+// "attempt" is (scope + exact payload). A double-click or a retry after a
+// lost response reuses the key, so the server replays the first row instead
+// of duplicating it; editing the payload mints a fresh key; success clears
+// it so creating a second identical field later is a genuinely new row.
+const pendingCreateKeys = new Map<string, { fingerprint: string; key: string }>();
+
+function idempotencyHeaders(scope: string, payload: Record<string, unknown>): Record<string, string> {
+  const fingerprint = JSON.stringify(payload);
+  const pending = pendingCreateKeys.get(scope);
+  if (pending && pending.fingerprint === fingerprint) {
+    return { 'Idempotency-Key': pending.key };
+  }
+  const key = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `k-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+  pendingCreateKeys.set(scope, { fingerprint, key });
+  return { 'Idempotency-Key': key };
+}
+
+async function createApi<T>(
+  scope: string, path: string, payload: Record<string, unknown>
+): Promise<{ status: number; data: T }> {
+  const result = await api<T>(path, {
+    method: 'POST',
+    headers: idempotencyHeaders(scope, payload),
+    body: JSON.stringify(payload),
+  });
+  if (result.status >= 200 && result.status < 300) pendingCreateKeys.delete(scope);
+  return result;
+}
+
 async function api<T>(path: string, init: RequestInit = {}): Promise<{ status: number; data: T }> {
   const res = await fetch(path, {
     ...init,
@@ -67,9 +99,8 @@ export const accountApi = {
   /** `field.id` may carry a client-generated id: retrying the same save
    *  returns the same record instead of duplicating the field. */
   createField: (field: Record<string, unknown>) =>
-    api<{ success: boolean; field?: AccountField; error?: string }>('/api/fields', {
-      method: 'POST', body: JSON.stringify(field),
-    }),
+    createApi<{ success: boolean; field?: AccountField; idempotentReplay?: boolean; error?: string }>(
+      'field.create', '/api/fields', field),
   updateField: (id: string, patch: Record<string, unknown>) =>
     api<{ success: boolean; field?: AccountField; error?: string }>(`/api/fields/${id}`, {
       method: 'PATCH', body: JSON.stringify(patch),
@@ -82,9 +113,8 @@ export const accountApi = {
       unlinkedConversations?: number; unlinkedPlans?: number;
     }>(`/api/fields/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createPlan: (plan: Record<string, unknown>) =>
-    api<{ success: boolean; plan?: { id: string } }>('/api/plans', {
-      method: 'POST', body: JSON.stringify(plan),
-    }),
+    createApi<{ success: boolean; plan?: { id: string }; idempotentReplay?: boolean }>(
+      'plan.create', '/api/plans', plan),
   profile: () =>
     api<{ success: boolean; user?: ProfileUser; usage?: ProfileUsage; fields?: ProfileField[]; error?: string }>(
       '/api/profile'),

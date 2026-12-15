@@ -174,6 +174,41 @@ export async function requireSession(request: Request, mutation: boolean): Promi
   return { ok: true, session };
 }
 
+/**
+ * Session gate for the data proxies (decision/telemetry/simulate/live-data/
+ * weather/gis). Every app page that calls them already redirects signed-out
+ * visitors to /login, so requiring the session cookie here closes anonymous
+ * quota burn without changing the guest experience (landing + login call no
+ * proxy). Tiles stay public by decision (see docs/ARCHITECTURE.md).
+ * BLINKFARMS_ALLOW_PUBLIC_PROXIES=1 is the operator's explicit opt-out for a
+ * public demo; it is off by default and never set by the app itself.
+ * POST proxies also get the same-origin check (cookie-authenticated
+ * mutations must not be triggerable cross-site); no CSRF token is required
+ * because these routes mutate nothing and their responses are unreadable
+ * cross-origin — the origin check is defence in depth, declared as such.
+ */
+export type ProxyGuardResult =
+  | { ok: true; session: SessionContext | null }
+  | { ok: false; status: number; error: string; message: string };
+
+export async function requireProxySession(
+  request: Request, mutation: boolean
+): Promise<ProxyGuardResult> {
+  if (process.env.BLINKFARMS_ALLOW_PUBLIC_PROXIES === '1') {
+    return { ok: true, session: await getSession(request).catch(() => null) };
+  }
+  if (mutation && !originAllowed(request)) {
+    return { ok: false, status: 403, error: 'cross_origin_rejected',
+      message: 'Cross-origin requests are not accepted.' };
+  }
+  const session = await getSession(request);
+  if (!session) {
+    return { ok: false, status: 401, error: 'authentication_required',
+      message: 'Sign in required.' };
+  }
+  return { ok: true, session };
+}
+
 // --- DB-backed rate limiting -------------------------------------------------
 export async function rateLimitExceeded(
   kind: string, key: string, limit: number, windowMs: number

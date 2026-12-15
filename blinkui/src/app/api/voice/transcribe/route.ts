@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { transcribeAudio } from '@/lib/ai/voiceTranscription';
 import { sniffAudioType } from '@/lib/voice';
+import { createSlidingWindowLimiter } from '@/lib/server/proxyGuards';
 
 // Server-only key. Never expose to the client. Read per request so setting
 // GROQ_API_KEY in the server environment enables Groq/Whisper without a
@@ -16,28 +17,9 @@ const ALLOWED_AUDIO_TYPES = [
   'audio/x-wav', 'audio/flac', 'audio/m4a', 'audio/x-m4a',
 ];
 
-// Best-effort per-IP rate limit (in-memory; also enforce at the edge in prod).
-const RATE_LIMIT = 10;
-const RATE_WINDOW_MS = 60_000;
-const rateBuckets = new Map<string, number[]>();
-
-function clientIp(request: Request): string {
-  const fwd = request.headers.get('x-forwarded-for');
-  return (fwd ? fwd.split(',')[0].trim() : '') || request.headers.get('x-real-ip') || 'unknown';
-}
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const hits = (rateBuckets.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (hits.length >= RATE_LIMIT) {
-    rateBuckets.set(ip, hits);
-    return true;
-  }
-  hits.push(now);
-  rateBuckets.set(ip, hits);
-  if (rateBuckets.size > 5000) rateBuckets.clear();
-  return false;
-}
+// Best-effort per-IP rate limit (in-memory per process, bounded buckets;
+// also enforce at the edge in prod — see docs/ARCHITECTURE.md).
+const rateLimited = createSlidingWindowLimiter(10, 60_000);
 
 /** Same auth contract as /api/chat (see that route for details). */
 async function checkAuth(request: Request): Promise<{ ok: boolean; status?: number; error?: string }> {
@@ -76,7 +58,7 @@ async function checkAuth(request: Request): Promise<{ ok: boolean; status?: numb
  */
 export async function POST(request: Request) {
   try {
-    if (rateLimited(clientIp(request))) {
+    if (rateLimited(request)) {
       return NextResponse.json(
         { success: false, code: 'rate_limited', error: 'Too many requests — retry in a minute.' },
         { status: 429, headers: { 'Retry-After': '60' } }

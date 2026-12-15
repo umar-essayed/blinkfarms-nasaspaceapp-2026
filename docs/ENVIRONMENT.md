@@ -52,6 +52,8 @@
 | `SUPABASE_URL` / `SUPABASE_KEY` | مسار Google الخادمي | الثاني **نعم** | بديل خادمي في `api/auth/google`؛ راجع ضرورتها بعد إصلاح المصادقة |
 | `NEXT_PUBLIC_NASA_API_KEY` | **لا تستخدمه** | يصبح عامًا | أي مفتاح هنا مكشوف لكل زائر. مفتاح NASA مكانه المحرك فقط |
 | `NASA_API_KEY` (في كود الواجهة) | **لا تعتمد عليه** | — | كود العميل لا يقرأ متغيرات خادمية؛ وجوده مضلل |
+| `BLINKFARMS_ALLOW_PUBLIC_PROXIES` | اختياري، الافتراضي مقفول | لا | `1` يفتح بروكسيات البيانات (decision/telemetry/simulate/live-data/weather/gis) بلا جلسة لديمو عام — قرار مشغّل صريح، لا تضبطه في الإنتاج بلا قصد. البلاطات عامة دائمًا بمعدل على cache-miss |
+| `BLINKFARMS_REQUIRE_AUTH` | اختياري | لا | `1` يفرض توكنًا صالحًا على `/api/chat` و`/api/voice/transcribe` حتى بلا جلسة داخلية |
 
 ## سطح المكتب (desktop_visualizer)
 

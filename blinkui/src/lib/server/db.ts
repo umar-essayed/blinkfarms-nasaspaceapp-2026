@@ -229,6 +229,84 @@ const MIGRATIONS: Array<{ version: number; name: string; statements: (kind: DbKi
       ),
     ],
   },
+  {
+    // Idempotency claims for owner-scoped creation (field/conversation/plan
+    // and the chat route's implicit conversation creation). DB-backed on
+    // purpose: unlike the in-process rate limiters/caches, a claim must hold
+    // across instances and restarts, or a retry landing on another process
+    // would duplicate the row. The client key itself is never stored — only
+    // sha256(scope + key) — and claims expire (24 h, see store.ts).
+    version: 3,
+    name: 'idempotency_keys',
+    statements: (kind) => [
+      createTableSql(
+        kind,
+        'idempotency_keys',
+        [
+          { name: 'owner_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'scope', type: 'text', constraints: 'NOT NULL' },
+          { name: 'key_hash', type: 'text', constraints: 'NOT NULL' },
+          // sha256 of the canonical validated payload: same key + different
+          // payload is a conflict (409), never a silent replay of the first.
+          { name: 'request_hash', type: 'text', constraints: 'NOT NULL' },
+          { name: 'resource_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'created_at', type: 'text', constraints: 'NOT NULL' },
+          { name: 'expires_at', type: 'text', constraints: 'NOT NULL' },
+        ],
+        [
+          'PRIMARY KEY (owner_id, scope, key_hash)',
+          'FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE',
+        ]
+      ),
+      'CREATE INDEX IF NOT EXISTS idx_idempotency_expiry ON idempotency_keys(expires_at)',
+    ],
+  },
+  {
+    // Round-11 integration heal: the units and safety slices each
+    // shipped their table as version 2 on separate branches. Merged
+    // numbering is v2=user_settings, v3=idempotency_keys; a database
+    // that ran the safety branch alone has v2=idempotency_keys and
+    // would skip user_settings forever (runner keys on version).
+    // This ensure-both migration (CREATE TABLE IF NOT EXISTS) heals
+    // every branch database; on a fresh/merged one it is a no-op.
+    version: 4,
+    name: 'r11_ensure_user_settings_and_idempotency_keys',
+    statements: (kind) => [
+      createTableSql(
+        kind,
+        'user_settings',
+        [
+          { name: 'owner_id', type: 'text', constraints: 'PRIMARY KEY' },
+          { name: 'lang', type: 'text' },
+          { name: 'area_unit', type: 'text' },
+          { name: 'tts_autoplay', type: 'int' },
+          { name: 'goal', type: 'text' },
+          { name: 'updated_at', type: 'text', constraints: 'NOT NULL' },
+        ],
+        ['FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE']
+      ),
+      createTableSql(
+        kind,
+        'idempotency_keys',
+        [
+          { name: 'owner_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'scope', type: 'text', constraints: 'NOT NULL' },
+          { name: 'key_hash', type: 'text', constraints: 'NOT NULL' },
+          // sha256 of the canonical validated payload: same key + different
+          // payload is a conflict (409), never a silent replay of the first.
+          { name: 'request_hash', type: 'text', constraints: 'NOT NULL' },
+          { name: 'resource_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'created_at', type: 'text', constraints: 'NOT NULL' },
+          { name: 'expires_at', type: 'text', constraints: 'NOT NULL' },
+        ],
+        [
+          'PRIMARY KEY (owner_id, scope, key_hash)',
+          'FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE',
+        ]
+      ),
+      'CREATE INDEX IF NOT EXISTS idx_idempotency_expiry ON idempotency_keys(expires_at)',
+    ],
+  },
 ];
 
 async function runMigrations(db: Db): Promise<void> {

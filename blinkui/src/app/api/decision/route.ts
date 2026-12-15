@@ -11,6 +11,7 @@ import { fetchLiveDecisionFromPython } from '@/lib/pythonBridgeClient';
 import { parsePlantingDate } from '@/lib/flow';
 import { validateFieldMeasurement } from '@/lib/fieldMeasurement';
 import { apiErrorBody, createRateLimiter, finiteNumberInRange } from '@/lib/server/proxyGuards';
+import { requireProxySession } from '@/lib/server/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,6 +41,10 @@ export async function POST(request: Request) {
       { success: false, error: 'rate_limited', message: 'Too many requests — retry in a minute.' },
       { status: 429 }
     );
+  }
+  const gate = await requireProxySession(request, true);
+  if (!gate.ok) {
+    return NextResponse.json(apiErrorBody(gate.error, gate.message), { status: gate.status });
   }
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > MAX_BODY_BYTES) {

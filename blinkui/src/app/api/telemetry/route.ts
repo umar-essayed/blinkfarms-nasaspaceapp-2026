@@ -10,6 +10,7 @@ import { NextResponse } from 'next/server';
 import { fetchTelemetryFromPython } from '@/lib/pythonBridgeClient';
 import type { Language } from '@/lib/types';
 import { apiErrorBody, createRateLimiter, finiteNumberInRange } from '@/lib/server/proxyGuards';
+import { requireProxySession } from '@/lib/server/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -144,6 +145,10 @@ export async function GET(request: Request) {
       { status: 429 }
     );
   }
+  const gate = await requireProxySession(request, false);
+  if (!gate.ok) {
+    return NextResponse.json(apiErrorBody(gate.error, gate.message), { status: gate.status });
+  }
   const { searchParams } = new URL(request.url);
   const latParam = searchParams.get('lat');
   const lonParam = searchParams.get('lon');
@@ -168,6 +173,10 @@ export async function POST(request: Request) {
       { success: false, error: 'rate_limited', message: 'Too many requests — retry in a minute.' },
       { status: 429 }
     );
+  }
+  const gate = await requireProxySession(request, true);
+  if (!gate.ok) {
+    return NextResponse.json(apiErrorBody(gate.error, gate.message), { status: gate.status });
   }
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > MAX_BODY_BYTES) {

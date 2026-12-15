@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from nasa_client import (
+    bounded_cache_set,
     compute_live_biophysical_atmosphere,
     fetch_nasa_power_live,
     validate_coordinates,
@@ -91,7 +92,10 @@ SOIL_LAYERS = [
 SOILGRIDS_DEPTHS = ["0-5cm", "5-15cm", "15-30cm", "30-60cm"]
 SOILGRIDS_PROPERTIES = ["clay", "sand", "silt", "soc", "phh2o", "bdod", "wv0033", "wv1500"]
 
+# Per-process caches (restart/second instance = cold; never shared —
+# docs/ARCHITECTURE.md). Bounded by count with oldest-first eviction.
 _CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_CACHE_MAX_ENTRIES = 512
 # Failures are cached briefly too: measured 2026-12-15, SoilGrids regularly
 # hangs past 25 s, and without a negative cache every repeat request paid
 # the full timeout again (warm repeat measured 25.15 s). 60 s bounds the
@@ -255,15 +259,18 @@ def _store_result(key: str, result: Dict[str, Any], ttl_sec: float) -> Dict[str,
     result["cache_ttl_sec"] = ttl_sec
     result["stale"] = False
     with _CACHE_LOCK:
-        _CACHE[key] = (time.monotonic(), copy.deepcopy(result))
+        bounded_cache_set(_CACHE, key, (time.monotonic(), copy.deepcopy(result)),
+                          _CACHE_MAX_ENTRIES)
         _FAILURE_CACHE.pop(key, None)
     return result
 
 
 def _store_failure(key: str, error: Exception) -> None:
     with _CACHE_LOCK:
-        _FAILURE_CACHE[key] = (
-            time.monotonic(), f"{type(error).__name__}: {error}")
+        bounded_cache_set(
+            _FAILURE_CACHE, key,
+            (time.monotonic(), f"{type(error).__name__}: {error}"),
+            _CACHE_MAX_ENTRIES)
 
 
 def _now_iso(now: Optional[datetime] = None) -> str:

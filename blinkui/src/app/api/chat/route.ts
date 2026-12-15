@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 import { buildSystemPrompt } from '@/lib/ai/systemPromptBuilder';
 import { AGENT_TOOL_DEFINITIONS, executeAgentTool, ToolInvocationResult } from '@/lib/ai/agentTools';
 import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
-import { appendMessage, createConversation, getConversation, getField } from '@/lib/server/store';
+import {
+  appendMessage, createConversation, createConversationIdempotent,
+  getConversation, getField,
+} from '@/lib/server/store';
+import { createSlidingWindowLimiter, parseIdempotencyKey } from '@/lib/server/proxyGuards';
 import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
 import { deriveChatTitle } from '@/lib/chatTitle';
 import { getSettings } from '@/lib/server/settingsStore';
@@ -19,29 +23,10 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGE_CHARS = 4000;
 const GROQ_TIMEOUT_MS = 25_000;
 
-// Best-effort per-IP rate limit (in-memory; resets per instance — a real
-// deployment should also enforce this at the edge/proxy).
-const RATE_LIMIT = 20;
-const RATE_WINDOW_MS = 60_000;
-const rateBuckets = new Map<string, number[]>();
-
-function clientIp(request: Request): string {
-  const fwd = request.headers.get('x-forwarded-for');
-  return (fwd ? fwd.split(',')[0].trim() : '') || request.headers.get('x-real-ip') || 'unknown';
-}
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const hits = (rateBuckets.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (hits.length >= RATE_LIMIT) {
-    rateBuckets.set(ip, hits);
-    return true;
-  }
-  hits.push(now);
-  rateBuckets.set(ip, hits);
-  if (rateBuckets.size > 5000) rateBuckets.clear();
-  return false;
-}
+// Best-effort per-IP rate limit (in-memory per process, bounded buckets;
+// resets per instance — a real deployment should also enforce this at the
+// edge/proxy; see docs/ARCHITECTURE.md in-process limits).
+const rateLimited = createSlidingWindowLimiter(20, 60_000);
 
 /**
  * Optional-but-real auth: when a Supabase project is configured, a provided
@@ -161,7 +146,7 @@ async function groqChat(modelName: string, messages: any[], withTools: boolean):
 
 export async function POST(request: Request) {
   try {
-    if (rateLimited(clientIp(request))) {
+    if (rateLimited(request)) {
       return NextResponse.json(
         { success: false, error: 'Too many requests — retry in a minute.' },
         { status: 429, headers: { 'Retry-After': '60' } }
@@ -221,19 +206,46 @@ export async function POST(request: Request) {
           typeof body.fieldId === 'string' ? body.fieldId
           : typeof body.context?.fieldId === 'string' ? body.context.fieldId
           : null;
-        const created = await createConversation(session.user.id, {
-          // Same deterministic title the client derives; '' when the first
-          // message is a greeting (the client mirrors the later name).
+        // Same deterministic title the client derives; '' when the first
+        // message is a greeting (the client mirrors the later name).
+        const createInput = {
           title: deriveChatTitle(message) ?? '',
           fieldId: requestedFieldId,
-        });
-        // A fieldId owned by someone else must not silently fork or attach:
-        // same 404 contract as a foreign conversationId.
-        if (requestedFieldId && !created) {
+        };
+        // Idempotency-Key (client mints one per local session's first turn
+        // and reuses it on retry): a retried first turn replays the same
+        // conversation instead of forking a duplicate. This dedupes the
+        // conversation creation only — the turn itself is not replayed, so
+        // a retry after a lost response can still append the user message
+        // twice (declared in docs/ARCHITECTURE.md).
+        const idem = parseIdempotencyKey(request);
+        if (!idem.ok) {
           return NextResponse.json(
-            { success: false, error: 'field_not_found' }, { status: 404 });
+            { success: false, error: idem.error }, { status: 400 });
         }
-        conversationId = created?.id || null;
+        if (idem.key) {
+          const result = await createConversationIdempotent(
+            session.user.id, createInput, idem.key, 'chat.conversation.create');
+          if (result.outcome === 'field_not_found') {
+            return NextResponse.json(
+              { success: false, error: 'field_not_found' }, { status: 404 });
+          }
+          if (result.outcome === 'conflict' || result.outcome === 'gone') {
+            return NextResponse.json(
+              { success: false, error: `idempotency_${result.outcome}` },
+              { status: 409 });
+          }
+          conversationId = result.value.id;
+        } else {
+          const created = await createConversation(session.user.id, createInput);
+          // A fieldId owned by someone else must not silently fork or
+          // attach: same 404 contract as a foreign conversationId.
+          if (requestedFieldId && !created) {
+            return NextResponse.json(
+              { success: false, error: 'field_not_found' }, { status: 404 });
+          }
+          conversationId = created?.id || null;
+        }
       }
       if (conversationId) {
         await appendMessage(session.user.id, conversationId, 'user', message);

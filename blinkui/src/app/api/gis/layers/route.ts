@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { MoistureLayerData, NdviLayerData } from '@/lib/gis';
-import { apiErrorBody } from '@/lib/server/proxyGuards';
+import { apiErrorBody, createRateLimiter } from '@/lib/server/proxyGuards';
+import { requireProxySession } from '@/lib/server/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,8 +34,20 @@ function cacheGet(key: string): unknown | null {
   return hit.body;
 }
 
+const MAX_CACHE_ENTRIES = 200;
 function cacheSet(key: string, body: unknown, ttlSec: number): void {
-  if (cache.size > 200) cache.clear();
+  // Bounded per-process cache: evict expired, then oldest-inserted — never
+  // clear()-all (one burst would cold-start every other point's layer).
+  if (!cache.has(key) && cache.size >= MAX_CACHE_ENTRIES) {
+    const t = Date.now();
+    cache.forEach((v, k) => { if (v.expiresAt <= t) cache.delete(k); });
+    while (cache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+  cache.delete(key);
   cache.set(key, { expiresAt: Date.now() + ttlSec * 1000, body });
 }
 
@@ -222,7 +235,30 @@ async function moistureLayer(lat: number, lon: number): Promise<MoistureLayerDat
   };
 }
 
+const isRateLimited = createRateLimiter(60);
+
 export async function GET(request: Request) {
+  if (isRateLimited(request)) {
+    return NextResponse.json(
+      {
+        ...apiErrorBody('rate_limited', 'Too many requests — retry in a minute.'),
+        status: 'unavailable',
+        errorDetail: { code: 'rate_limited', message: 'Too many requests — retry in a minute.', retryable: true },
+      },
+      { status: 429 },
+    );
+  }
+  const gate = await requireProxySession(request, false);
+  if (!gate.ok) {
+    return NextResponse.json(
+      {
+        ...apiErrorBody(gate.error, gate.message),
+        status: 'unavailable',
+        errorDetail: { code: gate.error, message: gate.message, retryable: false },
+      },
+      { status: gate.status },
+    );
+  }
   const { searchParams } = new URL(request.url);
   const layer = searchParams.get('layer');
   const latRaw = searchParams.get('lat');

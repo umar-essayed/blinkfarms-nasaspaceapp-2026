@@ -11,6 +11,7 @@ import { fetchSimulationFromPython } from '@/lib/pythonBridgeClient';
 import { deriveFieldMemoryFromCoords, DEFAULT_PRIORITIES } from '@/lib/fieldPresets';
 import type { FieldMemoryState, Language, UserPriorities } from '@/lib/types';
 import { apiErrorBody, createRateLimiter, finiteNumberInRange } from '@/lib/server/proxyGuards';
+import { requireProxySession } from '@/lib/server/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -48,6 +49,10 @@ export async function POST(request: Request) {
     );
   }
 
+  const gate = await requireProxySession(request, true);
+  if (!gate.ok) {
+    return NextResponse.json(apiErrorBody(gate.error, gate.message), { status: gate.status });
+  }
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > MAX_BODY_BYTES) {
     return NextResponse.json(

@@ -20,7 +20,9 @@
     "test:r11": "tsc src/lib/sourceNames.ts src/lib/tileCache.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/economics-sources-perf-r11.test.mjs",
     "test:e2e-units": "node scripts/e2e-units-settings.mjs",
     "test:fields": "tsc src/lib/fieldSync.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --strict && node --test tests/field-sync.test.mjs",
-    "test:e2e-fields-r11": "node scripts/e2e-fields-r11.mjs"
+    "test:e2e-fields-r11": "node scripts/e2e-fields-r11.mjs",
+    "test:safety": "tsc src/lib/decisionCache.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/idempotency-proxy.test.mjs",
+    "test:e2e-idempotency": "node scripts/e2e-idempotency-proxy.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
