@@ -624,7 +624,7 @@ test('r10 field status sparse: unavailable grouped in short lines', async () => 
   const r = await det('حالة الحقل', { fieldName: 'حقل أ', areaFeddan: 3 });
   assert.ok(r.reply.includes('3'));
   const tail = r.reply.split('غير متاح:')[1] || '';
-  const groupLines = tail.split('\n').filter((l) => l.startsWith('•'));
+  const groupLines = tail.split('\n').filter((l) => l.startsWith('- '));
   assert.ok(groupLines.length >= 4 && groupLines.length <= 10, `group lines: ${groupLines.length}`);
   for (const label of ['المحصول الحالي', 'تاريخ الزراعة', 'نوع التربة', 'نظام الري', 'NDVI']) {
     assert.ok(tail.includes(label), `missing unavailable ${label}`);

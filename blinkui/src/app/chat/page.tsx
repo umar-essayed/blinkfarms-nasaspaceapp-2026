@@ -121,10 +121,12 @@ function syncServerTitle(owner: string | null, localId: string, title: string) {
 }
 // Western digits in both languages (ar-EG alone renders ١٢٣).
 function stampTime(lang: Language): string {
-  return new Date().toLocaleTimeString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const d = new Date();
+  const h24 = d.getHours();
+  const h = String(h24 % 12 || 12).padStart(2, '0');
+  const m = String(d.getMinutes()).padStart(2, '0');
+  const suffix = lang === 'ar' ? (h24 < 12 ? 'ص' : 'م') : h24 < 12 ? 'AM' : 'PM';
+  return `${h}:${m} ${suffix}`;
 }
 
 interface FieldOption {
@@ -494,6 +496,35 @@ export default function DedicatedChatPage() {
           });
         } else if (match) {
           setField(match.snapshot);
+        } else if (device.snapshot.source === 'none' && options.length) {
+          // No device field: adopt the first account field so the chat
+          // context is real instead of silently empty while the switcher
+          // shows a field (round 10 screenshot proof: حالة الحقل said
+          // "no data" for an account field with crop + planting date).
+          // Only sessions without user messages rebind; a contextless
+          // conversation with history is never re-attributed to a field.
+          const first = options[0].snapshot;
+          setField(first);
+          setSessions((prev) => {
+            const existing = sessionForField(prev, first.key);
+            const next = prev.map((x) =>
+              x.fieldKey === device.snapshot.key &&
+              !x.messages.some((m) => m.sender === 'user')
+                ? { ...x, fieldKey: first.key, field: first }
+                : x
+            );
+            const rebound = sessionForField(next, first.key);
+            if (existing || rebound) {
+              setActiveSessionId((existing || rebound)!.id);
+              persistSessions(next);
+              return next;
+            }
+            const fresh = makeSession(first, effectiveLang);
+            setActiveSessionId(fresh.id);
+            const withFresh = [fresh, ...next];
+            persistSessions(withFresh);
+            return withFresh;
+          });
         }
       })
       .catch(() => setFieldsError(true));

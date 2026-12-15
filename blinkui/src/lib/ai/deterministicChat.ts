@@ -394,15 +394,19 @@ export function fieldFacts(
     const inGroup = entries.filter((e) => e.group === gi);
     const shown = inGroup.filter((e) => e.value !== null);
     if (shown.length) {
-      available.push(`**${ar ? gAr : gEn}**`);
-      for (const e of shown) available.push(`• ${e.label}: **${e.value}**`);
+      // Markdown list items + blank line after the group header: single
+      // newlines collapse in the chat renderer, so '•' lines became one
+      // dense paragraph in the UI (round 10 screenshot proof).
+      if (available.length) available.push('');
+      available.push(`**${ar ? gAr : gEn}**`, '');
+      for (const e of shown) available.push(`- ${e.label}: **${e.value}**`);
     }
     const missing = inGroup.filter((e) => e.value === null).map((e) => e.label);
     // Two labels per short line max — never one dense unavailable line.
     for (let i = 0; i < missing.length; i += 2) {
       const pair = missing.slice(i, i + 2).join(ar ? '، ' : ', ');
       unavailableByGroup.push(
-        i === 0 ? `• ${ar ? gAr : gEn}: ${pair}` : `• ${pair}`
+        i === 0 ? `- ${ar ? gAr : gEn}: ${pair}` : `- ${pair}`
       );
     }
   });
@@ -892,13 +896,13 @@ export async function deterministicReply(opts: {
       case 'field_status': {
         const { available, unavailableByGroup } = fieldFacts(ctx, lang);
         const parts = [ar ? 'بيانات الحقل:' : 'Field data:'];
-        parts.push(available.length ? available.join('\n') : ar ? '• لا بيانات بعد.' : '• No data yet.');
+        parts.push(available.length ? available.join('\n') : ar ? '- لا بيانات بعد.' : '- No data yet.');
         if (unavailableByGroup.length) {
           parts.push(
             [ar ? 'غير متاح:' : 'Unavailable:', ...unavailableByGroup].join('\n')
           );
         }
-        sections.push(parts.join('\n'));
+        sections.push(parts.join('\n\n'));
         break;
       }
       case 'soil': {
