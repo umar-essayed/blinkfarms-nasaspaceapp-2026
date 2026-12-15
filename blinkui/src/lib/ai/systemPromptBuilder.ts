@@ -1,4 +1,5 @@
-import { cleanVisible } from './deterministicChat';
+import { cleanVisible, contextAreaUnit } from './deterministicChat';
+import { areaUnitLabel, formatArea } from '../units';
 
 interface SystemPromptOptions {
   // Structurally the app's Language ('ar' | 'en'); kept local so this pure
@@ -67,8 +68,14 @@ export function buildSystemPrompt({ lang, context, centralMemory = [] }: SystemP
   const push = (labelAr: string, labelEn: string, value: string | null) =>
     facts.push(`* ${ar ? labelAr : labelEn}: ${value ?? unavailable}`);
 
+  const unit = contextAreaUnit(ctx);
+  const unitLabel = areaUnitLabel(unit, ar);
   push('اسم الحقل', 'Field name', fieldName);
-  push('المساحة (فدان)', 'Area (feddans)', areaFeddan !== null ? String(areaFeddan) : null);
+  push(
+    `المساحة (${unitLabel})`,
+    `Area (${unitLabel})`,
+    areaFeddan !== null ? formatArea(areaFeddan, unit, ar) : null
+  );
   push(
     'إحداثيات الحقل',
     'Field coordinates',
@@ -104,6 +111,7 @@ export function buildSystemPrompt({ lang, context, centralMemory = [] }: SystemP
 - لو الرد الموثق بيطلب تأكيد قبل فعل مؤثر، احتفظ بطلب التأكيد وبخيار الإلغاء كما هما، ولا تعتبر الفعل تم. لو المستخدم لغى، أكّد الإلغاء فقط ولا تنفذ شيئًا.
 - لو السؤال غامض أو ناقص محصول/موضوع، اسأل سؤال توضيح واحد قصير بدل التخمين. لو فيه أكثر من طلب، جاوب كل طلب في سطر/قسم منفصل بنفس ترتيب الرد الموثق. في المتابعات («والتسميد؟») اربط بالمحصول/الموضوع السابق من المحادثة.
 - سؤال ري يفضل سؤال ري حتى لو فيه «امتى/ميعاد»؛ لا تحوّله لميعاد زراعة. ميعاد الزراعة لا يُذكر إلا لو الرد الموثق ذكره.
+- وحدة المساحة المختارة: ${unitLabel}. كل أرقام المساحة ولكل-${unitLabel} في الرد الموثق محسوبة بها أصلًا؛ انقلها كما هي ولا تحوّل بين الوحدات بنفسك أبدًا.
 - ممنوع وسوم [WIDGET:...]. الأرقام تُكتب نصًا مع وصفها (قياس/نموذج/تقدير/غير متاح).`;
 
   const rulesEn = `Your role and honesty rules (mandatory):
@@ -117,6 +125,7 @@ export function buildSystemPrompt({ lang, context, centralMemory = [] }: SystemP
 - If the grounded reply asks for confirmation before an effectful action, keep the confirmation ask and the cancel option exactly; do not treat the action as done. If the user cancelled, only acknowledge the cancellation.
 - If the question is ambiguous or missing a crop/topic, ask one short clarification instead of guessing. With multiple requests, answer each in its own line/section in the grounded reply's order. In follow-ups ("and fertilization?"), link to the previous crop/topic from the conversation.
 - An irrigation question stays an irrigation question even with "when"; never turn it into a planting date. Mention a planting window only if the grounded reply does.
+- Chosen area unit: ${unitLabel}. Area and per-${unitLabel} numbers in the grounded reply are already in it; copy them as-is and never convert between units yourself.
 - No [WIDGET:...] tags. Write numbers as text with their label (measured/model/estimate/unavailable).`;
 
   const memoryRulesAr = `الذاكرة:

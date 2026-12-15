@@ -17,6 +17,7 @@
 // ==============================================================================
 
 import { FEDDAN_M2, calculatePolygonAreaSquareMeters, type LatLon } from './fieldPresets';
+import { formatArea as formatAreaUnit, type AreaUnit } from './units';
 
 export type TileSourceId =
   | 'imagery'
@@ -380,15 +381,11 @@ export function formatDistanceM(m: number, ar: boolean): string {
   return `${(m / 1000).toFixed(2)} ${ar ? 'كم' : 'km'}`;
 }
 
-/** "12.34 فدان · 51,872 م²" — feddan first, square metres always beside it. */
-export function formatArea(ring: readonly LatLon[], ar: boolean): string {
+/** Ring area in the chosen display unit (lib/units is the one formatter). */
+export function formatArea(ring: readonly LatLon[], ar: boolean, unit: AreaUnit = 'feddan'): string {
   const m2 = calculatePolygonAreaSquareMeters(ring);
   if (!(m2 > 0)) return '—';
-  const feddan = m2 / FEDDAN_M2;
-  const m2Text = Math.round(m2).toLocaleString('en-US');
-  return ar
-    ? `${feddan.toFixed(2)} فدان · ${m2Text} م²`
-    : `${feddan.toFixed(2)} feddan · ${m2Text} m²`;
+  return formatAreaUnit(m2 / FEDDAN_M2, unit, ar) ?? '—';
 }
 
 export function formatCoords(lat: number, lon: number): string {
@@ -655,8 +652,8 @@ export const CONCEPTS: Record<ConceptId, Concept> = {
     nameEn: 'Feddan',
     unitAr: '4200.83 م²',
     unitEn: '4200.83 m²',
-    explainAr: 'مساحة الأرض محسوبة من مضلع الحدود اللي رسمته، بالفدان والمتر المربع معًا.',
-    explainEn: 'Field area computed from the boundary polygon you drew, in feddan and square metres.',
+    explainAr: 'مساحة الأرض محسوبة من مضلع الحدود اللي رسمته، بوحدة المساحة اللي اخترتها في البروفايل (فدان/هكتار/م²). 1 فدان = 4,200.83 م².',
+    explainEn: 'Field area computed from the boundary polygon you drew, in your profile area unit (feddan/hectare/m²). 1 feddan = 4,200.83 m².',
   },
   labels: {
     id: 'labels',

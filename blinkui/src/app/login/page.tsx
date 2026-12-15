@@ -9,6 +9,7 @@ import { Language } from '@/lib/types';
 import { UserProfile } from '@/components/AuthGateway';
 import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
 import { accountApi, type AccountUser } from '@/lib/accountClient';
+import { syncAccountSettings } from '@/lib/settingsClient';
 
 declare global {
   interface Window {
@@ -172,7 +173,7 @@ function LoginForm() {
     setAuthSuccess(null);
   };
 
-  const handleSuccessfulAuth = (user: UserProfile & { onboardingCompleted?: boolean }) => {
+  const handleSuccessfulAuth = async (user: UserProfile & { onboardingCompleted?: boolean }) => {
     // Display profile only. Authentication proof is the server-issued
     // httpOnly session cookie — never this localStorage entry.
     localStorage.setItem(
@@ -183,6 +184,13 @@ function LoginForm() {
     setRedirecting(true);
     setAuthError(null);
     setAuthSuccess(ar ? 'تم بنجاح، جارٍ التحويل…' : 'Done, redirecting…');
+    // Account settings win over this device before the first app
+    // screen renders; a failed sync never blocks sign-in (the app
+    // gate retries on open).
+    await Promise.race([
+      syncAccountSettings({ force: true }),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]).catch(() => undefined);
     router.push(user.onboardingCompleted ? '/' : '/onboarding');
   };
 

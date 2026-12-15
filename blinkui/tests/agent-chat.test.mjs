@@ -3,9 +3,9 @@
 // TS modules to .test-dist first; no network, no keys, no Next server).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanVisible, deterministicReply, extractCrop } from '../.test-dist/deterministicChat.js';
-import { runChat, guardModelReply } from '../.test-dist/chatOrchestrator.js';
-import { transcribeAudio } from '../.test-dist/voiceTranscription.js';
+import { cleanVisible, deterministicReply, extractCrop } from '../.test-dist/ai/deterministicChat.js';
+import { runChat, guardModelReply } from '../.test-dist/ai/chatOrchestrator.js';
+import { transcribeAudio } from '../.test-dist/ai/voiceTranscription.js';
 
 // Stub tool executor mimicking agentTools' honesty contract.
 function stubTools(calls) {
@@ -299,8 +299,8 @@ test('deterministic replies carry no emoji', async () => {
 });
 
 // --- r8 number-consistency regressions ---
-import { formatToolResult, fieldFacts } from '../.test-dist/deterministicChat.js';
-import { extractNumbers } from '../.test-dist/chatOrchestrator.js';
+import { formatToolResult, fieldFacts } from '../.test-dist/ai/deterministicChat.js';
+import { extractNumbers } from '../.test-dist/ai/chatOrchestrator.js';
 
 test('formatToolResult: yield ratio shown as percent, NaN listed unavailable', () => {
   const out = formatToolResult({
@@ -336,8 +336,8 @@ test('extractNumbers: sign is part of the number', () => {
 });
 
 // --- r9: deterministic intent routing (brain) -------------------------------
-import { classifyIntents } from '../.test-dist/deterministicChat.js';
-import { buildSystemPrompt } from '../.test-dist/systemPromptBuilder.js';
+import { classifyIntents } from '../.test-dist/ai/deterministicChat.js';
+import { buildSystemPrompt } from '../.test-dist/ai/systemPromptBuilder.js';
 
 const detH = (message, history, ctx = {}) => {
   const calls = [];
@@ -632,4 +632,84 @@ test('r10 field status sparse: unavailable grouped in short lines', async () => 
   for (const line of r.reply.split('\n')) {
     assert.ok(line.length <= 70, `dense line (${line.length}): ${line}`);
   }
+});
+
+// --- r11: area unit everywhere in chat -------------------------------------
+const stripIso = (t) => t.replace(/[\u2066-\u2069]/g, '');
+test('r11 field status: area in chosen unit, no feddan leak', async () => {
+  const ha = await det('حالة الحقل', { fieldName: 'حقل أ', areaFeddan: 10, areaUnit: 'hectare' });
+  assert.ok(stripIso(ha.reply).includes('4.20 هكتار'), ha.reply);
+  assert.ok(!ha.reply.includes('فدان'), ha.reply);
+  const sqm = await det('حالة الحقل', { fieldName: 'حقل أ', areaFeddan: 10, areaUnit: 'sqm' });
+  assert.ok(stripIso(sqm.reply).includes('42,008 م²'), sqm.reply);
+  const fed = await det('حالة الحقل', { fieldName: 'حقل أ', areaFeddan: 10 });
+  assert.ok(stripIso(fed.reply).includes('10.00 فدان'), fed.reply);
+  const bad = await det('حالة الحقل', { fieldName: 'حقل أ', areaFeddan: 10, areaUnit: 'acre' });
+  assert.ok(stripIso(bad.reply).includes('10.00 فدان'), bad.reply);
+});
+
+test('r11 tool numbers: per-feddan water demand converts to per-hectare', async () => {
+  const r = await det('ينفع أزرع قمح في ملوحة متوسطة؟', { areaUnit: 'hectare' });
+  // stub waterDemandM3Feddan = 2100 -> 2100 * 10000/4200.83 = 4,999 m³/ha
+  assert.ok(stripIso(r.reply).includes('4,999'), r.reply);
+  assert.ok(r.reply.includes('م³/هكتار'), r.reply);
+  assert.ok(!r.reply.includes('م³/فدان'), r.reply);
+});
+
+test('r11 formatToolResult: economics + yield range + prose factor note', () => {
+  const tool = {
+    name: 'query_ithmar_knowledge_base', labelAr: 'x', labelEn: 'x', input: {},
+    status: 'success',
+    output: {
+      provenance: 'internal_estimate_not_official',
+      fertilizationScheduleAr: '150 كجم سوبر فوسفات + يوريا 46% على 3 دفعات.',
+      economicsEgpEstimate: {
+        avgCostPerFeddanEgp: 11000,
+        expectedYieldPerFeddan: '5 - 7 إردب / فدان (600 - 850 كجم بذور ممتازة)',
+        netProfitPerFeddanEgp: 45000,
+      },
+    },
+    summaryAr: 'إرشادات داخلية تقديرية (ليست رسمية).', summaryEn: 'Internal estimate.',
+  };
+  const ha = stripIso(formatToolResult(tool, 'ar', 'hectare'));
+  assert.ok(ha.includes('107,122'), ha); // 45000 EGP/fed -> per ha
+  assert.ok(ha.includes('جنيه/هكتار'), ha);
+  assert.ok(ha.includes('11.9 - 16.7 إردب / هكتار'), ha);
+  assert.ok(ha.includes('1,428 - 2,023 كجم بذور ممتازة/هكتار'), ha);
+  assert.ok(ha.includes('150 كجم سوبر فوسفات + يوريا 46%'), ha); // prose verbatim
+  assert.ok(ha.includes('اضرب في 2.38'), ha);
+  const fed = stripIso(formatToolResult(tool, 'ar', 'feddan'));
+  assert.ok(fed.includes('45,000'), fed);
+  assert.ok(fed.includes('5 - 7 إردب / فدان'), fed);
+  assert.ok(!fed.includes('اضرب في'), fed);
+});
+
+test('r11 update area: stated in hectare, confirmed in hectare, stored feddan', async () => {
+  const ask = await det('غير المساحة إلى 8.4 هكتار', { areaUnit: 'hectare' });
+  assert.ok(ask.reply.includes('هكتار'), ask.reply);
+  assert.equal(ask.calls.length, 0);
+  const history = [
+    { role: 'user', content: 'غير المساحة إلى 8.4 هكتار' },
+    { role: 'assistant', content: ask.reply },
+  ];
+  const calls = [];
+  const done = await deterministicReply({
+    message: 'أكد', lang: 'ar', context: { areaUnit: 'hectare' },
+    executeTool: stubTools(calls), disclosure: 'none', history,
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'update_field_parameters');
+  // 8.4 ha = 19.996 feddan (display rounding only)
+  assert.ok(Math.abs(calls[0].args.area_feddan - 19.996) < 0.01, JSON.stringify(calls[0].args));
+  assert.ok(done.reply.includes('غير متاح'), done.reply);
+});
+
+test('r11 system prompt: area fact + unit rule in chosen unit', () => {
+  const prompt = buildSystemPrompt({
+    lang: 'ar',
+    context: { fieldName: 'حقل أ', areaFeddan: 10, areaUnit: 'hectare' },
+  });
+  assert.ok(prompt.includes('المساحة (هكتار): 4.20 هكتار'), prompt);
+  assert.ok(prompt.includes('وحدة المساحة المختارة: هكتار'), prompt);
+  assert.ok(!prompt.includes('المساحة (فدان)'), prompt);
 });

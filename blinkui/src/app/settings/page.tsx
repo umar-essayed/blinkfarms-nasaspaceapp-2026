@@ -1,9 +1,9 @@
 'use client';
 
-// Settings: account, preferences (language/goal/onboarding), data-source
-// configuration state, and local-data controls. Everything here is stored
-// on this device unless it says otherwise; the engine check is a real
-// request with loading/error states, not a painted green dot.
+// Settings: account, preferences (language/unit/goal/read-aloud —
+// stored on the account, restored after sign-in on any device),
+// data-source configuration state, and local-data controls. The engine
+// check is a real request with loading/error states, not a painted dot.
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -20,6 +20,9 @@ import {
 } from '@/lib/flow';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { accountApi } from '@/lib/accountClient';
+import { AREA_UNITS, areaUnitLabel, readAreaUnit, type AreaUnit } from '@/lib/units';
+import { SETTINGS_EVENT, updateSetting } from '@/lib/settingsClient';
+import { readTtsAutoplay } from '@/lib/voice';
 import {
   CHAT_LEGACY_KEYS,
   chatStorageKeys,
@@ -45,6 +48,8 @@ export default function SettingsPage() {
   const { ready, lang, toggleLang, profile } = useAppGate('/settings');
   const ar = lang === 'ar';
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
+  const [unit, setUnit] = useState<AreaUnit>('feddan');
+  const [ttsAutoplay, setTtsAutoplay] = useState(false);
   const [engine, setEngine] = useState<EngineState>({ kind: 'checking' });
   const [counts, setCounts] = useState<{ chats: number | null; notes: number | null; hasField: boolean }>({ chats: null, notes: null, hasField: false });
   const [confirmClear, setConfirmClear] = useState<string | null>(null);
@@ -87,9 +92,16 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (!ready) return;
-    setOnboarding(readOnboarding());
+    const refreshPrefs = () => {
+      setOnboarding(readOnboarding());
+      setUnit(readAreaUnit());
+      setTtsAutoplay(readTtsAutoplay(window.localStorage));
+    };
+    refreshPrefs();
     refreshCounts();
     void checkEngine();
+    window.addEventListener(SETTINGS_EVENT, refreshPrefs);
+    return () => window.removeEventListener(SETTINGS_EVENT, refreshPrefs);
   }, [ready, refreshCounts, checkEngine]);
 
   if (!ready || !onboarding) return <PageLoading lang={lang} />;
@@ -171,7 +183,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[#243023]">{ar ? 'الإعدادات' : 'Settings'}</h1>
           <p className="mt-1 text-xs font-bold text-[#576855]">
-            {ar ? 'على الجهاز ده بس حاليًا.' : 'On this device only, for now.'}
+            {ar ? 'التفضيلات على حسابك وترجع على أي جهاز.' : 'Preferences live on your account and restore on any device.'}
           </p>
         </div>
 
@@ -237,7 +249,7 @@ export default function SettingsPage() {
                   type="button"
                   role="radio"
                   aria-checked={onboarding.goal === g}
-                  onClick={() => setOnboarding(writeOnboarding({ ...onboarding, goal: g }))}
+                  onClick={() => { setOnboarding(writeOnboarding({ ...onboarding, goal: g })); updateSetting({ goal: g }); }}
                   className={`inline-flex items-center min-h-[44px] px-3 rounded-xl transition-all ${onboarding.goal === g ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
                 >
                   {ar ? GOAL_LABELS[g][0] : GOAL_LABELS[g][1]}
@@ -247,6 +259,34 @@ export default function SettingsPage() {
             {!onboarding.goal && (
               <p className="w-full text-xs font-bold text-[#B87314]">{ar ? 'لسه ما اخترتش.' : 'Not chosen yet.'}</p>
             )}
+          </div>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-sm font-bold">{ar ? 'وحدة المساحة' : 'Area unit'}</span>
+            <div className="flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold border border-[#384536]/10 shadow-sm" role="group" aria-label={ar ? 'وحدة المساحة' : 'Area unit'}>
+              {AREA_UNITS.map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  aria-pressed={unit === u}
+                  onClick={() => { setUnit(u); updateSetting({ areaUnit: u }); }}
+                  className={`inline-flex items-center min-h-[44px] px-3 rounded-xl transition-all ${unit === u ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
+                >
+                  {areaUnitLabel(u, ar)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-sm font-bold">{ar ? 'قراءة ردود المساعد صوتيًا' : 'Read assistant replies aloud'}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={ttsAutoplay}
+              onClick={() => { const next = !ttsAutoplay; setTtsAutoplay(next); updateSetting({ ttsAutoplay: next }); }}
+              className={`min-h-[44px] px-4 rounded-2xl text-xs font-bold border shadow-sm transition-all ${ttsAutoplay ? 'bg-[#384536] text-[#FAF7F2] border-[#384536]' : 'bg-[#EDE6D9] text-[#576855] border-[#384536]/10'}`}
+            >
+              {ttsAutoplay ? (ar ? 'شغال' : 'On') : (ar ? 'مقفول' : 'Off')}
+            </button>
           </div>
           <div className="flex items-center justify-between gap-3 flex-wrap border-t border-[#384536]/10 pt-4">
             <div>

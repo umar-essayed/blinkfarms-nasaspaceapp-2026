@@ -14,6 +14,7 @@ import { useRouter } from 'next/navigation';
 import type { Language } from '@/lib/types';
 import { readAuthProfile, readLang, writeLang, type AuthProfile } from '@/lib/flow';
 import { ownerLangKey, ownerScopeKey } from '@/lib/chatScope';
+import { syncAccountSettings, updateSetting } from '@/lib/settingsClient';
 import {
   LayersIcon,
   LightningIcon,
@@ -185,6 +186,15 @@ export function useAppGate(nextPath: string): {
     }
     setProfile(p);
     setReady(true);
+    // Account settings win over this device (lib/settings.ts rule);
+    // unit/TTS listeners update live via the settings event.
+    void syncAccountSettings().then((resolved) => {
+      if (resolved?.lang && resolved.lang !== l) {
+        setLang(resolved.lang);
+        document.documentElement.lang = resolved.lang;
+        document.documentElement.dir = resolved.lang === 'ar' ? 'rtl' : 'ltr';
+      }
+    });
   }, [router, nextPath]);
 
   const toggleLang = () => {
@@ -195,6 +205,7 @@ export function useAppGate(nextPath: string): {
     writeLang(next);
     const owner = ownerScopeKey(profile);
     try { if (owner) localStorage.setItem(ownerLangKey(owner), next); } catch {}
+    updateSetting({ lang: next });
   };
 
   return { ready, lang, toggleLang, profile };

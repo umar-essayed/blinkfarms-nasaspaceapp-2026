@@ -8,6 +8,8 @@ import {
   UnifiedFarmVitals,
 } from '@/lib/types';
 import { fmtNum, t } from '@/lib/i18n';
+import { areaUnitLabel, formatPerAreaValue, perAreaLabel, unitSquareMeters } from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 import { ageLabel, descriptiveSource } from './FarmerMorningVitals';
 import {
   AlertTriangleIcon,
@@ -58,6 +60,7 @@ export default function NasaScienceLabModal({
   status = telemetry ? 'ready' : 'empty',
 }: ScienceLabModalProps) {
   const d = t(lang);
+  const areaUnit = useAreaUnit();
   const [activeTab, setActiveTab] = useState<Tab>(initialTab);
   const [selectedMetric, setSelectedMetric] =
     useState<DiagnosticTargetMetric>(targetMetric);
@@ -164,9 +167,9 @@ export default function NasaScienceLabModal({
         {row(
           vitals.irrigationPrescription.depthMm !== null &&
             vitals.irrigationPrescription.depthMm > 100
-            ? `${d.perFeddan} — ${ar ? 'تقدير متدهور' : 'degraded estimate'}`
-            : d.perFeddan,
-          num(fmtNum(vitals.irrigationPrescription.volumePerFeddanM3, lang, 0))
+            ? `${perAreaLabel('م³', 'm³', areaUnit, ar)} — ${ar ? 'تقدير متدهور' : 'degraded estimate'}`
+            : perAreaLabel('م³', 'm³', areaUnit, ar),
+          num(formatPerAreaValue(vitals.irrigationPrescription.volumePerFeddanM3, areaUnit) ?? '—')
         )}
         {row(
           vitals.irrigationPrescription.depthMm !== null &&
@@ -284,7 +287,7 @@ export default function NasaScienceLabModal({
     {
       id: 14,
       name: ar ? 'عمق الري ← حجم' : 'Depth to volume',
-      formula: 'V (m³/feddan) = depth (mm) / 1000 × 4200.83',
+      formula: `V (m³/${areaUnitLabel(areaUnit, false)}) = depth (mm) / 1000 × ${unitSquareMeters(areaUnit).toLocaleString('en-US')}`, 
       note: ar ? 'تحويل وحدات فقط.' : 'Unit conversion only.',
     },
     {

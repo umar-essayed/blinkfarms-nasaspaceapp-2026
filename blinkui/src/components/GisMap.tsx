@@ -53,6 +53,8 @@ import {
   type NdviLayerData,
   type TileSourceId,
 } from '@/lib/gis';
+import { formatArea as formatAreaUnit } from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -199,6 +201,9 @@ export default function GisMap({
   onLocationChangeRef.current = onLocationChange;
   const langRef = useRef(lang);
   langRef.current = lang;
+  const areaUnit = useAreaUnit();
+  const areaUnitRef = useRef(areaUnit);
+  areaUnitRef.current = areaUnit;
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const draftRef = useRef(draft);
@@ -301,7 +306,7 @@ export default function GisMap({
         poly.bindTooltip(
           `<div style="font-family:sans-serif;font-size:11px;font-weight:bold;text-align:center">` +
             `<div>${escapeHtml(langRef.current === 'ar' ? sp.nameAr : sp.nameEn)}</div>` +
-            `<div>${area.toFixed(2)} ${langRef.current === 'ar' ? 'فدان' : 'feddan'}</div></div>`,
+            `<div>${formatAreaUnit(area, areaUnitRef.current, langRef.current === 'ar')}</div></div>`,
           { sticky: true },
         );
       });
@@ -703,8 +708,8 @@ export default function GisMap({
     onCustomPolygonChange(draftValidation.ring, Number(draftValidation.areaFeddan.toFixed(2)));
     setNotice(
       ar
-        ? `اتحفظت حدودك — ${formatArea(draftValidation.ring, true)}`
-        : `Boundary saved — ${formatArea(draftValidation.ring, false)}`,
+        ? `اتحفظت حدودك — ${formatArea(draftValidation.ring, true, areaUnit)}`
+        : `Boundary saved — ${formatArea(draftValidation.ring, false, areaUnit)}`,
     );
     setMode('view');
     draftRef.current = [];
@@ -830,10 +835,10 @@ export default function GisMap({
     'pointer-events-auto flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[#FAF7F2]/95 text-[#243023] shadow-md transition active:scale-95';
   const showReadout = mode !== 'view';
   const measureDistance = polylineLengthM(measurePts);
-  const measureArea = measurePts.length >= 3 ? formatArea(measurePts, ar) : null;
+  const measureArea = measurePts.length >= 3 ? formatArea(measurePts, ar, areaUnit) : null;
   const draftStats =
     draft.length >= 3
-      ? `${formatArea(draft, ar)} · ${ar ? 'محيط' : 'perimeter'} ${formatDistanceM(polygonPerimeterM(draft), ar)}`
+      ? `${formatArea(draft, ar, areaUnit)} · ${ar ? 'محيط' : 'perimeter'} ${formatDistanceM(polygonPerimeterM(draft), ar)}`
       : draft.length === 2
         ? formatDistanceM(polylineLengthM(draft), ar)
         : null;
@@ -1316,7 +1321,7 @@ export default function GisMap({
                 <>
                   {' · '}
                   <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                    {formatArea(boundary, ar)}
+                    {formatArea(boundary, ar, areaUnit)}
                   </span>
                 </>
               )}

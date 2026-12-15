@@ -55,6 +55,9 @@ import {
   type FieldSnapshot,
   type MemoryNote,
 } from '@/lib/chatScope';
+import { areaUnitLabel, formatAreaValue, readAreaUnit } from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
+import { SETTINGS_EVENT, syncAccountSettings, updateSetting } from '@/lib/settingsClient';
 import {
   applyAutoTitle,
   cleanManualTitle,
@@ -185,6 +188,7 @@ export interface ChatSession {
 
 export default function DedicatedChatPage() {
   const router = useRouter();
+  const areaUnit = useAreaUnit();
   const [lang, setLang] = useState<Language>('ar');
   const [bootReady, setBootReady] = useState(false);
   const [lastFailed, setLastFailed] = useState<{ sessionId: string; text: string } | null>(null);
@@ -211,18 +215,42 @@ export default function DedicatedChatPage() {
   const [voiceNotice, setVoiceNotice] = useState<{ text: string; kind: 'error' | 'info'; retry: boolean } | null>(null);
   const [ttsAutoplay, setTtsAutoplay] = useState(false);
   const ttsAutoplayRef = useRef(false);
-  // Auto-speak setting: localStorage key blinkfarms_voice_tts_autoplay
-  // ('1'/'0', absent = off). The profile page shows/edits the same key.
+  // Auto-speak: account setting with device copy (lib/settings.ts).
+  // Sync on open restores it (and language) from the account.
   useEffect(() => {
     const on = readTtsAutoplay(window.localStorage);
     ttsAutoplayRef.current = on;
     setTtsAutoplay(on);
+    void syncAccountSettings().then((resolved) => {
+      if (resolved?.ttsAutoplay !== null && resolved?.ttsAutoplay !== undefined) {
+        ttsAutoplayRef.current = resolved.ttsAutoplay;
+        setTtsAutoplay(resolved.ttsAutoplay);
+      }
+      if (resolved?.lang) {
+        setLang(resolved.lang);
+        document.documentElement.lang = resolved.lang;
+        document.documentElement.dir = resolved.lang === 'ar' ? 'rtl' : 'ltr';
+      }
+    });
+    const onSettings = (e: Event) => {
+      const detail = (e as CustomEvent).detail as
+        | { lang?: Language; ttsAutoplay?: boolean | null }
+        | undefined;
+      if (detail?.lang) setLang(detail.lang);
+      if (typeof detail?.ttsAutoplay === 'boolean') {
+        ttsAutoplayRef.current = detail.ttsAutoplay;
+        setTtsAutoplay(detail.ttsAutoplay);
+      }
+    };
+    window.addEventListener(SETTINGS_EVENT, onSettings);
+    return () => window.removeEventListener(SETTINGS_EVENT, onSettings);
   }, []);
   const toggleTtsAutoplay = () => {
     const next = !ttsAutoplayRef.current;
     ttsAutoplayRef.current = next;
     setTtsAutoplay(next);
     writeTtsAutoplay(window.localStorage, next);
+    updateSetting({ ttsAutoplay: next });
     if (!next && 'speechSynthesis' in window) {
       try { window.speechSynthesis.cancel(); } catch {}
       setSpeakingMessageId(null);
@@ -275,7 +303,7 @@ export default function DedicatedChatPage() {
   };
 
   const buildFieldContext = (snap: FieldSnapshot = field) => {
-    const ctx: Record<string, any> = {};
+    const ctx: Record<string, any> = { areaUnit: readAreaUnit() };
     if (snap.source === 'none') return ctx;
     if (snap.name) ctx.fieldName = snap.name;
     if (snap.areaFeddan !== null) ctx.areaFeddan = snap.areaFeddan;
@@ -1204,8 +1232,8 @@ export default function DedicatedChatPage() {
                       <> · <span dir="ltr" className="[unicode-bidi:isolate]">{field.plantingDate}</span></>
                     )}
                     {field.areaFeddan !== null && (
-                      <> · <span dir="ltr" className="[unicode-bidi:isolate]">{Number(field.areaFeddan.toFixed(2))}</span>{' '}
-                      {lang === 'ar' ? 'فدان' : 'feddans'}</>
+                      <> · <span dir="ltr" className="[unicode-bidi:isolate]">{formatAreaValue(field.areaFeddan, areaUnit)}</span>{' '}
+                      {areaUnitLabel(areaUnit, lang === 'ar')}</>
                     )}
                     {fieldsError && (
                       <> · {lang === 'ar' ? 'حقول الحساب غير متاحة' : 'account fields unavailable'}</>

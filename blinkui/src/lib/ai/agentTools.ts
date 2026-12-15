@@ -1,5 +1,10 @@
 import { CROP_DATABASE } from '@/lib/cropDatabase';
-import { fmtDisplayNum } from './deterministicChat';
+import { contextAreaUnit, fmtDisplayNum } from './deterministicChat';
+import {
+  areaUnitLabel,
+  formatPerArea,
+  type AreaUnit,
+} from '@/lib/units';
 import { DEFAULT_PRIORITIES } from '@/lib/fieldPresets';
 import {
   errorBodyFromThrown,
@@ -416,7 +421,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     pestsAndDiseasesEn: 'Cotton leafworm on early cuts + Cuscuta parasitic weed.',
     economicsEgp: {
       avgCostPerFeddanEgp: 11000,
-      expectedYieldPerFeddan: '4 إلى 5 حشات (إنتاجية 30 - 40 طن علف أخضر)',
+      expectedYieldPerFeddan: '4 إلى 5 حشات (إنتاجية 30 - 40 طن علف أخضر / فدان)',
       expectedRevenuePerFeddanEgp: 38000,
       netProfitPerFeddanEgp: 27000,
     },
@@ -480,7 +485,7 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
     pestsAndDiseasesEn: 'Bird scavenging on mature heads + moderate salinity tolerance (5.5 dS/m).',
     economicsEgp: {
       avgCostPerFeddanEgp: 12000,
-      expectedYieldPerFeddan: '1.2 - 1.5 طن بذور زيتية',
+      expectedYieldPerFeddan: '1.2 - 1.5 طن بذور زيتية / فدان',
       expectedRevenuePerFeddanEgp: 37500,
       netProfitPerFeddanEgp: 25500,
     },
@@ -557,27 +562,30 @@ const ITHMAR_DATABASE: Record<string, IthmarEntry> = {
 // Python engine contract with real context values, or (c) returns
 // not_available / error. There is no silent fallback with planted numbers.
 // ============================================================================
-const TOOL_UNITS: Record<string, Record<string, string>> = {
+function toolUnits(unit: AreaUnit): Record<string, Record<string, string>> {
+  const per = areaUnitLabel(unit, false);
+  return {
   simulate_crop_scenario: {
     expectedYieldRatio: 'ratio', totalYieldPenaltyPercent: '%',
-    waterDemandM3Feddan: 'm3/feddan', salinityThresholdDsM: 'dS/m',
+    waterDemandM3Feddan: `m3/${per}`, salinityThresholdDsM: 'dS/m',
   },
   run_topsis_rotation_optimizer: {
-    totalWaterSavedPercent: '%', totalWaterSavedM3Feddan: 'm3/feddan',
-    ureaBagsSavedPerFeddan: 'bags/feddan', fertilizerSavingsEgp: 'EGP', topsisScore: 'ratio',
+    totalWaterSavedPercent: '%', totalWaterSavedM3Feddan: `m3/${per}`,
+    ureaBagsSavedPerFeddan: `bags/${per}`, fertilizerSavingsEgp: 'EGP', topsisScore: 'ratio',
   },
   fetch_nasa_drought_telemetry: {
     canopyTempAnomalyC: 'degC', rootZoneMoistureMm: 'mm',
     prescribedIrrigationMmToday: 'mm', evaporativeStressIndex: 'ratio', currentNDVI: 'ratio',
   },
-  query_ithmar_knowledge_base: { economicsEgpEstimate: 'EGP/feddan (undated internal estimate)' },
-  update_field_parameters: { areaFeddan: 'feddan' },
+  query_ithmar_knowledge_base: { economicsEgpEstimate: `EGP/${per} (undated internal estimate)` },
+  update_field_parameters: { areaFeddan: per },
   explain_crop_decision_xai: {},
-  simulate_what_if_scenario: { delta: 'ton/feddan and EGP/feddan (see field names)' },
-  get_smart_irrigation_prescription: { prescription: 'mm and m3/feddan (see field names)' },
+  simulate_what_if_scenario: { delta: `ton/${per} and EGP/${per} (see field names)` },
+  get_smart_irrigation_prescription: { prescription: `mm and m3/${per} (see field names)` },
   compute_field_intelligence_score: { overall_score: 'score/100' },
   fetch_5year_field_history: {},
-};
+  };
+}
 
 /**
  * Public entry: validate the model-proposed call against the strict tool
@@ -620,7 +628,7 @@ export async function executeAgentTool(
       result.output.irrigationDepthDegraded === true || dropped.length > 0;
     const meta = successMeta(
       typeof result.output.provenance === 'string' ? result.output.provenance : 'unknown',
-      TOOL_UNITS[result.name] || {},
+      toolUnits(contextAreaUnit(context))[result.name] || {},
       {
         degraded,
         observationDate:
@@ -703,8 +711,8 @@ async function executeValidatedTool(
             salinityThresholdDsM: ecThreshold,
             isSalinityCompatible: salinityPenaltyPct < 25,
           },
-          summaryAr: `تقدير محلي لمحصول ${nameAr}: عائد متوقع ${Math.round(expectedYieldRatio * 100)}% بافتراض ملوحة «${salinity}» (EC مفترضة ${fmtDisplayNum(ecField)} dS/m، ليست قياسًا) وماء متاح ${waterAvail}%، واحتياج مائي تقديري ${fmtDisplayNum(waterDemandM3Feddan)} م³/فدان.`,
-          summaryEn: `Local estimate for ${nameEn}: ${(expectedYieldRatio * 100).toFixed(0)}% expected yield assuming "${salinity}" salinity (assumed EC ${fmtDisplayNum(ecField)} dS/m, not measured) and ${waterAvail}% water, ~${fmtDisplayNum(waterDemandM3Feddan)} m³/fed.`,
+          summaryAr: `تقدير محلي لمحصول ${nameAr}: عائد متوقع ${Math.round(expectedYieldRatio * 100)}% بافتراض ملوحة «${salinity}» (EC مفترضة ${fmtDisplayNum(ecField)} dS/m، ليست قياسًا) وماء متاح ${waterAvail}%، واحتياج مائي تقديري ${formatPerArea(waterDemandM3Feddan, contextAreaUnit(ctx), true, 'م³', 'm³')}.`,
+          summaryEn: `Local estimate for ${nameEn}: ${(expectedYieldRatio * 100).toFixed(0)}% expected yield assuming "${salinity}" salinity (assumed EC ${fmtDisplayNum(ecField)} dS/m, not measured) and ${waterAvail}% water, ~${formatPerArea(waterDemandM3Feddan, contextAreaUnit(ctx), false, 'م³', 'm³')}.`,
         };
       }
 

@@ -40,6 +40,7 @@ import {
   setupChecklist,
 } from '@/lib/flow';
 import { accountApi } from '@/lib/accountClient';
+import { SETTINGS_EVENT, syncAccountSettings } from '@/lib/settingsClient';
 import { PageLoading } from '@/components/AppNav';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
@@ -326,7 +327,29 @@ export default function BlinkFarmsApp() {
       setAppStep('dashboard');
     }
     setBootReady(true);
+    // Account settings win over this device; unit listeners in the
+    // child components update live, language applies here.
+    void syncAccountSettings().then((resolved) => {
+      if (resolved?.lang) {
+        setLang(resolved.lang);
+        document.documentElement.lang = resolved.lang;
+        document.documentElement.dir = dirFor(resolved.lang);
+      }
+    });
   }, [router]);
+
+  useEffect(() => {
+    const onSettings = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { lang?: Language } | undefined;
+      if (detail?.lang) {
+        setLang(detail.lang);
+        document.documentElement.lang = detail.lang;
+        document.documentElement.dir = dirFor(detail.lang);
+      }
+    };
+    window.addEventListener(SETTINGS_EVENT, onSettings);
+    return () => window.removeEventListener(SETTINGS_EVENT, onSettings);
+  }, []);
 
   // Live irrigation decision for the current field only. The engine's live
   // endpoint feeds on keyless weather/soil inputs; the old telemetry call
@@ -624,10 +647,9 @@ export default function BlinkFarmsApp() {
     const avgLon = coords.reduce((acc, c) => acc + c[1], 0) / coords.length;
     setCurrentLat(Number(avgLat.toFixed(4)));
     setCurrentLon(Number(avgLon.toFixed(4)));
-    const customName =
-      lang === 'ar'
-        ? `قطعة محددة (${areaFeddan.toFixed(2)} فدان)`
-        : `Custom parcel (${areaFeddan.toFixed(2)} fed)`;
+    // No area baked into the name: it would go stale when the display
+    // unit changes. Area renders live in the chosen unit elsewhere.
+    const customName = lang === 'ar' ? 'قطعة محددة' : 'Custom parcel';
     setCurrentFieldName(customName);
     localStorage.setItem('blinkfarms_custom_name', customName);
   };

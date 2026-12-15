@@ -4,6 +4,8 @@ import React, { useState, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cleanVisible } from '@/lib/ai/deterministicChat';
+import { formatPerArea } from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -115,6 +117,7 @@ function parseWidget(rawToken: string):
 const UNVERIFIED_LABEL = 'قيمة من نص الرد — ليست قياسًا موثقًا';
 
 export default function MarkdownMessage({ content }: MarkdownMessageProps) {
+  const areaUnit = useAreaUnit();
   const renderInlineWidget = (rawToken: string, key: number) => {
     const w = parseWidget(rawToken);
     if (!w) return null;
@@ -211,9 +214,8 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
             </div>
             <span className={`font-mono font-bold text-[11px] whitespace-nowrap ${w.profitK >= 0 ? 'text-[#2F6E3E]' : 'text-[#A8382B]'}`}>
               <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
-                {w.profitK >= 0 ? '+' : ''}{w.profitK}k
-              </span>{' '}
-              جنيه/فدان
+                {w.profitK >= 0 ? '+' : ''}{formatPerArea(w.profitK * 1000, areaUnit, true, 'جنيه', 'EGP')}
+              </span>
             </span>
           </div>
           <div className="flex items-center justify-between">

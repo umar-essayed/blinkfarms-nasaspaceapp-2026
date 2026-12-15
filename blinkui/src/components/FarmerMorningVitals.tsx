@@ -16,6 +16,8 @@ import {
 } from '@/lib/types';
 import { fmtNum, t } from '@/lib/i18n';
 import { conceptTooltip } from '@/lib/gis';
+import { formatPerAreaValue, perAreaLabel } from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 import { DiagnosticTargetMetric } from './NasaScienceLabModal';
 import {
   AlertTriangleIcon,
@@ -123,6 +125,8 @@ export default function FarmerMorningVitals({
 }: FarmerMorningVitalsProps) {
   const d = t(lang);
   const ar = lang === 'ar';
+  const areaUnit = useAreaUnit();
+  const perUnit = perAreaLabel('م³', 'm³', areaUnit, ar);
   const ready = status === 'ready' && telemetry !== null && vitals != null;
 
   const retryButton = onRetry ? (
@@ -315,9 +319,9 @@ export default function FarmerMorningVitals({
         ) : (
           <div className="shrink-0 text-end">
             <div className="text-3xl font-black leading-none text-[#243023] sm:text-4xl">
-              <N>{fmtNum(irr.volumePerFeddanM3, lang, 0)}</N>
+              <N>{formatPerAreaValue(irr.volumePerFeddanM3, areaUnit) ?? '—'}</N>
             </div>
-            <div className="mt-1 text-[11px] font-bold text-[#7E907C]">{d.perFeddan}</div>
+            <div className="mt-1 text-[11px] font-bold text-[#7E907C]">{perUnit}</div>
           </div>
         )}
       </div>
@@ -415,7 +419,7 @@ export default function FarmerMorningVitals({
             detailRow(
               ar ? 'حجم الري — تقدير متدهور' : 'Irrigation volume — degraded estimate',
               <>
-                <N>{fmtNum(irr.volumePerFeddanM3, lang, 0)}</N> {d.perFeddan}
+                <N>{formatPerAreaValue(irr.volumePerFeddanM3, areaUnit) ?? '—'}</N> {perUnit}
                 {areaFeddan > 0 && irr.volumeTotalFieldM3 !== null && (
                   <>
                     {' · '}

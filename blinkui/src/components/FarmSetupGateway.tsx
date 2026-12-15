@@ -12,6 +12,12 @@ import {
   validateCoordinates,
   type FieldPreset,
 } from '@/lib/fieldPresets';
+import {
+  areaUnitLabel,
+  convertAreaToFeddan,
+  formatAreaValue,
+} from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 
 export interface CustomFieldSetup {
   lat: number;
@@ -67,6 +73,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onClose]);
   const ar = lang === 'ar';
+  const areaUnit = useAreaUnit();
   // The user's own field is the primary path; samples are for trying the UI.
   const [tab, setTab] = useState<'custom' | 'presets'>('custom');
   const [customName, setCustomName] = useState('');
@@ -135,7 +142,11 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
       );
       return;
     }
-    const area = validateAreaFeddan(customArea.trim() === '' ? NaN : Number(customArea));
+    const area = validateAreaFeddan(
+      customArea.trim() === ''
+        ? NaN
+        : (convertAreaToFeddan(Number(customArea), areaUnit) ?? NaN)
+    );
     if (!area.valid) {
       setFormError(
         ar
@@ -216,10 +227,8 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
                         </span>
                         <span className="mt-1 block text-[11px] font-semibold text-[#576855]">
                           
-                          <span dir="ltr" className="bf-num">{feddan.toFixed(2)}</span>
-                          {ar ? ' فدان (' : ' feddan ('}
-                          <span dir="ltr" className="bf-num">{preset.areaHa.toFixed(2)}</span>
-                          {ar ? ' هكتار)' : ' ha)'}
+                          <span dir="ltr" className="bf-num">{formatAreaValue(feddan, areaUnit)}</span>
+                          {' '}{areaUnitLabel(areaUnit, ar)}
                         </span>
                       </span>
                       <LeafIcon className="w-5 h-5 shrink-0 text-[#384536]" size={20} />
@@ -306,7 +315,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <label htmlFor="farm-area" className="block text-xs font-bold text-[#576855]">
-                    {ar ? 'فدان *' : 'Feddan *'}
+                    {areaUnitLabel(areaUnit, ar)} *
                   </label>
                   <input
                     id="farm-area"

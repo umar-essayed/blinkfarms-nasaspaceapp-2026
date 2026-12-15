@@ -18,6 +18,8 @@ import {
   type CustomFieldResult,
 } from '@/lib/flow';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
+import { areaUnitLabel, formatAreaValue } from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 
 const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   ssr: false,
@@ -32,6 +34,7 @@ const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
 export default function MapPage() {
   const { ready, lang } = useAppGate('/map');
   const ar = lang === 'ar';
+  const areaUnit = useAreaUnit();
   const [custom, setCustom] = useState<CustomFieldResult>({ kind: 'none' });
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<React.ReactNode | null>(null);
@@ -77,9 +80,9 @@ export default function MapPage() {
               <>
                 {' · '}
                 <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums font-black text-[#2F6E3E]">
-                  {calculatePolygonAreaFeddan(polygon).toFixed(2)}
+                  {formatAreaValue(calculatePolygonAreaFeddan(polygon), areaUnit)}
                 </span>{' '}
-                {ar ? 'فدان' : 'feddan'}
+                {areaUnitLabel(areaUnit, ar)}
               </>
             )}
           </p>
@@ -163,13 +166,13 @@ export default function MapPage() {
                 ar ? (
                   <>
                     اتحفظت (<span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{coords.length}</span> نقاط،{' '}
-                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{areaFeddan.toFixed(2)}</span> فدان) على الجهاز ده.
+                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{formatAreaValue(areaFeddan, areaUnit)}</span> {areaUnitLabel(areaUnit, true)}) على الجهاز ده.
                   </>
                 ) : (
                   <>
                     Saved (
                     <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{coords.length}</span> points,{' '}
-                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{areaFeddan.toFixed(2)}</span> feddan) on this device.
+                    <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{formatAreaValue(areaFeddan, areaUnit)}</span> {areaUnitLabel(areaUnit, false)}) on this device.
                   </>
                 )
               );

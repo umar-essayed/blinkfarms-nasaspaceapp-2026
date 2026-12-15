@@ -4,6 +4,15 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RotationStrategy, RotationSeason, Language } from '@/lib/types';
 import {
+  areaUnitLabel,
+  convertPerArea,
+  formatAreaValue,
+  formatPerAreaValue,
+  formatQuantity,
+  perAreaLabel,
+} from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
+import {
   CompassIcon,
   DropletsIcon,
   GaugeIcon,
@@ -48,6 +57,8 @@ export default function CropRotationPlanner({
   setWhatIfHeatwaveC,
 }: CropRotationPlannerProps) {
   const router = useRouter();
+  const areaUnit = useAreaUnit();
+  const ar = lang === 'ar';
   const [selectedSeasonIdx, setSelectedSeasonIdx] = useState<number>(0);
 
   const activeStrategy =
@@ -162,9 +173,10 @@ export default function CropRotationPlanner({
   const handleAskAgronomist = (customCropName?: string, customCultivar?: string) => {
     const targetCrop = customCropName || recommendedCropName;
     const targetCultivar = customCultivar || cultivarName;
+    const areaText = `${formatAreaValue(areaFeddan, areaUnit)} ${areaUnitLabel(areaUnit, ar)}`;
     const promptText = lang === 'ar'
-      ? `يا باشمهندس، النظام رشحلي زراعة ${targetCrop} (${targetCultivar}) لأرضي في ${fieldName} (${Number(areaFeddan.toFixed(2))} فدان). قولي إيه أنسب ميعاد لبدر التقاوي وبرنامج التسميد والري؟`
-      : `Based on the smart rotation recommendation for my farm in ${fieldName} (${Number(areaFeddan.toFixed(2))} feddans), the system suggested ${targetCrop} (${targetCultivar}). What are the optimal sowing window, fertilizer schedule, and water quota?`;
+      ? `يا باشمهندس، النظام رشحلي زراعة ${targetCrop} (${targetCultivar}) لأرضي في ${fieldName} (${areaText}). قولي إيه أنسب ميعاد لبدر التقاوي وبرنامج التسميد والري؟`
+      : `Based on the smart rotation recommendation for my farm in ${fieldName} (${areaText}), the system suggested ${targetCrop} (${targetCultivar}). What are the optimal sowing window, fertilizer schedule, and water quota?`;
 
     router.push(`/chat?prompt=${encodeURIComponent(promptText)}&crop=${encodeURIComponent(targetCrop)}`);
   };
@@ -187,8 +199,8 @@ export default function CropRotationPlanner({
                 <bdi className="truncate">{fieldName}</bdi>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-baseline gap-1 shrink-0">
-                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{Number(areaFeddan.toFixed(2))}</span>
-                  <span>{lang === 'ar' ? 'فدان' : 'fed'}</span>
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{formatAreaValue(areaFeddan, areaUnit)}</span>
+                  <span>{areaUnitLabel(areaUnit, ar)}</span>
                 </span>
               </span>
             </div>
@@ -339,8 +351,8 @@ export default function CropRotationPlanner({
                 <bdi>{cultivarName}</bdi>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-baseline gap-1">
-                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{Number(areaFeddan.toFixed(2))}</span>
-                  <span>{lang === 'ar' ? 'فدان' : 'feddans'}</span>
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{formatAreaValue(areaFeddan, areaUnit)}</span>
+                  <span>{areaUnitLabel(areaUnit, ar)}</span>
                 </span>
               </p>
             </div>
@@ -399,9 +411,9 @@ export default function CropRotationPlanner({
               ) : (
                 <>
                   <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                    {Math.round(activeStrategy.totalWaterSavedM3Feddan).toLocaleString('en-US')}
+                    {formatPerAreaValue(activeStrategy.totalWaterSavedM3Feddan, areaUnit)}
                   </span>{' '}
-                  {lang === 'ar' ? 'م³/فدان مقابل خط الأساس المعلن' : 'm³/fed vs the declared baseline'}
+                  {perAreaLabel('م³', 'm³', areaUnit, ar)}{lang === 'ar' ? ' مقابل خط الأساس المعلن' : ' vs the declared baseline'}
                 </>
               )}
             </p>
@@ -514,9 +526,9 @@ export default function CropRotationPlanner({
                     <span dir="ltr" className="[unicode-bidi:isolate]">
                       {finiteOrNull(yr.soilNitrogenDeltaKgHa) === null
                         ? '—'
-                        : `${yr.soilNitrogenDeltaKgHa > 0 ? '+' : ''}${yr.soilNitrogenDeltaKgHa}`}
+                        : `${yr.soilNitrogenDeltaKgHa > 0 ? '+' : ''}${formatQuantity(convertPerArea(yr.soilNitrogenDeltaKgHa, 'hectare', areaUnit))}`}
                     </span>
-                    <span>{lang === 'ar' ? 'كجم N/هكتار' : 'kg N/ha'}</span>
+                    <span>{perAreaLabel('كجم N', 'kg N', areaUnit, ar)}</span>
                   </span>
                 </div>
 
@@ -617,9 +629,9 @@ export default function CropRotationPlanner({
                   finiteOrNull(currentInspectSeason.season.seasonalWaterNeedM3Ha) !== null ? (
                     <>
                       <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                        ~{Math.round(currentInspectSeason.season.seasonalWaterNeedM3Ha / 2.38095).toLocaleString('en-US')}
+                        ~{formatQuantity(convertPerArea(currentInspectSeason.season.seasonalWaterNeedM3Ha, 'hectare', areaUnit))}
                       </span>{' '}
-                      {lang === 'ar' ? 'م³/فدان (كتالوج)' : 'm³/fed (catalog)'}
+                      {perAreaLabel('م³', 'm³', areaUnit, ar)}{lang === 'ar' ? ' (كتالوج)' : ' (catalog)'}
                     </>
                   ) : lang === 'ar' ? (
                     'غير متاح'
@@ -637,18 +649,18 @@ export default function CropRotationPlanner({
                     <>
                       <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
                         {currentInspectSeason.season.soilNitrogenDeltaKgHa > 0 ? '+' : ''}
-                        {currentInspectSeason.season.soilNitrogenDeltaKgHa}
+                        {formatQuantity(convertPerArea(currentInspectSeason.season.soilNitrogenDeltaKgHa, 'hectare', areaUnit))}
                       </span>{' '}
-                      {lang === 'ar' ? 'كجم N/هكتار' : 'kg N/ha'}
+                      {perAreaLabel('كجم N', 'kg N', areaUnit, ar)}
                     </>
                   ) : finiteOrNull(currentInspectSeason.season?.ureaBagsSavedPerFeddan) !== null &&
                     currentInspectSeason.season.ureaBagsSavedPerFeddan > 0 ? (
                     <>
                       {lang === 'ar' ? 'وفر ' : 'Saves '}
                       <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                        {currentInspectSeason.season.ureaBagsSavedPerFeddan}
+                        {formatPerAreaValue(currentInspectSeason.season.ureaBagsSavedPerFeddan, areaUnit)}
                       </span>{' '}
-                      {lang === 'ar' ? 'شيكارة يوريا/فدان' : 'urea bags/feddan'}
+                      {perAreaLabel('شيكارة يوريا', 'urea bags', areaUnit, ar)}
                     </>
                   ) : lang === 'ar' ? (
                     'لا رصيد نيتروجين محسوب'

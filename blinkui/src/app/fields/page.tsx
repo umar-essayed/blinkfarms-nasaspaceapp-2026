@@ -25,7 +25,8 @@ import {
   type CustomFieldResult,
 } from '@/lib/flow';
 import { accountApi, type AccountField } from '@/lib/accountClient';
-import { areaUnitLabel, formatAreaValue, readAreaUnit, type AreaUnit } from '@/lib/units';
+import { areaUnitLabel, formatAreaValue } from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { CheckIcon, LayersIcon, LeafIcon } from '@/components/Icons';
 
@@ -52,12 +53,11 @@ export default function FieldsPage() {
   const [cropDraft, setCropDraft] = useState('');
   const [dateDraft, setDateDraft] = useState('');
   const [cropSaved, setCropSaved] = useState(false);
-  // Area display unit chosen in /profile (device preference, feddan default).
-  const [areaUnit, setAreaUnit] = useState<AreaUnit>('feddan');
+  // Area display unit: account setting, device copy as fallback.
+  const areaUnit = useAreaUnit();
 
   useEffect(() => {
     if (!ready) return;
-    setAreaUnit(readAreaUnit());
     const stored = readCustomField();
     setCustom(stored);
     if (stored.kind === 'ok') {

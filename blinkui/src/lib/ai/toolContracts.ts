@@ -316,6 +316,14 @@ export function sanitizeToolContext(raw: unknown): {
       dropped.push('fieldId');
     }
   }
+  // Display area unit (enum only; conversion lives in lib/units).
+  if (src.areaUnit !== undefined && src.areaUnit !== null) {
+    if (src.areaUnit === 'feddan' || src.areaUnit === 'hectare' || src.areaUnit === 'sqm') {
+      context.areaUnit = src.areaUnit;
+    } else {
+      dropped.push('areaUnit');
+    }
+  }
   if (src.hardpanDetected !== undefined && src.hardpanDetected !== null) {
     if (typeof src.hardpanDetected === 'boolean') context.hardpanDetected = src.hardpanDetected;
     else dropped.push('hardpanDetected');

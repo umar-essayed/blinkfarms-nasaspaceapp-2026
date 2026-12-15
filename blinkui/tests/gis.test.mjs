@@ -132,9 +132,11 @@ test('geometry: distance, perimeter, area with feddan + m2', () => {
   ];
   const perimeter = polygonPerimeterM(square);
   assert.ok(Math.abs(perimeter - 400) < 2, String(perimeter));
-  const area = formatArea(square, false);
-  assert.match(area, /^2\.3[89] feddan · 10,0\d\d m²$/);
+  // Chosen display unit only (r11): same ring, three units, one truth.
+  assert.match(formatArea(square, false), /^2\.3[89] feddan$/);
   assert.match(formatArea(square, true), /فدان/);
+  assert.match(formatArea(square, true, 'hectare'), /^1\.00 هكتار$/);
+  assert.match(formatArea(square, false, 'sqm'), /^10,0\d\d m²$/);
   assert.equal(formatDistanceM(850, false), '850 m');
   assert.equal(formatDistanceM(1500, false), '1.50 km');
 });

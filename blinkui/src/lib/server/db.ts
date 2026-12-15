@@ -206,6 +206,29 @@ const MIGRATIONS: Array<{ version: number; name: string; statements: (kind: DbKi
       'CREATE INDEX IF NOT EXISTS idx_auth_attempts_bucket ON auth_attempts(bucket, created_at)',
     ],
   },
+  {
+    // Account settings (language / area unit / read-aloud / goal).
+    // Nullable columns: NULL = never set on the account, so the device
+    // copy fills the gap and is migrated up on first sign-in. Values
+    // are validated in lib/settings.ts before they reach this table.
+    version: 2,
+    name: 'user_settings',
+    statements: (kind) => [
+      createTableSql(
+        kind,
+        'user_settings',
+        [
+          { name: 'owner_id', type: 'text', constraints: 'PRIMARY KEY' },
+          { name: 'lang', type: 'text' },
+          { name: 'area_unit', type: 'text' },
+          { name: 'tts_autoplay', type: 'int' },
+          { name: 'goal', type: 'text' },
+          { name: 'updated_at', type: 'text', constraints: 'NOT NULL' },
+        ],
+        ['FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE']
+      ),
+    ],
+  },
 ];
 
 async function runMigrations(db: Db): Promise<void> {

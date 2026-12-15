@@ -8,15 +8,16 @@
     "start": "next start",
     "lint": "next lint",
     "test:flow": "node scripts/flow-test.mjs",
-    "test:chat": "tsc src/lib/ai/deterministicChat.ts src/lib/ai/chatOrchestrator.ts src/lib/ai/systemPromptBuilder.ts src/lib/ai/voiceTranscription.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && tsc src/lib/chatTitle.ts src/lib/chatScope.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/agent-chat.test.mjs tests/chat-scope.test.mjs tests/chat-title.test.mjs tests/voice.test.mjs",
+    "test:chat": "tsc src/lib/ai/deterministicChat.ts src/lib/ai/chatOrchestrator.ts src/lib/ai/systemPromptBuilder.ts src/lib/ai/voiceTranscription.ts src/lib/chatTitle.ts src/lib/chatScope.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/agent-chat.test.mjs tests/chat-scope.test.mjs tests/chat-title.test.mjs tests/voice.test.mjs",
     "test:decision": "tsc src/lib/decisionCache.ts src/lib/liveDecision.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/decision-cache.test.mjs tests/live-decision.test.mjs",
     "test:gis": "tsc src/lib/gis.ts src/lib/fieldPresets.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/gis.test.mjs",
     "test:e2e-fields": "node scripts/e2e-two-fields.mjs",
-    "test:units": "tsc src/lib/units.ts src/lib/fieldPresets.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/units.test.mjs",
+    "test:units": "tsc src/lib/units.ts src/lib/fieldPresets.ts src/lib/settings.ts src/lib/flow.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/units.test.mjs tests/settings.test.mjs",
     "test:e2e-profile": "node scripts/e2e-profile.mjs",
     "test:boundaries": "node --test tests/boundaries.test.mjs tests/header-nav.test.mjs",
     "test:tools": "tsc src/lib/ai/toolContracts.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/tool-contracts.test.mjs",
-    "test:economics": "tsc src/lib/fieldShiftEngine.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --resolveJsonModule --esModuleInterop --types node && node --test tests/economics-honest.test.mjs"
+    "test:economics": "tsc src/lib/fieldShiftEngine.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --resolveJsonModule --esModuleInterop --types node && node --test tests/economics-honest.test.mjs",
+    "test:e2e-units": "node scripts/e2e-units-settings.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

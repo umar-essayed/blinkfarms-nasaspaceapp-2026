@@ -25,7 +25,7 @@ import {
   voiceErrorMessage,
   writeTtsAutoplay,
 } from '../src/lib/voice.ts';
-import { transcribeAudio } from '../.test-dist/voiceTranscription.js';
+import { transcribeAudio } from '../.test-dist/ai/voiceTranscription.js';
 
 const okEnv = { secureContext: true, hasMediaDevices: true, hasRecorder: true };
 const domErr = (name) => Object.assign(new Error(name), { name });
