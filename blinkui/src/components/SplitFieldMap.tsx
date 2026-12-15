@@ -473,11 +473,11 @@ export default function SplitFieldMap({
           : 'Your boundary'
         : boundaryProvenance === 'illustrative_sample'
           ? ar
-            ? '📐 عينة توضيحية — ليست رسمية'
-            : '📐 Illustrative sample — not official'
+            ? 'عينة توضيحية — ليست رسمية'
+            : 'Illustrative sample — not official'
           : ar
-            ? '⚠️ مصدر غير مؤكد — تحقق'
-            : '⚠️ Unverified origin — check first';
+            ? 'مصدر غير مؤكد — تحقق'
+            : 'Unverified origin — check first';
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="relative h-[52dvh] w-full select-none overflow-hidden bg-[#243023] sm:h-[440px] lg:h-[480px] [&_.leaflet-control-attribution]:!max-w-[72vw] [&_.leaflet-control-attribution]:!overflow-hidden [&_.leaflet-control-attribution]:!text-ellipsis [&_.leaflet-control-attribution]:!whitespace-nowrap [&_.leaflet-control-attribution]:!bg-black/45 [&_.leaflet-control-attribution]:!px-2 [&_.leaflet-control-attribution]:!py-0.5 [&_.leaflet-control-attribution]:!text-[10px] [&_.leaflet-control-attribution]:!text-white/90">

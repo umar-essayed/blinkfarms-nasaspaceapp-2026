@@ -5,6 +5,7 @@ import { DataAvailabilityStatus, Language } from '@/lib/types';
 import { fmtNum, t } from '@/lib/i18n';
 import Link from 'next/link';
 import { UserProfile } from './AuthGateway';
+import { LeafIcon, UserIcon, XIcon } from './Icons';
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -91,13 +92,13 @@ export default function ProfileModal({
           aria-label={ar ? 'إغلاق' : 'Close'}
           className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[#EDE6D9] hover:bg-[#E2D8C6] text-[#576855] flex items-center justify-center text-sm font-bold transition-all shadow-xs"
         >
-          ✕
+          <XIcon className="w-4 h-4" />
         </button>
 
         <div className="text-center pt-2 space-y-2">
           <div className="relative w-16 h-16 mx-auto">
             <div className="w-16 h-16 rounded-3xl bg-[#EDE6D9] text-[#384536] font-extrabold text-2xl flex items-center justify-center shadow-xs border border-[#384536]/10">
-              👨‍🌾
+              <UserIcon className="w-8 h-8" />
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -152,7 +153,7 @@ export default function ProfileModal({
             }}
             className="w-full py-2.5 rounded-2xl bg-[#EDE6D9] hover:bg-[#E2D8C6] text-xs font-bold text-[#243023] transition-all active:scale-95 shadow-xs"
           >
-            {ar ? '🌾 تغيير أو تحديد حقل آخر' : '🌾 Change Field Location'}
+            <LeafIcon className="w-4 h-4 inline-block align-[-2px]" /> {ar ? 'تغيير أو تحديد حقل آخر' : 'Change Field Location'}
           </button>
           {/* Fields/settings live here so the dashboard header stays the
               original single row (logo + field + 3 tabs + profile + lang). */}

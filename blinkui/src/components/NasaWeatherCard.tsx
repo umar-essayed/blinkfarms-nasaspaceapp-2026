@@ -152,7 +152,7 @@ export default function NasaWeatherCard({
         {cell(
           d.wind,
           `${fmtNum(windKmH, lang, 0)} ${lang === 'ar' ? 'كم/س' : 'km/h'}`,
-          lang === 'ar' ? 'على ارتفاع ٢م (WS2M)' : 'At 2m (WS2M)'
+          lang === 'ar' ? 'على ارتفاع 2م (WS2M)' : 'At 2m (WS2M)'
         )}
         {cell(d.humidity, `${fmtNum(obs.rh_pct.value, lang, 0)}%`, 'RH2M')}
         {cell(

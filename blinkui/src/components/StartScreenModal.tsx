@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import type { Language } from '@/lib/types';
+import { XIcon } from './Icons';
 import {
   DEMO_FIELDS,
   DEMO_FIELD_PROVENANCE,
@@ -108,7 +109,7 @@ export default function StartScreenModal({
               aria-label={ar ? 'إغلاق' : 'Close'}
               className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[#EDE6D9] text-[#576855] transition active:scale-95"
             >
-              ✕
+              <XIcon className="w-4 h-4" />
             </button>
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-[#243023] sm:text-3xl">

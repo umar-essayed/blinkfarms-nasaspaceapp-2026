@@ -345,7 +345,7 @@ export default function FieldMap({
             ? 'الحدود متقاطعة — رتّب النقاط حول الأرض'
             : 'Boundary crosses itself — order points around the field'
           : ar
-            ? '٣ نقاط على الأقل'
+            ? '3 نقاط على الأقل'
             : 'At least 3 points'
       );
       return;

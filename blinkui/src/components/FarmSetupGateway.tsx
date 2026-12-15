@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Language } from '@/lib/types';
-import { CheckIcon, LeafIcon, MapIcon, MapPinIcon } from '@/components/Icons';
+import { CheckIcon, LeafIcon, MapIcon, MapPinIcon, XIcon } from '@/components/Icons';
 import {
   DEMO_FIELDS,
   DEMO_FIELD_PROVENANCE,
@@ -162,7 +162,7 @@ export default function FarmSetupGateway({ lang, onSelectPreset, onSelectCustom,
             aria-label={ar ? 'إغلاق إعداد الحقل' : 'Close field setup'}
             className="absolute end-3 top-3 flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[#EDE6D9] text-sm font-bold text-[#384536] transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#384536]"
           >
-            ✕
+            <XIcon className="w-4 h-4" />
           </button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" className="mx-auto h-11 w-11 object-contain" />

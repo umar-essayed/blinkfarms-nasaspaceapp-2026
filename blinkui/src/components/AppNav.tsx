@@ -108,7 +108,7 @@ export function AppHeader({
       <div className="bf-header-inner">
         <Link href="/dashboard" className="bf-brand" aria-label="BlinkFarms">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="" width={36} height={36} />
+          <img src="/logo.svg" alt="" width={36} height={36} />
           <span className="bf-brand-name" dir="ltr">BlinkFarms</span>
         </Link>
         {/* Desktop/tablet segmented pill nav, as in the original header */}

@@ -679,7 +679,9 @@ export default function BlinkFarmsApp() {
                 )}
                 {DEMO_FIELDS.map((f) => (
                   <option key={f.id} value={f.id} className="bg-[#FAF7F2] text-[#243023]">
-                    {lang === 'ar' ? f.nameAr : f.nameEn}
+                    {lang === 'ar'
+                      ? `${f.nameAr.replace(/^عينة توضيحية\s+/, '')} · عينة`
+                      : `${f.nameEn.replace(/^Illustrative sample\s+/i, '')} · sample`}
                   </option>
                 ))}
                 <option value="open_setup" className="bg-[#FAF7F2] font-bold text-[#384536]">

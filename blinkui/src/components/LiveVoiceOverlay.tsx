@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Language } from '@/lib/types';
+import { XIcon } from './Icons';
 
 interface LiveVoiceOverlayProps {
   isOpen: boolean;
@@ -409,7 +410,7 @@ export default function LiveVoiceOverlay({
           className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[#FAF7F2] flex items-center justify-center transition-all"
           title={lang === 'ar' ? 'إغلاق الصوت والرجوع للشات' : 'Close voice and return to chat'}
         >
-          ✕
+          <XIcon className="w-4 h-4" />
         </button>
       </div>
 

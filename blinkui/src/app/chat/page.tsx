@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import { GlobeIcon, MenuIcon, MicIcon, SendIcon, StopIcon, VolumeIcon, XIcon } from '@/components/Icons';
+import { GlobeIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import ToolExecutionBadge from '@/components/ToolExecutionBadge';
@@ -672,7 +672,7 @@ export default function DedicatedChatPage() {
                 aria-label={lang === 'ar' ? 'إغلاق المحادثات' : 'Close chats'}
                 className="p-1.5 rounded-xl hover:bg-[#EDE6D9] text-[#576855] text-xs font-bold"
               >
-                ✕
+                <XIcon className="w-4 h-4" />
               </button>
             </div>
 
@@ -714,7 +714,7 @@ export default function DedicatedChatPage() {
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs shrink-0" aria-hidden="true">💬</span>
+                  <MessageCircleIcon className="w-4 h-4 shrink-0" />
                   <span className="truncate text-xs">{s.title}</span>
                 </div>
 
@@ -724,7 +724,7 @@ export default function DedicatedChatPage() {
                   aria-label={lang === 'ar' ? 'حذف المحادثة' : 'Delete chat'}
                   className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[#A8382B] hover:bg-[#A8382B]/10 text-xs transition-opacity shrink-0"
                 >
-                  🗑️
+                  <TrashIcon className="w-4 h-4" />
                 </button>
               </div>
             ))}
@@ -735,7 +735,7 @@ export default function DedicatedChatPage() {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-bold text-[#243023]">
                 <div className="flex items-center gap-1.5">
-                  <span aria-hidden="true">🧠</span>
+                  <SparklesIcon className="w-4 h-4" />
                   <span>{lang === 'ar' ? 'ملاحظات الجهاز' : 'Device notes'}</span>
                 </div>
                 {centralMemory.length > 0 && (
@@ -771,7 +771,7 @@ export default function DedicatedChatPage() {
               href="/dashboard"
               className="w-full py-2 px-3 rounded-xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold flex items-center justify-center gap-2 transition-all border border-[#384536]/10 shadow-xs"
             >
-              <span aria-hidden="true">🛰️</span>
+              <SatelliteIcon className="w-4 h-4" />
               <span>{lang === 'ar' ? 'الرادار' : 'Radar'}</span>
             </Link>
           </div>
@@ -863,7 +863,7 @@ export default function DedicatedChatPage() {
                   {m.sender === 'assistant' && m.toolsUsed && m.toolsUsed.length > 0 && (
                     <div className="mb-2 pb-2 border-b border-[#384536]/8 space-y-1.5">
                       <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#576855]">
-                        <span aria-hidden="true">⚡</span>
+                        <LightningIcon className="w-3.5 h-3.5" />
                         <span>{lang === 'ar' ? 'الأدوات:' : 'Tools:'}</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -931,7 +931,7 @@ export default function DedicatedChatPage() {
                         className="text-[11px] p-1 rounded-lg hover:bg-[#FAF7F2] text-[#576855] hover:text-[#384536] transition-all flex items-center gap-1 font-medium"
                         title={speakingMessageId === m.id ? 'إيقاف الصوت' : 'استمع للإجابة بصوت المرشد'}
                       >
-                        <span aria-hidden="true">{speakingMessageId === m.id ? '⏹️' : '🔊'}</span>
+                        {speakingMessageId === m.id ? <StopIcon className="w-4 h-4" /> : <VolumeIcon className="w-4 h-4" />}
                         <span className="text-[10px] hidden sm:inline">
                           {speakingMessageId === m.id
                             ? (lang === 'ar' ? 'إيقاف' : 'Stop')

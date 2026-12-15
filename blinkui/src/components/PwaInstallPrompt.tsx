@@ -143,13 +143,13 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
             <ol className="rounded-2xl bg-[#FAF7F2] border border-[#384536]/8 p-3.5 space-y-2.5 text-start text-[13px] font-medium text-[#243023] list-none">
               {isIos ? (
                 <>
-                  <li>{ar ? '١. اضغط زر المشاركة في سفاري.' : '1. Tap the Share button in Safari.'}</li>
-                  <li>{ar ? '٢. اختر «إضافة إلى الشاشة الرئيسية».' : '2. Choose “Add to Home Screen”.'}</li>
+                  <li>{ar ? '1. اضغط زر المشاركة في سفاري.' : '1. Tap the Share button in Safari.'}</li>
+                  <li>{ar ? '2. اختر «إضافة إلى الشاشة الرئيسية».' : '2. Choose “Add to Home Screen”.'}</li>
                 </>
               ) : (
                 <>
-                  <li>{ar ? '١. افتح قائمة المتصفح (⋮).' : '1. Open the browser menu (⋮).'}</li>
-                  <li>{ar ? '٢. اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».' : '2. Choose “Install app” or “Add to Home screen”.'}</li>
+                  <li>{ar ? '1. افتح قائمة المتصفح (⋮).' : '1. Open the browser menu (⋮).'}</li>
+                  <li>{ar ? '2. اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».' : '2. Choose “Install app” or “Add to Home screen”.'}</li>
                 </>
               )}
             </ol>

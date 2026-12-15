@@ -68,7 +68,7 @@ export default function EquationsSheet({
       note: ar ? 'مخرج نموذج المحرك' : 'Engine model output',
     },
     {
-      name: ar ? 'تغير ESI في ٧ أيام' : '7-day ESI change',
+      name: ar ? 'تغير ESI في 7 أيام' : '7-day ESI change',
       formula: 'ΔESI7d = ESIt − ESIt−7',
       value: telemetry ? fmtNum(telemetry.deltaESI7d, lang, 2) : d.unavailable,
       note: ar ? 'كما حسبه المحرك' : 'As computed by the engine',

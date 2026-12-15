@@ -222,7 +222,7 @@ export function buildUnifiedFarmVitals(
       urgencyLevel,
       optimalWindowAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا غير متاح حاليًا',
       optimalWindowEn: 'Not computed — needs an hourly forecast',
-      summaryAr: `عمق الري المرجع من المحرك: ${depthMm.toFixed(1)} مم (${volumePerFeddanM3.toLocaleString('ar-EG')} م³/فدان بالتحويل).`,
+      summaryAr: `عمق الري المرجع من المحرك: ${depthMm.toFixed(1)} مم (${volumePerFeddanM3.toLocaleString('ar-EG-u-nu-latn')} م³/فدان بالتحويل).`,
       summaryEn: `Engine irrigation depth: ${depthMm.toFixed(1)} mm (${volumePerFeddanM3.toLocaleString('en-US')} m³/feddan by conversion).`,
     },
     sprayWindow: {

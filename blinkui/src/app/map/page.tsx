@@ -9,6 +9,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { DEMO_FIELDS, calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
+import { SatelliteIcon } from '@/components/Icons';
 import {
   clearCustomField,
   readCustomField,
@@ -22,7 +23,7 @@ const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   ssr: false,
   loading: () => (
     <div className="w-full aspect-[16/9] min-h-[220px] max-h-[520px] rounded-3xl bg-neutral-900 animate-pulse flex flex-col items-center justify-center text-xs font-semibold text-neutral-400 gap-2" role="status" aria-busy="true">
-      <span className="text-3xl animate-spin" aria-hidden="true">🛰️</span>
+      <SatelliteIcon className="w-8 h-8 animate-spin" />
       <span>تحميل الخريطة…</span>
     </div>
   ),
