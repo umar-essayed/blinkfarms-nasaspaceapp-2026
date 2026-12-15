@@ -59,7 +59,7 @@ et0_mm_day, wind_max_ms}`.
 
 `POST /api/v1/telemetry/live` (مصادقة المحرك نفسها) يلفّ الاثنين.
 params اختيارية: `ndvi, kc, z_r_m, irrigation_efficiency, area_feddan,
-esi_prior_7d, gdd_accum, gdd_maturity, t_opt_c` (+ `crop_id` لعمق جذر
+esi_prior_7d, gdd_accum, gdd_maturity, t_opt_c, field_measurement` (+ `crop_id` لعمق جذر
 افتراضي معلن). كل توصية: `{value|null, unit, status: ok|degraded|unavailable,
 inputs_used[], assumptions[], limitations[], missing_reason, ...}`
 
@@ -87,3 +87,23 @@ status, limitations, missing_reason}`.
    ومرحلة المحصول يحكمان فعليًا.
 4. خلط θ النموذجية بحدود SoilGrids قد يتعارض (θ خارج [θwp, θfc])؛ الحالة
    تتحول degraded مع سبب، والقيمة الخام غير المقصوصة في `rew_raw_unclipped`.
+
+## R11: مجال عدم اليقين والقياس الميداني
+
+`recommendations.irrigation` تحمل أيضًا: `depth_range_mm` (مجال حساسية
+معلن — خطوة θ نموذجية ±0.02 × مصدرا حدود التربة — **مش فترة ثقة**؛
+ومعه `refill_low/high_mm` للاحتياج الكلي غير المحكوم)،
+`volume_range_per_feddan_m3`/`volume_range_total_m3`،
+`split_application` (باقي فوق حد الجرعة الواحدة، مشروط بإعادة القياس)،
+`saturation_warning`، و`calibration`
+(`uncalibrated_model` | `field_measurement_applied` |
+`field_measurement_stale`) مع `field_measurement` (العمر/الوزن/الوسم).
+تعارض شديد = لا رقم أساسي ولا مجال.
+
+`field_measurement` اختياري: `{theta_m3m3, theta_measured_at,
+irrigation_depth_mm, irrigation_at}` — كل قيمة بتاريخها. قيم مستحيلة
+(θ>0.65، ري>300مم، مستقبل/بلا تاريخ) = 422. الوزن معلن:
+`0.90×0.5^(العمر/3 أيام)` وصفر بعد 14 يوم (قديم موسوم غير مستخدم).
+القياس يُخزن بذاكرة الحقل owner-scoped (`wizard.fieldMeasurements`)
+ومفتاح كاش القرار يحمل بصمته فلا يتسرب قرار مصحح لمستخدم آخر.
+التفاصيل والأرقام: `docs/AGRONOMY_SOURCES.md` قسم R11.

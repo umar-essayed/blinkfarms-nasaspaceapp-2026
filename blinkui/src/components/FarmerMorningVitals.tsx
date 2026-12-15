@@ -54,6 +54,22 @@ interface FarmerMorningVitalsProps {
   depthUnavailable?: 'no_crop' | 'soil_source' | 'conflict' | 'other' | null;
   /** Crop behind the numbers, e.g. user-entered or sample assumption. */
   cropNote?: string | null;
+  /** Declared sensitivity range for the depth (mm), not a CI. */
+  depthRangeMm?: {
+    low: number;
+    high: number;
+    refillLow: number | null;
+    refillHigh: number | null;
+    cappedByBound: boolean;
+  } | null;
+  volumeRangePerFeddanM3?: { low: number; high: number } | null;
+  splitRemainderMm?: number | null;
+  saturationWarning?: boolean;
+  calibration?:
+    | 'uncalibrated_model'
+    | 'field_measurement_applied'
+    | 'field_measurement_stale';
+  measurementAgeDays?: number | null;
   onOpenScienceModal?: (
     tab?: 'diagnostic' | 'satellites' | 'equations' | 'topsis',
     eqId?: number,
@@ -118,6 +134,12 @@ export default function FarmerMorningVitals({
   kc,
   depthUnavailable,
   cropNote,
+  depthRangeMm,
+  volumeRangePerFeddanM3,
+  splitRemainderMm,
+  saturationWarning,
+  calibration,
+  measurementAgeDays,
   onOpenScienceModal,
   onRetry,
 }: FarmerMorningVitalsProps) {
@@ -292,6 +314,11 @@ export default function FarmerMorningVitals({
                 : ar
                   ? 'التقدير متدهور — اتأكد من رطوبة الأرض قبل الري'
                   : 'Degraded estimate — check soil moisture before irrigating'}
+              {calibration !== 'field_measurement_applied' && (
+                <span className="font-bold text-[#7E907C]">
+                  · {ar ? 'نموذج غير معاير ميدانيًا' : 'Uncalibrated model'}
+                </span>
+              )}
             </p>
           ) : (
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs font-bold text-[#7E907C]">
@@ -299,12 +326,40 @@ export default function FarmerMorningVitals({
                 <N>{fmtNum(depthMm, lang, 1)}</N> {ar ? 'مم' : 'mm'}
                 {netOnly ? (ar ? ' صافي' : ' net') : ''}
               </span>
-              {areaFeddan > 0 && irr.volumeTotalFieldM3 !== null && (
+              {depthRangeMm && depthRangeMm.high - depthRangeMm.low >= 0.5 && (
                 <span>
-                  · <N>{fmtNum(irr.volumeTotalFieldM3, lang, 0)}</N> {ar ? 'م³ للحقل' : 'm³ total'}
+                  · {ar ? 'المجال' : 'range'}{' '}
+                  <N>
+                    {fmtNum(depthRangeMm.low, lang, 0)}–{fmtNum(depthRangeMm.high, lang, 0)}
+                  </N>{' '}
+                  {ar ? 'مم' : 'mm'}
                 </span>
               )}
-              <span>· {ar ? 'تقدير نموذج' : 'Model estimate'}</span>
+              {volumeRangePerFeddanM3 &&
+                volumeRangePerFeddanM3.high - volumeRangePerFeddanM3.low >= 1 && (
+                  <span>
+                    ·{' '}
+                    <N>
+                      {fmtNum(volumeRangePerFeddanM3.low, lang, 0)}–
+                      {fmtNum(volumeRangePerFeddanM3.high, lang, 0)}
+                    </N>{' '}
+                    {ar ? 'م³/فدان' : 'm³/feddan'}
+                  </span>
+                )}
+              <span>
+                ·{' '}
+                {calibration === 'field_measurement_applied'
+                  ? ar
+                    ? `مصحح بقياس ميداني${measurementAgeDays !== null && measurementAgeDays !== undefined ? ` (${measurementAgeDays < 1 ? 'النهاردة' : `من ${Math.round(measurementAgeDays)} يوم`})` : ''}`
+                    : `Field-measurement corrected${measurementAgeDays !== null && measurementAgeDays !== undefined ? ` (${measurementAgeDays < 1 ? 'today' : `${Math.round(measurementAgeDays)}d old`})` : ''}`
+                  : calibration === 'field_measurement_stale'
+                    ? ar
+                      ? 'قياس قديم مش مستخدم — نموذج غير معاير ميدانيًا'
+                      : 'Stale measurement not used — uncalibrated model'
+                    : ar
+                      ? 'نموذج غير معاير ميدانيًا'
+                      : 'Uncalibrated model — no field measurement'}
+              </span>
             </p>
           )}
         </div>
@@ -424,6 +479,49 @@ export default function FarmerMorningVitals({
                   </>
                 )}
               </>
+            )}
+          {depthRangeMm &&
+            detailRow(
+              ar ? 'مجال العمق (حساسية معلنة)' : 'Depth range (declared sensitivity)',
+              depthRangeMm.cappedByBound &&
+                depthRangeMm.refillLow !== null &&
+                depthRangeMm.refillHigh !== null ? (
+                <>
+                  {ar ? 'الجرعة عند الحد؛ الاحتياج الكلي' : 'Dose at bound; total need'}{' '}
+                  <N>
+                    {fmtNum(depthRangeMm.refillLow, lang, 0)}–
+                    {fmtNum(depthRangeMm.refillHigh, lang, 0)}
+                  </N>{' '}
+                  {ar ? 'مم' : 'mm'}
+                </>
+              ) : (
+                <>
+                  <N>
+                    {fmtNum(depthRangeMm.low, lang, 0)}–{fmtNum(depthRangeMm.high, lang, 0)}
+                  </N>{' '}
+                  {ar ? 'مم' : 'mm'}
+                </>
+              ),
+              ar
+                ? 'مجال حساسية معلن (رطوبة النموذج ومصدر حدود التربة)، مش فترة ثقة إحصائية'
+                : 'Declared sensitivity range (model moisture + soil-limit source), not a statistical confidence interval'
+            )}
+          {splitRemainderMm !== null &&
+            splitRemainderMm !== undefined &&
+            splitRemainderMm > 0 &&
+            detailRow(
+              ar ? 'باقي الاحتياج' : 'Remaining need',
+              <>
+                <N>{fmtNum(splitRemainderMm, lang, 0)}</N> {ar ? 'مم' : 'mm'} ·{' '}
+                {ar ? 'بعد إعادة قياس الرطوبة بس' : 'only after re-measuring moisture'}
+              </>
+            )}
+          {saturationWarning &&
+            detailRow(
+              ar ? 'تشبع' : 'Saturation',
+              ar
+                ? 'التربة عند/فوق السعة الحقلية — الري دلوقتي يتصرف أو يغرّق'
+                : 'Soil at/above field capacity — irrigating now drains or waterlogs'
             )}
           {cropNote && detailRow(ar ? 'المحصول' : 'Crop', cropNote)}
           {et0MmDay !== null &&

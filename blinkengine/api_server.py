@@ -67,7 +67,10 @@ from audit_logger import sanitize_id, resolve_run_dir
 from live_data import SOURCE_REGISTRY, fetch_live_bundle, fetch_source
 from live_inputs import collect_live_inputs
 from live_engine import compute_live_recommendations
-from agronomy import assess_soil_water, effective_root_depth_m
+from agronomy import (
+    MEASURED_IRRIGATION_MAX_MM, MEASURED_THETA_MAX,
+    assess_soil_water, effective_root_depth_m, validate_field_measurement,
+)
 
 app = FastAPI(
     title="BlinkEngine API",
@@ -688,6 +691,9 @@ def compute_telemetry(req: TelemetryRequest):
             "cappedByRaw": irr_assess["capped_by_raw"] if irr_assess else False,
             "conflictLevel": irr_assess["conflict_level"] if irr_assess else None,
             "decision": irr_assess["decision"] if irr_assess else None,
+            "depthRangeMm": irr_assess["depth_range_mm"] if irr_assess else None,
+            "splitApplication": irr_assess["split_application"] if irr_assess else None,
+            "saturationWarning": irr_assess["saturation_warning"] if irr_assess else False,
             "optimalWindowAr": None,
             "optimalWindowEn": None,
             "windowNote": "unavailable: no hourly forecast input",
@@ -781,6 +787,24 @@ def compute_telemetry(req: TelemetryRequest):
 
 
 
+class FieldMeasurementInput(StrictModel):
+    """User-entered field measurement (R11): measured soil moisture and/or
+    last actual irrigation depth, each with its own date. Bounds mirror
+    agronomy.validate_field_measurement; impossible values are 422, never
+    clipped into a plausible-looking correction."""
+    theta_m3m3: Optional[float] = Field(None, gt=0, le=MEASURED_THETA_MAX)
+    theta_measured_at: Optional[str] = Field(None, max_length=40)
+    irrigation_depth_mm: Optional[float] = Field(
+        None, gt=0, le=MEASURED_IRRIGATION_MAX_MM)
+    irrigation_at: Optional[str] = Field(None, max_length=40)
+
+    @model_validator(mode="after")
+    def _dated_and_not_future(self):
+        # Raises ValueError -> 422 for undated/future/impossible entries.
+        validate_field_measurement(self.model_dump(exclude_none=True))
+        return self
+
+
 class LiveTelemetryRequest(StrictModel):
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
@@ -797,6 +821,8 @@ class LiveTelemetryRequest(StrictModel):
     planting_date: Optional[str] = Field(None, max_length=32)  # ISO date; enables Kc stage + ETc
     days_after_planting: Optional[float] = Field(None, ge=0, le=1000.0)
     include_nasa_power: bool = True
+    # Optional dated field measurement correcting modelled theta (R11).
+    field_measurement: Optional[FieldMeasurementInput] = None
 
 
 @app.post("/api/v1/telemetry/live", dependencies=[Depends(verify_api_authorization)])
@@ -832,6 +858,8 @@ def compute_live_telemetry(req: LiveTelemetryRequest):
         "area_feddan": req.area_feddan, "esi_prior_7d": req.esi_prior_7d,
         "gdd_accum": req.gdd_accum, "gdd_maturity": req.gdd_maturity,
         "t_opt_c": req.t_opt_c,
+        "field_measurement": (req.field_measurement.model_dump(exclude_none=True)
+                              if req.field_measurement else None),
     })
     result["success"] = True
     result["crop_id"] = req.crop_id

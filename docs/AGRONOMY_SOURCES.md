@@ -99,6 +99,68 @@ null urban pixels at city coordinates — one retry added; nulls stay null.
 - Optimizer accepts `p_depletion, etc_mm_day, ec_water_ds_m,
   ec_threshold_ds_m`; `prescribed_depth_mm` may be null on conflict.
 
+## R11: uncertainty range + field measurement
+
+The single confident depth is gone. `assess_soil_water` also returns:
+
+- `depth_range_mm {low_mm, high_mm, refill_low_mm, refill_high_mm,
+  dose_range_capped_by_bound, drivers[], basis}` — a **declared
+  sensitivity range, not a confidence interval**. No measured error
+  variances exist for modelled θ or the soil map at a given field, so a
+  statistical interval would be invented. Scenarios: soil-limit sources
+  (primary vs Saxton-Rawls cross-check when texture is available) ×
+  modelled θ shifted by a declared step of ±0.02 m³/m³. Every scenario
+  runs the same RAW/TAW bound; severe-conflict scenarios are excluded
+  and counted. When every scenario hits the bound the dose range
+  collapses to it while the uncapped need (`refill_*`) still varies —
+  both are reported so the collapse cannot fake certainty. Root depth,
+  Kc/p and efficiency are held fixed and named as excluded drivers.
+- `split_application {first_dose_mm, remainder_mm}` when refill exceeds
+  the single-dose bound: the remainder is conditional on re-measuring,
+  not a scheduled second dose. **No per-method practical maximum** is
+  stated (`method_max_mm: null`): without a measured infiltration rate
+  a drip/flood cap would be invented.
+- `saturation_warning` when effective θ ≥ θFC (or a credited irrigation
+  exceeds storage to FC, excess reported as drained/run off).
+- `calibration`: `uncalibrated_model` (labelled in the UI where the
+  decision shows) unless a dated user field measurement was applied.
+
+Field measurement (`field_measurement` on `POST /api/v1/telemetry/live`:
+`theta_m3m3`+`theta_measured_at` and/or
+`irrigation_depth_mm`+`irrigation_at`): stored per field in the owner's
+field record (`wizard.fieldMeasurements`, owner-scoped row; device-local
+owner+field-scoped fallback labelled device-only). Correction method is
+declared, not FAO-56 (no probe-vs-model blending formula exists without
+error variances): measured θ blends over modelled θ with weight
+`0.90 × 0.5^(age_days/3)`, zero past 14 days (labelled stale, unused).
+The θ sensitivity step scales by the remaining model share (1−w). A last
+irrigation is credited as applied depth minus ETc since (today's ETc,
+declared approximation; uncreditable without ETc past one day), capped
+at field capacity, and never double-counted when a later θ reading
+already reflects it. Impossible values (θ > 0.65 porosity bound,
+irrigation > 300 mm, future/undated) are rejected 422/400 at engine,
+proxy and storage boundaries — never clipped. A fresh measurement can
+resolve a model-vs-map severe conflict; the gate itself is unchanged
+(severe ⇒ no primary number, no range, urgency only). Probe/entry error
+is unknown and explicitly not inside the range.
+
+Before → after (same inputs, net mm; volume = depth × 4.20083 m³/feddan):
+
+| Case | Before (single) | After: dose + range | Uncapped need range | Split remainder |
+|---|---|---|---|---|
+| Tanta-like maize sample (θ .20, FC .323, WP .163, p .55, basis .81 m, alt FC .29/WP .19) | 71.3 | 71.3, range 44.5–71.3 (187–300 m³/feddan) | 56.7–115.8 | 28.3 |
+| Zagazig clover (documented R8 values) | 66.4 | 66.4 at bound, dose range collapsed | 77.8–110.2 | 27.6 |
+| Sandy tomato (θ .085, FC .12, WP .05, z .7 m) | 17.6 | 17.6, range 10.5–17.6 (44–74 m³/feddan) | 10.5–38.5 | 6.9 |
+| Tanta-like + measured θ 26% (6 h old) | 71.3 | 58.3, range 29.2–60.8, urgency on_schedule | — | — |
+
+The Tanta magnitude itself is mostly arithmetic, not a bug: AWC ≈ 0.16
+× 0.81 m basis × p 0.55 ≈ 71 mm RAW on Delta clay, with refill ≈ 100 mm.
+What was wrong was presenting it as one confident number from an
+uncalibrated cross-model θ, a catalog root depth for an assumed sample
+crop with no planting date, and no way for the farmer's own reading to
+correct it. All three are now labelled or correctable; the number is
+not cosmetically shrunk.
+
 ## Not proven
 
 No field calibration exists: θ, θFC/θWP, Kc, prices and yields are

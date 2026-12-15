@@ -24,6 +24,12 @@ import {
 } from './decisionCache';
 
 export type { DecisionCacheMeta };
+import {
+  measurementFingerprint,
+  measurementForEngine,
+  type FieldMeasurement,
+} from './fieldMeasurement';
+export type { FieldMeasurement };
 
 export {
   resolveEngineBaseUrl,
@@ -633,6 +639,33 @@ export interface LiveDecisionResponse {
       urgency_basis_rew: number | null;
       precip_forecast_next_24h_mm: number | null;
       assumptions: { name: string; value: unknown; source: string }[];
+      /** Declared sensitivity range (not a confidence interval). */
+      depth_range_mm?: {
+        low_mm: number;
+        high_mm: number;
+        refill_low_mm?: number;
+        refill_high_mm?: number;
+        dose_range_capped_by_bound?: boolean;
+        drivers?: string[];
+      } | null;
+      volume_range_per_feddan_m3?: { low_m3: number; high_m3: number } | null;
+      volume_range_total_m3?: { low_m3: number; high_m3: number } | null;
+      split_application?: {
+        first_dose_mm: number;
+        remainder_mm: number;
+      } | null;
+      saturation_warning?: boolean;
+      calibration?:
+        | 'uncalibrated_model'
+        | 'field_measurement_applied'
+        | 'field_measurement_stale';
+      field_measurement?: {
+        theta_age_days?: number | null;
+        irrigation_age_days?: number | null;
+        theta_weight?: number;
+        stale?: boolean;
+        applied?: boolean;
+      } | null;
     };
     esi: LiveRecommendation & { eta_mm_day: number | null };
     spray: LiveRecommendation & { windows_next_48h: unknown[] };
@@ -663,6 +696,8 @@ export async function fetchLiveDecisionFromPython(params: {
   /** User-entered planting date (ISO); enables Kc stage + ETc. */
   plantingDate?: string;
   areaFeddan?: number;
+  /** Dated user field measurement correcting modelled moisture (R11). */
+  fieldMeasurement?: FieldMeasurement | null;
   timeoutMs?: number;
   signal?: AbortSignal;
   forceRefresh?: boolean;
@@ -672,7 +707,10 @@ export async function fetchLiveDecisionFromPython(params: {
   // call with headroom instead of the old 25 s UI timeout that fired
   // while a sequential engine (52 s worst case) was still working.
   const timeoutMs = params.timeoutMs ?? 20_000;
-  const key = decisionCacheKey(params);
+  const key = decisionCacheKey({
+    ...params,
+    measurementFingerprint: measurementFingerprint(params.fieldMeasurement),
+  });
 
   const producer = async (): Promise<LiveDecisionResponse> => {
     const controller = new AbortController();
@@ -700,6 +738,7 @@ export async function fetchLiveDecisionFromPython(params: {
           crop_id: params.cropId || undefined,
           planting_date: params.plantingDate || undefined,
           area_feddan: params.areaFeddan,
+          field_measurement: measurementForEngine(params.fieldMeasurement),
         }),
         signal: controller.signal,
       });

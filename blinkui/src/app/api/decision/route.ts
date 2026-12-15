@@ -9,6 +9,7 @@
 import { NextResponse } from 'next/server';
 import { fetchLiveDecisionFromPython } from '@/lib/pythonBridgeClient';
 import { parsePlantingDate } from '@/lib/flow';
+import { validateFieldMeasurement } from '@/lib/fieldMeasurement';
 import { apiErrorBody, createRateLimiter, finiteNumberInRange } from '@/lib/server/proxyGuards';
 
 export const runtime = 'nodejs';
@@ -93,6 +94,22 @@ export async function POST(request: Request) {
     plantingDate = parsed;
   }
 
+  // Optional dated field measurement (R11). Validated with the same
+  // bounds as the engine; impossible/future/undated readings are 400,
+  // never clipped into a plausible correction.
+  let fieldMeasurement;
+  const measurementRaw = body.field_measurement ?? body.fieldMeasurement;
+  if (measurementRaw !== undefined && measurementRaw !== null) {
+    const parsed = validateFieldMeasurement(measurementRaw);
+    if (!parsed.ok) {
+      return badRequest(
+        'invalid_field_measurement',
+        `field_measurement rejected: ${parsed.error}.`
+      );
+    }
+    fieldMeasurement = parsed.value;
+  }
+
   try {
     const data = await fetchLiveDecisionFromPython({
       lat,
@@ -100,6 +117,7 @@ export async function POST(request: Request) {
       cropId,
       plantingDate,
       areaFeddan,
+      fieldMeasurement,
       timeoutMs: ENGINE_TIMEOUT_MS,
       signal: request.signal,
     });

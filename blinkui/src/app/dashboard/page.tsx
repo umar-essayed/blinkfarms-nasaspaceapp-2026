@@ -40,6 +40,15 @@ import {
   setupChecklist,
 } from '@/lib/flow';
 import { accountApi } from '@/lib/accountClient';
+import {
+  appendMeasurement,
+  latestMeasurement,
+  measurementFingerprint,
+  measurementStorageKey,
+  parseStoredMeasurement,
+  type FieldMeasurement,
+} from '@/lib/fieldMeasurement';
+import FieldMeasurementEntry from '@/components/FieldMeasurementEntry';
 import { PageLoading } from '@/components/AppNav';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
@@ -159,7 +168,30 @@ export default function BlinkFarmsApp() {
     etcMmDay: number | null;
     kc: number | null;
     depthUnavailable: 'no_crop' | 'soil_source' | 'conflict' | 'other' | null;
+    depthRangeMm: {
+      low: number; high: number;
+      refillLow: number | null; refillHigh: number | null;
+      cappedByBound: boolean;
+    } | null;
+    volumeRangePerFeddanM3: { low: number; high: number } | null;
+    splitRemainderMm: number | null;
+    saturationWarning: boolean;
+    calibration:
+      | 'uncalibrated_model'
+      | 'field_measurement_applied'
+      | 'field_measurement_stale';
+    measurementAgeDays: number | null;
   } | null>(null);
+  // R11 field measurement for the current field only (account record
+  // when one matches, else owner-scoped device copy, labelled).
+  const [fieldMeasurement, setFieldMeasurement] =
+    useState<FieldMeasurement | null>(null);
+  const [measurementStorage, setMeasurementStorage] =
+    useState<'account' | 'device' | null>(null);
+  // Field key whose measurement load finished; the decision waits for it
+  // so a corrected field never flashes the uncalibrated decision first.
+  const [measurementLoadedFor, setMeasurementLoadedFor] =
+    useState<string | null>(null);
 
   /** Changing field wipes every trace of the previous field's data. */
   const clearFieldData = useCallback(() => {
@@ -169,6 +201,9 @@ export default function BlinkFarmsApp() {
     setTelemetryStatus('loading');
     setSimulationStatus('loading');
     setDecisionMeta(null);
+    // A measurement belongs to one field; never carry it across a switch.
+    setFieldMeasurement(null);
+    setMeasurementStorage(null);
     setScienceModalConfig((prev) => ({ ...prev, isOpen: false }));
   }, []);
 
@@ -328,11 +363,149 @@ export default function BlinkFarmsApp() {
     setBootReady(true);
   }, [router]);
 
+  // --- R11 field measurement: account field record first (owner-scoped
+  // server row), device-local owner+field scoped copy as labelled
+  // fallback for sample/device-only fields.
+  const measurementOwnerId = currentUser?.id || currentUser?.email || 'unknown';
+  const measurementFieldKey =
+    selectedPresetId === 'custom'
+      ? `custom:${currentFieldName}:${currentLat.toFixed(4)},${currentLon.toFixed(4)}`
+      : `preset:${selectedPresetId}`;
+
+  const findAccountField = useCallback(async () => {
+    try {
+      const { status, data } = await accountApi.listFields();
+      if (status !== 200) return null;
+      const custom = readCustomField();
+      return (
+        (data.fields || []).find((f) =>
+          selectedPresetId !== 'custom'
+            ? f.presetId === selectedPresetId
+            : custom.kind === 'ok' &&
+              f.name === custom.field.name &&
+              Array.isArray(f.polygon) &&
+              JSON.stringify(f.polygon) === JSON.stringify(custom.field.polygon)
+        ) ?? null
+      );
+    } catch {
+      return null;
+    }
+  }, [selectedPresetId]);
+
+  useEffect(() => {
+    if (!bootReady) return;
+    let cancelled = false;
+    (async () => {
+      // Bounded wait: a hung account lookup must not block the decision;
+      // past 3 s the device copy / uncalibrated label governs.
+      const accountField = await Promise.race([
+        findAccountField(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+      ]);
+      if (cancelled) return;
+      const wizard =
+        accountField?.wizard && typeof accountField.wizard === 'object'
+          ? (accountField.wizard as Record<string, unknown>)
+          : null;
+      const fromAccount = latestMeasurement(wizard?.fieldMeasurements);
+      if (fromAccount) {
+        setFieldMeasurement(fromAccount);
+        setMeasurementStorage('account');
+        setMeasurementLoadedFor(measurementFieldKey);
+        return;
+      }
+      const fromDevice = parseStoredMeasurement(
+        localStorage.getItem(
+          measurementStorageKey(measurementOwnerId, measurementFieldKey)
+        ),
+        measurementOwnerId
+      );
+      if (!cancelled && fromDevice) {
+        setFieldMeasurement(fromDevice);
+        setMeasurementStorage('device');
+      }
+      if (!cancelled) setMeasurementLoadedFor(measurementFieldKey);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // measurementFieldKey covers identity; owner is fixed per session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bootReady, measurementFieldKey, findAccountField]);
+
+  const saveFieldMeasurement = useCallback(
+    async (next: FieldMeasurement) => {
+      const accountField = await findAccountField();
+      if (accountField) {
+        const wizard = {
+          ...(accountField.wizard && typeof accountField.wizard === 'object'
+            ? (accountField.wizard as Record<string, unknown>)
+            : {}),
+        };
+        wizard.fieldMeasurements = appendMeasurement(
+          wizard.fieldMeasurements,
+          next
+        );
+        const { status } = await accountApi.updateField(accountField.id, {
+          wizard,
+        });
+        if (status !== 200) throw new Error('measurement save failed');
+        setMeasurementStorage('account');
+      } else {
+        const key = measurementStorageKey(
+          measurementOwnerId,
+          measurementFieldKey
+        );
+        const existing = parseStoredMeasurement(
+          localStorage.getItem(key),
+          measurementOwnerId
+        );
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            ownerId: measurementOwnerId,
+            measurements: appendMeasurement(
+              existing ? [existing] : [],
+              next
+            ),
+          })
+        );
+        setMeasurementStorage('device');
+      }
+      setFieldMeasurement(next);
+    },
+    [findAccountField, measurementOwnerId, measurementFieldKey]
+  );
+
+  const clearFieldMeasurement = useCallback(async () => {
+    const accountField = await findAccountField();
+    if (accountField) {
+      const wizard = {
+        ...(accountField.wizard && typeof accountField.wizard === 'object'
+          ? (accountField.wizard as Record<string, unknown>)
+          : {}),
+        fieldMeasurements: [],
+      };
+      const { status } = await accountApi.updateField(accountField.id, {
+        wizard,
+      });
+      if (status !== 200) throw new Error('measurement clear failed');
+    }
+    localStorage.removeItem(
+      measurementStorageKey(measurementOwnerId, measurementFieldKey)
+    );
+    setFieldMeasurement(null);
+    setMeasurementStorage(null);
+  }, [findAccountField, measurementOwnerId, measurementFieldKey]);
+
   // Live irrigation decision for the current field only. The engine's live
   // endpoint feeds on keyless weather/soil inputs; the old telemetry call
   // needed caller-supplied NDVI/soil moisture and always returned nulls.
   useEffect(() => {
     if (!bootReady) return;
+    // Wait for this field's measurement load (account lookup is fast;
+    // a corrected field must not flash the uncalibrated decision).
+    if (measurementLoadedFor !== measurementFieldKey) return;
     let cancelled = false;
     setTelemetryStatus('loading');
     (async () => {
@@ -351,6 +524,7 @@ export default function BlinkFarmsApp() {
             selectedPresetId === 'custom'
               ? customCrop.plantingDate ?? undefined
               : undefined,
+          fieldMeasurement,
         });
         if (cancelled) return;
         const mapped = mapLiveDecision(res, {
@@ -392,6 +566,12 @@ export default function BlinkFarmsApp() {
           etcMmDay: mapped.etcMmDay,
           kc: mapped.kc,
           depthUnavailable: mapped.depthUnavailable,
+          depthRangeMm: mapped.depthRangeMm,
+          volumeRangePerFeddanM3: mapped.volumeRangePerFeddanM3,
+          splitRemainderMm: mapped.splitRemainderMm,
+          saturationWarning: mapped.saturationWarning,
+          calibration: mapped.calibration,
+          measurementAgeDays: mapped.measurementAgeDays,
         });
         setTelemetryStatus('ready');
       } catch {
@@ -405,7 +585,10 @@ export default function BlinkFarmsApp() {
     return () => {
       cancelled = true;
     };
-  }, [currentLat, currentLon, currentFieldName, currentAreaFeddan, retryNonce, bootReady, selectedPresetId, customCrop, activePreset]);
+    // fieldMeasurement identity: a saved/cleared reading recomputes the
+    // decision (cache key carries its fingerprint, so no stale copy).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentLat, currentLon, currentFieldName, currentAreaFeddan, retryNonce, bootReady, selectedPresetId, customCrop, activePreset, measurementLoadedFor, measurementFieldKey, measurementFingerprint(fieldMeasurement)]);
 
   const unifiedVitals = liveTelemetry ? serverVitals : null;
 
@@ -963,8 +1146,22 @@ export default function BlinkFarmsApp() {
                       ? `${fieldCropLabel(activePreset.assumedCropId, ar) ?? ''} · ${ar ? 'افتراض عينة' : 'sample assumption'}`
                       : null
                 }
+                depthRangeMm={decisionMeta?.depthRangeMm ?? null}
+                volumeRangePerFeddanM3={decisionMeta?.volumeRangePerFeddanM3 ?? null}
+                splitRemainderMm={decisionMeta?.splitRemainderMm ?? null}
+                saturationWarning={decisionMeta?.saturationWarning ?? false}
+                calibration={decisionMeta?.calibration ?? 'uncalibrated_model'}
+                measurementAgeDays={decisionMeta?.measurementAgeDays ?? null}
                 onOpenScienceModal={openScience}
                 onRetry={retryTelemetry}
+              />
+
+              <FieldMeasurementEntry
+                lang={lang}
+                current={fieldMeasurement}
+                storage={measurementStorage}
+                onSave={saveFieldMeasurement}
+                onClear={clearFieldMeasurement}
               />
 
               {selectedPresetId === 'custom' && !customCrop.cropId && telemetryStatus === 'ready' && (

@@ -41,6 +41,8 @@ export function decisionCacheKey(params: {
   cropId?: string;
   plantingDate?: string;
   areaFeddan?: number;
+  /** Fingerprint of the field measurement correcting this decision. */
+  measurementFingerprint?: string;
 }): string {
   const lat = params.lat.toFixed(3);
   const lon = params.lon.toFixed(3);
@@ -52,7 +54,10 @@ export function decisionCacheKey(params: {
     params.areaFeddan !== undefined && Number.isFinite(params.areaFeddan)
       ? params.areaFeddan.toFixed(2)
       : 'none';
-  return `decision:${lat}:${lon}:${crop}:${planted}:${area}`;
+  // A measurement-corrected decision is personal to that reading: it must
+  // never be served to a caller without it (or with a different one).
+  const measurement = params.measurementFingerprint || 'no-measurement';
+  return `decision:${lat}:${lon}:${crop}:${planted}:${area}:${measurement}`;
 }
 
 export class TtlDedupeCache<T> {
