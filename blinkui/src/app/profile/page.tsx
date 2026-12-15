@@ -24,8 +24,6 @@ import {
   parsePlantingDate,
   readCustomField,
   readOnboarding,
-  rotationWizardFieldKey,
-  rotationWizardStorageKey,
   saveCustomFieldCrop,
   writeOnboarding,
   type CustomFieldResult,
@@ -57,6 +55,13 @@ import {
 import { SETTINGS_EVENT, updateSetting } from '@/lib/settingsClient';
 import { calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
 import { readTtsAutoplay } from '@/lib/voice';
+import {
+  clearDeviceFieldAndWizard,
+  clearWizardAnswersForField,
+  currentOwnerKey,
+  readDeviceFieldState,
+} from '@/lib/fieldSync';
+import { readTtsAutoplay, writeTtsAutoplay } from '@/lib/voice';
 import {
   CheckIcon,
   DownloadIcon,
@@ -172,7 +177,12 @@ export default function ProfilePage() {
     setUnit(readAreaUnit());
     setTtsAutoplay(readTtsAutoplay(window.localStorage));
     setOnboarding(readOnboarding());
-    setDeviceField(readCustomField());
+    // Another user's device field is never shown in this profile.
+    const device = readDeviceFieldState();
+    setDeviceField(
+      device.ownerTag && device.ownerTag !== currentOwnerKey()
+        ? { kind: 'none' }
+        : readCustomField());
     try {
       const keys = owner ? chatStorageKeys(owner) : null;
       const notesRaw = keys
@@ -202,12 +212,24 @@ export default function ProfilePage() {
       const { status, data } = await accountApi.profile();
       if (status === 401) return setLoad({ kind: 'unauthorized' });
       if (status !== 200 || !data.user || !data.usage) return setLoad({ kind: 'error' });
+      // Ghost cleanup: a device copy mirroring a record that no longer
+      // exists (deleted on another device) is erased with its wizard
+      // answers — only when the slot is this user's.
+      const device = readDeviceFieldState();
+      if (
+        device.accountFieldId &&
+        device.ownerTag === currentOwnerKey() &&
+        !(data.fields || []).some((f) => f.id === device.accountFieldId)
+      ) {
+        clearDeviceFieldAndWizard(device);
+        refreshLocal();
+      }
       setLoad({ kind: 'ok', user: data.user, usage: data.usage, fields: data.fields || [] });
       setNameDraft(data.user.name || '');
     } catch {
       setLoad({ kind: 'error' });
     }
-  }, []);
+  }, [refreshLocal]);
 
   useEffect(() => {
     if (!ready) return;
@@ -436,10 +458,9 @@ export default function ProfilePage() {
       try {
         clearChatLocalData(localStorage, owner);
         for (const f of fields) {
-          localStorage.removeItem(rotationWizardStorageKey(rotationWizardFieldKey({
-            presetId: Array.isArray(f.polygon) ? null : f.presetId,
-            name: f.name, polygon: f.polygon,
-          })));
+          clearWizardAnswersForField({
+            accountFieldId: f.id, name: f.name, polygon: f.polygon,
+          });
         }
         localStorage.removeItem('blinkfarms_priorities');
         localStorage.removeItem('blinkfarms_area_feddan');
@@ -460,9 +481,11 @@ export default function ProfilePage() {
   // --- field memory -------------------------------------------------------
   const deviceMatchesAccount = (f: ProfileField) =>
     deviceField.kind === 'ok' &&
-    deviceField.field.name === f.name &&
-    Array.isArray(f.polygon) &&
-    JSON.stringify(deviceField.field.polygon) === JSON.stringify(f.polygon);
+    (deviceField.field.accountFieldId
+      ? deviceField.field.accountFieldId === f.id
+      : deviceField.field.name === f.name &&
+        Array.isArray(f.polygon) &&
+        JSON.stringify(deviceField.field.polygon) === JSON.stringify(f.polygon));
   const deviceIsAccountCopy = fields.some(deviceMatchesAccount);
 
   const startEditField = (id: string, cropId: string | null, plantingDate: string | null) => {
@@ -508,12 +531,9 @@ export default function ProfilePage() {
       const { status } = await accountApi.updateField(f.id, { wizard, priorities: null });
       if (status !== 200) throw new Error('clear failed');
       if (deviceMatchesAccount(f)) saveCustomFieldCrop(null, null);
-      try {
-        localStorage.removeItem(rotationWizardStorageKey(rotationWizardFieldKey({
-          presetId: Array.isArray(f.polygon) ? null : f.presetId,
-          name: f.name, polygon: f.polygon,
-        })));
-      } catch { /* server memory is cleared */ }
+      clearWizardAnswersForField({
+        accountFieldId: f.id, name: f.name, polygon: f.polygon,
+      });
       setArmed(null);
       setEditing(null);
       refreshLocal();
@@ -534,7 +554,9 @@ export default function ProfilePage() {
   };
 
   const clearDeviceField = () => {
-    clearCustomField();
+    // Device-only copy (account fields delete from /fields by name):
+    // erase the copy and its wizard answers together, no ghost.
+    clearDeviceFieldAndWizard(readDeviceFieldState());
     setArmed(null);
     refreshLocal();
     flash(ar ? 'اتمسح حقل الجهاز.' : 'Device field cleared.');
@@ -1402,10 +1424,6 @@ export default function ProfilePage() {
           </section>
 
           <p className="text-[11px] leading-relaxed text-[#576855] pt-4">
-            <Link href="/settings" className="font-bold underline underline-offset-4">
-              {ar ? 'الإعدادات' : 'Settings'}
-            </Link>
-            {' · '}
             <Link href="/fields" className="font-bold underline underline-offset-4">
               {ar ? 'حقولي' : 'My fields'}
             </Link>

@@ -19,17 +19,26 @@ export async function POST(request: Request) {
   if (!parsed.ok) {
     return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
   }
-  const field = await createField(guard.session.user.id, parsed.value as FieldInput);
-  // Prefetch (r11): warm the declared-TTL decision cache for the new field
-  // in the background so the first dashboard open does not pay the cold
-  // upstream cost. Fire-and-forget; the cached copy carries its age/TTL
-  // when served, and a warm failure changes nothing the user sees.
-  if (field && Number.isFinite(field.latitude) && Number.isFinite(field.longitude)) {
-    void fetchLiveDecisionFromPython({
-      lat: field.latitude,
-      lon: field.longitude,
-      areaFeddan: field.areaFeddan ?? undefined,
-    }).catch(() => undefined);
+  try {
+    const field = await createField(guard.session.user.id, parsed.value as FieldInput);
+    // Prefetch (r11): warm the declared-TTL decision cache for the new field
+    // in the background so the first dashboard open does not pay the cold
+    // upstream cost. Fire-and-forget; the cached copy carries its age/TTL
+    // when served, and a warm failure changes nothing the user sees.
+    if (field && Number.isFinite(field.latitude) && Number.isFinite(field.longitude)) {
+      void fetchLiveDecisionFromPython({
+        lat: field.latitude,
+        lon: field.longitude,
+        areaFeddan: field.areaFeddan ?? undefined,
+      }).catch(() => undefined);
+    }
+  
+    return NextResponse.json({ success: true, field }, { status: 201 });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'field_id_conflict') {
+      return NextResponse.json(
+        { success: false, error: 'field_id_conflict' }, { status: 409 });
+    }
+    throw err;
   }
-  return NextResponse.json({ success: true, field }, { status: 201 });
 }

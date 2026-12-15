@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -32,14 +32,18 @@ import { mapLiveDecision } from '@/lib/liveDecision';
 import { dirFor, t } from '@/lib/i18n';
 import {
   fieldCropLabel,
+  isFieldCropId,
+  parseAccountRotationWizard,
+  parseFieldCrop,
   parseStoredRotationWizard,
   readCustomField,
   readOnboarding,
   rotationWizardFieldKey,
   rotationWizardStorageKey,
+  saveFieldSelection,
   setupChecklist,
 } from '@/lib/flow';
-import { accountApi } from '@/lib/accountClient';
+import { accountApi, type AccountField } from '@/lib/accountClient';
 import {
   appendMeasurement,
   latestMeasurement,
@@ -50,6 +54,16 @@ import {
 } from '@/lib/fieldMeasurement';
 import FieldMeasurementEntry from '@/components/FieldMeasurementEntry';
 import { SETTINGS_EVENT, syncAccountSettings } from '@/lib/settingsClient';
+import {
+  accountPolygon,
+  adoptAccountFieldToDevice,
+  bootFieldSelection,
+  deviceSlotIsOthers,
+  fieldSaveErrorMessage,
+  newClientFieldId,
+  readDeviceFieldState,
+  saveBoundaryToAccount,
+} from '@/lib/fieldSync';
 import { PageLoading } from '@/components/AppNav';
 import FarmSetupGateway from '@/components/FarmSetupGateway';
 import AgronomicWizard, { WizardAnswers } from '@/components/AgronomicWizard';
@@ -111,6 +125,16 @@ export default function BlinkFarmsApp() {
     cropId: string | null;
     plantingDate: string | null;
   }>({ cropId: null, plantingDate: null });
+  // Account identity of the field on screen (null = sample / device-only).
+  // Wizard sync, boundary edits and deletes address the record by this
+  // id — never by name+polygon matching.
+  const [accountFieldId, setAccountFieldId] = useState<string | null>(null);
+  const [accountFields, setAccountFields] = useState<AccountField[]>([]);
+  const [fieldNotice, setFieldNotice] = useState<{
+    text: string; kind: 'error' | 'ok';
+  } | null>(null);
+  // One client id per new-field save intent: retries never duplicate.
+  const pendingFieldIdRef = useRef<string | null>(null);
 
   const activePreset = useMemo(
     () => DEMO_FIELDS.find((p) => p.id === selectedPresetId),
@@ -224,162 +248,169 @@ export default function BlinkFarmsApp() {
     setRetryNonce((n) => n + 1);
   }, []);
 
-  // Restore session / journey state.
+  // Restore session, then resolve WHICH field this is by the fieldSync
+  // boot rule: owned device field (refreshed from its server record,
+  // ghost-cleaned when deleted elsewhere) → newest account field →
+  // labelled sample only when the account is confirmed field-less (or
+  // offline). Another user's device field is never shown or touched.
+  // The map renders only after this resolves, so no sample flash and no
+  // previous-user field can appear.
   useEffect(() => {
-    const savedLang = localStorage.getItem('blinkfarms_lang') as Language | null;
-    const effectiveLang: Language = savedLang === 'en' ? 'en' : 'ar';
-    setLang(effectiveLang);
-    document.documentElement.lang = effectiveLang;
-    document.documentElement.dir = dirFor(effectiveLang);
+    let cancelled = false;
+    (async () => {
+      const savedLang = localStorage.getItem('blinkfarms_lang') as Language | null;
+      const effectiveLang: Language = savedLang === 'en' ? 'en' : 'ar';
+      setLang(effectiveLang);
+      document.documentElement.lang = effectiveLang;
+      document.documentElement.dir = dirFor(effectiveLang);
 
-    const searchParams = new URLSearchParams(window.location.search);
-    if (searchParams.get('tab') === 'rotation') setActiveTab('rotation');
+      const searchParams = new URLSearchParams(window.location.search);
+      if (searchParams.get('tab') === 'rotation') setActiveTab('rotation');
 
-    const savedUser = localStorage.getItem('blinkfarms_auth_user');
-    if (!savedUser) {
-      router.replace('/login?next=%2Fdashboard');
-      return;
-    }
-    try {
-      const parsedUser = JSON.parse(savedUser);
-      // A localStorage profile alone is not a session: only profiles recorded
-      // after real Supabase/Google verification may open the dashboard.
-      if (!['supabase','google','password','email'].includes(parsedUser?.authProvider) && !(parsedUser?.id && parsedUser?.email)) {
+      const savedUser = localStorage.getItem('blinkfarms_auth_user');
+      if (!savedUser) {
+        router.replace('/login?next=%2Fdashboard');
+        return;
+      }
+      try {
+        const parsedUser = JSON.parse(savedUser);
+        // A localStorage profile alone is not a session: only profiles recorded
+        // after real Supabase/Google verification may open the dashboard.
+        if (!['supabase','google','password','email'].includes(parsedUser?.authProvider) && !(parsedUser?.id && parsedUser?.email)) {
+          localStorage.removeItem('blinkfarms_auth_user');
+          router.replace('/login?next=%2Fdashboard');
+          return;
+        }
+        setCurrentUser(parsedUser);
+      } catch {
         localStorage.removeItem('blinkfarms_auth_user');
         router.replace('/login?next=%2Fdashboard');
         return;
       }
-      setCurrentUser(parsedUser);
-    } catch {
-      localStorage.removeItem('blinkfarms_auth_user');
-      router.replace('/login?next=%2Fdashboard');
-      return;
-    }
 
-    // Wizard answers belong to one field identity, never global: a field
-    // switch must not apply another field's answers/priorities. Legacy
-    // global answers (pre-scoping) are migrated to the current field once.
-    const bootPresetId = localStorage.getItem('blinkfarms_selected_preset');
-    const bootCustom = readCustomField();
-    const bootFieldKey = rotationWizardFieldKey({
-      presetId: bootPresetId,
-      name: bootCustom.kind === 'ok' ? bootCustom.field.name : null,
-      polygon: bootCustom.kind === 'ok' ? bootCustom.field.polygon : null,
-    });
-    const scopedWizard = parseStoredRotationWizard(
-      localStorage.getItem(rotationWizardStorageKey(bootFieldKey)));
-    const savedArea = localStorage.getItem('blinkfarms_area_feddan');
+      const { decision, accountFields: fields } =
+        await bootFieldSelection({ allowSampleFallback: true });
+      if (cancelled) return;
+      if (fields) setAccountFields(fields);
 
-    if (scopedWizard) {
-      const parsed = scopedWizard.answers as unknown as WizardAnswers;
-      setWizardAnswers(parsed);
-      setIsWizardCompleted(true);
-      if (parsed.areaFeddan > 0) setCurrentAreaFeddan(parsed.areaFeddan);
-      if (scopedWizard.overrides) {
-        setCustomMemoryOverrides(scopedWizard.overrides as Partial<FieldMemoryState>);
-      }
-      if (scopedWizard.priorities) {
-        setPriorities(scopedWizard.priorities as unknown as UserPriorities);
-      }
-    } else {
-      const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
-      const savedCompleted = localStorage.getItem('blinkfarms_wizard_completed');
-      const savedOverrides = localStorage.getItem('blinkfarms_field_memory_overrides');
-      const savedPriorities = localStorage.getItem('blinkfarms_priorities');
-      if (savedCompleted === 'true' && savedWizard) {
-        try {
-          const parsed = JSON.parse(savedWizard);
-          setWizardAnswers(parsed);
+      // Wizard answers belong to one field identity (account id when the
+      // field has a record). Server answers win; device copy is the
+      // offline fallback; legacy global answers migrate once.
+      const applyWizard = (fieldKey: string, server: AccountField | null) => {
+        const serverAnswers = server
+          ? parseAccountRotationWizard(server.wizard)
+          : null;
+        const scoped = parseStoredRotationWizard(
+          localStorage.getItem(rotationWizardStorageKey(fieldKey)));
+        const answers = (serverAnswers ?? scoped?.answers) as
+          WizardAnswers | undefined;
+        if (answers) {
+          setWizardAnswers(answers);
           setIsWizardCompleted(true);
-          if (parsed.areaFeddan > 0) setCurrentAreaFeddan(parsed.areaFeddan);
-          localStorage.setItem(rotationWizardStorageKey(bootFieldKey), JSON.stringify({
-            answers: parsed,
-            priorities: savedPriorities ? JSON.parse(savedPriorities) : null,
-            overrides: savedOverrides ? JSON.parse(savedOverrides) : null,
-          }));
-        } catch {
-          /* corrupted local state: wizard will re-run */
+          if (scoped?.overrides) {
+            setCustomMemoryOverrides(
+              scoped.overrides as Partial<FieldMemoryState>);
+          }
+          const priorities = server?.priorities ?? scoped?.priorities;
+          if (priorities) {
+            setPriorities(priorities as unknown as UserPriorities);
+          }
+          return;
         }
-      }
-      if (savedOverrides) {
-        try {
-          setCustomMemoryOverrides(JSON.parse(savedOverrides));
-        } catch {
-          /* ignore */
-        }
-      }
-      if (savedPriorities) {
-        try {
-          setPriorities(JSON.parse(savedPriorities));
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-    if (savedArea) {
-      const area = Number(savedArea);
-      if (Number.isFinite(area) && area > 0) setCurrentAreaFeddan(area);
-    }
-
-    const savedPresetId = localStorage.getItem('blinkfarms_selected_preset');
-    if (!savedPresetId) {
-      // No setup modal on entry: land on the dashboard (labelled sample
-      // field); farm setup opens only when the user asks for it.
-      setAppStep('dashboard');
-    } else {
-      setSelectedPresetId(savedPresetId);
-      const matched = DEMO_FIELDS.find((p) => p.id === savedPresetId);
-      if (matched) {
-        setCurrentLat(matched.coordinates[0]);
-        setCurrentLon(matched.coordinates[1]);
-        setCurrentFieldName(effectiveLang === 'en' ? matched.nameEn : matched.nameAr);
-        setCurrentAreaFeddan(Number(calculatePolygonAreaFeddan(matched.polygonBoundary).toFixed(2)));
-      } else if (savedPresetId === 'custom') {
-        const savedCustomPoly = localStorage.getItem('blinkfarms_custom_polygon');
-        if (savedCustomPoly) {
+        const savedWizard = localStorage.getItem('blinkfarms_wizard_answers');
+        const savedCompleted =
+          localStorage.getItem('blinkfarms_wizard_completed');
+        if (savedCompleted === 'true' && savedWizard) {
           try {
-            const poly = JSON.parse(savedCustomPoly);
-            if (Array.isArray(poly) && poly.length >= 3) {
-              setCustomPolygon(poly);
-              // Analytics must run at the drawn field, not the default
-              // map-start point: a field drawn anywhere else in Egypt
-              // previously got Tanta weather/soil/decision numbers.
-              const centre = polygonCentroid(poly);
-              if (centre) {
-                setCurrentLat(centre[0]);
-                setCurrentLon(centre[1]);
-              }
-            }
+            const parsed = JSON.parse(savedWizard);
+            setWizardAnswers(parsed);
+            setIsWizardCompleted(true);
+            localStorage.setItem(rotationWizardStorageKey(fieldKey),
+              JSON.stringify({ answers: parsed, priorities: null, overrides: null }));
           } catch {
-            /* ignore */
+            /* corrupted local state: wizard will re-run */
           }
         }
-        const storedField = readCustomField();
-        if (storedField.kind === 'ok') {
-          setCustomCrop({
-            cropId: storedField.field.cropId,
-            plantingDate: storedField.field.plantingDate,
-          });
+      };
+
+      const applyAccountField = (field: AccountField) => {
+        const polygon = accountPolygon(field);
+        const { cropId, plantingDate } = parseFieldCrop(field.wizard);
+        setAccountFieldId(field.id);
+        setSelectedPresetId('custom');
+        setCustomPolygon(polygon);
+        setCurrentFieldName(field.name);
+        setCustomCrop({ cropId, plantingDate });
+        const centre = polygon ? polygonCentroid(polygon) : null;
+        setCurrentLat(centre ? centre[0] : field.latitude);
+        setCurrentLon(centre ? centre[1] : field.longitude);
+        const area = field.areaFeddan ??
+          (polygon ? calculatePolygonAreaFeddan(polygon) : null);
+        if (area !== null && area > 0) {
+          setCurrentAreaFeddan(Number(area.toFixed(2)));
         }
-        const savedCustomName = localStorage.getItem('blinkfarms_custom_name');
-        if (savedCustomName) setCurrentFieldName(savedCustomName);
-        const savedCustomArea = Number(localStorage.getItem('blinkfarms_custom_area'));
-        if (Number.isFinite(savedCustomArea) && savedCustomArea > 0) {
-          setCurrentAreaFeddan(savedCustomArea);
+        applyWizard(
+          rotationWizardFieldKey({ accountFieldId: field.id }), field);
+      };
+
+      if (decision.kind === 'account') {
+        applyAccountField(decision.field);
+      } else if (decision.kind === 'device' && decision.accountField) {
+        applyAccountField(decision.accountField);
+      } else if (decision.kind === 'device') {
+        const device = decision.device;
+        setAccountFieldId(device.accountFieldId);
+        setSelectedPresetId('custom');
+        setCustomPolygon(device.polygon);
+        if (device.name) setCurrentFieldName(device.name);
+        setCustomCrop({
+          cropId: device.cropId, plantingDate: device.plantingDate,
+        });
+        const centre = device.polygon ? polygonCentroid(device.polygon) : null;
+        if (centre) {
+          setCurrentLat(centre[0]);
+          setCurrentLon(centre[1]);
         }
+        const area = device.storedAreaFeddan ??
+          (device.polygon ? calculatePolygonAreaFeddan(device.polygon) : null);
+        if (area !== null && area > 0) {
+          setCurrentAreaFeddan(Number(area.toFixed(2)));
+        }
+        applyWizard(rotationWizardFieldKey({
+          accountFieldId: device.accountFieldId,
+          name: device.name, polygon: device.polygon,
+        }), null);
+      } else {
+        // Labelled sample: confirmed no account fields, or offline.
+        const presetId =
+          decision.kind === 'sample' ? decision.presetId : null;
+        const preset =
+          DEMO_FIELDS.find((f) => f.id === presetId) ?? DEMO_FIELDS[0];
+        setAccountFieldId(null);
+        setSelectedPresetId(preset.id);
+        setCustomPolygon(null);
+        setCurrentLat(preset.coordinates[0]);
+        setCurrentLon(preset.coordinates[1]);
+        setCurrentFieldName(
+          effectiveLang === 'en' ? preset.nameEn : preset.nameAr);
+        setCurrentAreaFeddan(
+          Number(calculatePolygonAreaFeddan(preset.polygonBoundary).toFixed(2)));
+        applyWizard(
+          rotationWizardFieldKey({ presetId: preset.id }), null);
       }
       setAppStep('dashboard');
-    }
-    setBootReady(true);
-    // Account settings win over this device; unit listeners in the
-    // child components update live, language applies here.
-    void syncAccountSettings().then((resolved) => {
-      if (resolved?.lang) {
-        setLang(resolved.lang);
-        document.documentElement.lang = resolved.lang;
-        document.documentElement.dir = dirFor(resolved.lang);
-      }
-    });
+      setBootReady(true);
+      // Account settings win over this device; unit listeners in the
+      // child components update live, language applies here.
+      void syncAccountSettings().then((resolved) => {
+        if (resolved?.lang) {
+          setLang(resolved.lang);
+          document.documentElement.lang = resolved.lang;
+          document.documentElement.dir = dirFor(resolved.lang);
+        }
+      });
+    })();
+    return () => { cancelled = true; };
   }, [router]);
 
   // --- R11 field measurement: account field record first (owner-scoped
@@ -759,9 +790,14 @@ export default function BlinkFarmsApp() {
     clearFieldData();
     loadWizardForField(rotationWizardFieldKey({ presetId: preset.id }));
     setCustomCrop({ cropId: null, plantingDate: null });
+    setAccountFieldId(null);
+    setFieldNotice(null);
     setSelectedPresetId(preset.id);
     setCustomPolygon(null);
-    localStorage.setItem('blinkfarms_selected_preset', preset.id);
+    // Never persist a selection over another user's device slot.
+    if (!deviceSlotIsOthers()) {
+      localStorage.setItem('blinkfarms_selected_preset', preset.id);
+    }
     // Selecting a sample must not delete the user's drawn boundary:
     // it stays stored and reopenable from /fields.
     setCurrentLat(preset.coordinates[0]);
@@ -771,82 +807,205 @@ export default function BlinkFarmsApp() {
     setAppStep('dashboard');
   };
 
-  const handleSelectCustom = (
-    lat: number,
-    lon: number,
-    name: string,
-    areaFeddan: number
-  ) => {
-    if (!validCoords(lat, lon)) return;
+  // Switch to one of the account's fields from the picker: identity is
+  // the record id; the device copy mirrors it when the slot is ours.
+  const handleSelectAccountField = (field: AccountField) => {
     clearFieldData();
-    loadWizardForField(rotationWizardFieldKey({ name, polygon: null }));
-    setCustomCrop({ cropId: null, plantingDate: null });
+    adoptAccountFieldToDevice(field);
+    loadWizardForField(rotationWizardFieldKey({ accountFieldId: field.id }));
+    const polygon = accountPolygon(field);
+    const { cropId, plantingDate } = parseFieldCrop(field.wizard);
+    setAccountFieldId(field.id);
+    setFieldNotice(null);
     setSelectedPresetId('custom');
-    localStorage.setItem('blinkfarms_selected_preset', 'custom');
-    setCurrentLat(lat);
-    setCurrentLon(lon);
-    setCurrentFieldName(name);
-    if (areaFeddan > 0) setCurrentAreaFeddan(areaFeddan);
-    // A point is not a boundary: no invented square around the location.
-    // Boundaries exist only when the user draws them on the map.
-    setCustomPolygon(null);
-    localStorage.removeItem('blinkfarms_custom_polygon');
+    setCustomPolygon(polygon);
+    setCurrentFieldName(field.name);
+    setCustomCrop({ cropId, plantingDate });
+    const centre = polygon ? polygonCentroid(polygon) : null;
+    setCurrentLat(centre ? centre[0] : field.latitude);
+    setCurrentLon(centre ? centre[1] : field.longitude);
+    const area = field.areaFeddan ??
+      (polygon ? calculatePolygonAreaFeddan(polygon) : null);
+    if (area !== null && area > 0) setCurrentAreaFeddan(Number(area.toFixed(2)));
     setAppStep('dashboard');
   };
 
-  const handleLocationChange = (newLat: number, newLon: number, customName?: string) => {
-    if (!validCoords(newLat, newLon)) return;
-    clearFieldData();
-    loadWizardForField(rotationWizardFieldKey({ name: customName ?? null, polygon: null }));
-    setCustomCrop({ cropId: null, plantingDate: null });
-    localStorage.removeItem('blinkfarms_custom_crop');
-    localStorage.removeItem('blinkfarms_custom_planting_date');
-    setSelectedPresetId('custom');
-    setCurrentLat(newLat);
-    setCurrentLon(newLon);
-    // Moving the point invalidates any previously drawn boundary.
-    setCustomPolygon(null);
-    localStorage.removeItem('blinkfarms_custom_polygon');
-    setCurrentFieldName(
-      customName ||
-        (lang === 'ar'
-          ? `حقل (${newLat.toFixed(2)}°، ${newLon.toFixed(2)}°)`
-          : `Field (${newLat.toFixed(2)}°, ${newLon.toFixed(2)}°)`)
-    );
+  // A named point field from setup: saved to the account first (one
+  // step, idempotent retry), then mirrored on the device. A point is
+  // not a boundary: no invented square around the location.
+  const handleSelectCustom = async (
+    lat: number,
+    lon: number,
+    name: string,
+    areaFeddan: number,
+    gatewayCropId?: string
+  ) => {
+    if (!validCoords(lat, lon)) return;
+    // Gateway crop ids are its own list; only engine catalog ids may be
+    // stored as the field's current crop (berseem → clover_berseem).
+    const cropId = gatewayCropId === 'berseem'
+      ? 'clover_berseem'
+      : isFieldCropId(gatewayCropId) ? gatewayCropId : null;
+    if (!pendingFieldIdRef.current) {
+      pendingFieldIdRef.current = newClientFieldId();
+    }
+    try {
+      const { status, data } = await accountApi.createField({
+        id: pendingFieldIdRef.current,
+        name,
+        latitude: lat,
+        longitude: lon,
+        areaFeddan: areaFeddan > 0 ? areaFeddan : null,
+        polygon: null,
+        wizard: { currentCropId: cropId, plantingDate: null },
+      });
+      if ((status !== 201 && status !== 200) || !data.field) {
+        throw new Error(`save failed: ${status}`);
+      }
+      pendingFieldIdRef.current = null;
+      adoptAccountFieldToDevice(data.field);
+      setAccountFields((prev) =>
+        [data.field!, ...prev.filter((f) => f.id !== data.field!.id)]);
+      clearFieldData();
+      loadWizardForField(
+        rotationWizardFieldKey({ accountFieldId: data.field.id }));
+      setAccountFieldId(data.field.id);
+      setFieldNotice(null);
+      setCustomCrop({ cropId, plantingDate: null });
+      setSelectedPresetId('custom');
+      setCustomPolygon(null);
+      setCurrentLat(lat);
+      setCurrentLon(lon);
+      setCurrentFieldName(name);
+      if (areaFeddan > 0) setCurrentAreaFeddan(areaFeddan);
+      setAppStep('dashboard');
+    } catch {
+      setFieldNotice({
+        kind: 'error',
+        text: lang === 'ar'
+          ? 'ما اتحفظش الحقل في حسابك — جرّب تاني.'
+          : 'The field was not saved to your account — retry.',
+      });
+      setAppStep('dashboard');
+    }
   };
 
-  const handleCustomPolygonChange = (
-    coords: [number, number][],
-    areaFeddan: number
+  // Map click / pin drag / locate-me moves the analytics point ONLY.
+  // It never erases the boundary, name, crop or account identity (the
+  // map itself promises "boundary unchanged"); reload restores the
+  // field's own centre. On a sample it stays a sample point.
+  const handleLocationChange = (newLat: number, newLon: number) => {
+    if (!validCoords(newLat, newLon)) return;
+    setCurrentLat(newLat);
+    setCurrentLon(newLon);
+  };
+
+  // Drawing/editing a boundary is one step: server first (validation +
+  // derived area), then the device copy with the account id. Editing
+  // the current account field PATCHes that record and keeps its name,
+  // crop and wizard answers; drawing over a sample creates a new field.
+  // On failure nothing changes on screen or device — retry reuses the
+  // same client id, so it can never duplicate.
+  const handleCustomPolygonChange = async (
+    coords: [number, number][]
   ) => {
     if (!coords.length || !coords.every(([la, lo]) => validCoords(la, lo))) return;
-    clearFieldData();
-    loadWizardForField(rotationWizardFieldKey({
-      name: localStorage.getItem('blinkfarms_custom_name'), polygon: coords,
-    }));
-    // A newly drawn parcel is a new field identity: the previous field's
-    // crop/planting date must not silently drive its ETc.
-    setCustomCrop({ cropId: null, plantingDate: null });
-    localStorage.removeItem('blinkfarms_custom_crop');
-    localStorage.removeItem('blinkfarms_custom_planting_date');
-    setSelectedPresetId('custom');
-    setCustomPolygon(coords);
-    localStorage.setItem('blinkfarms_selected_preset', 'custom');
-    localStorage.setItem('blinkfarms_custom_polygon', JSON.stringify(coords));
-    localStorage.setItem('blinkfarms_custom_saved_at', new Date().toISOString());
-    if (areaFeddan > 0) {
-      setCurrentAreaFeddan(areaFeddan);
-      localStorage.setItem('blinkfarms_custom_area', String(areaFeddan));
+    const editing = selectedPresetId === 'custom' ? accountFieldId : null;
+    const name = editing
+      ? currentFieldName
+      : lang === 'ar' ? 'حقلّي' : 'My field';
+    if (!editing && !pendingFieldIdRef.current) {
+      pendingFieldIdRef.current = newClientFieldId();
     }
-    const avgLat = coords.reduce((acc, c) => acc + c[0], 0) / coords.length;
-    const avgLon = coords.reduce((acc, c) => acc + c[1], 0) / coords.length;
-    setCurrentLat(Number(avgLat.toFixed(4)));
-    setCurrentLon(Number(avgLon.toFixed(4)));
-    // No area baked into the name: it would go stale when the display
-    // unit changes. Area renders live in the chosen unit elsewhere.
-    const customName = lang === 'ar' ? 'قطعة محددة' : 'Custom parcel';
-    setCurrentFieldName(customName);
-    localStorage.setItem('blinkfarms_custom_name', customName);
+    try {
+      const field = await saveBoundaryToAccount({
+        polygon: coords,
+        name,
+        accountFieldId: editing,
+        clientFieldId: pendingFieldIdRef.current ?? undefined,
+        cropId: editing ? customCrop.cropId : null,
+        plantingDate: editing ? customCrop.plantingDate : null,
+      });
+      pendingFieldIdRef.current = null;
+      setAccountFields((prev) =>
+        [field, ...prev.filter((f) => f.id !== field.id)]);
+      clearFieldData();
+      if (!editing) {
+        // A new parcel is a new identity: previous crop/date/wizard
+        // answers must not drive it.
+        setCustomCrop({ cropId: null, plantingDate: null });
+        loadWizardForField(
+          rotationWizardFieldKey({ accountFieldId: field.id }));
+      }
+      setAccountFieldId(field.id);
+      setSelectedPresetId('custom');
+      setCustomPolygon(accountPolygon(field) ?? coords);
+      setCurrentFieldName(field.name);
+      setCurrentLat(field.latitude);
+      setCurrentLon(field.longitude);
+      if (field.areaFeddan !== null && field.areaFeddan > 0) {
+        setCurrentAreaFeddan(field.areaFeddan);
+      }
+      setFieldNotice({
+        kind: 'ok',
+        text: lang === 'ar'
+          ? 'اتحفظت الحدود في حسابك.'
+          : 'Boundary saved to your account.',
+      });
+    } catch (err) {
+      setFieldNotice({
+        kind: 'error',
+        text: fieldSaveErrorMessage(err, lang === 'ar'),
+      });
+    }
+  };
+
+  // Clearing the drawn boundary unlinks it from the field record
+  // (polygon → null server first); the field, crop and wizard answers
+  // stay. It is not a field delete — that lives on /fields by name.
+  const handleBoundaryClear = async () => {
+    if (selectedPresetId !== 'custom') return;
+    if (!accountFieldId) {
+      // Device-only legacy copy: clearing is local and explicit.
+      const device = readDeviceFieldState();
+      if (device.polygon) {
+        saveFieldSelection({
+          name: device.name || currentFieldName,
+          polygon: null,
+          areaFeddan: device.storedAreaFeddan,
+          cropId: device.cropId,
+          plantingDate: device.plantingDate,
+          accountFieldId: null,
+        });
+      }
+      clearFieldData();
+      setCustomPolygon(null);
+      return;
+    }
+    try {
+      const { status, data } = await accountApi.updateField(accountFieldId, {
+        polygon: null,
+      });
+      if (status !== 200 || !data.field) throw new Error(`clear failed: ${status}`);
+      adoptAccountFieldToDevice(data.field);
+      setAccountFields((prev) =>
+        prev.map((f) => (f.id === data.field!.id ? data.field! : f)));
+      clearFieldData();
+      setCustomPolygon(null);
+      setFieldNotice({
+        kind: 'ok',
+        text: lang === 'ar'
+          ? 'اتمسحت الحدود — الحقل باقي.'
+          : 'Boundary cleared — the field remains.',
+      });
+    } catch {
+      setFieldNotice({
+        kind: 'error',
+        text: lang === 'ar'
+          ? 'ما اتمسحتش الحدود — جرّب تاني.'
+          : 'Boundary was not cleared — retry.',
+      });
+    }
   };
 
   // Locate-me lives on the map itself (FieldMap pin button); the header
@@ -862,10 +1021,9 @@ export default function BlinkFarmsApp() {
     setCustomMemoryOverrides(updatedMemory);
     if (answers.areaFeddan > 0) setCurrentAreaFeddan(answers.areaFeddan);
     setIsWizardCompleted(true);
-    // Device copy keyed by this field's identity (legacy keys kept for
-    // older screens, but boot restore reads the scoped copy first).
     const custom = readCustomField();
     const fieldKey = rotationWizardFieldKey({
+      accountFieldId,
       presetId: selectedPresetId,
       name: custom.kind === 'ok' ? custom.field.name : currentFieldName,
       polygon: custom.kind === 'ok' ? custom.field.polygon : activePolygonBoundary ?? null,
@@ -873,51 +1031,65 @@ export default function BlinkFarmsApp() {
     localStorage.setItem(rotationWizardStorageKey(fieldKey), JSON.stringify({
       answers, priorities: updatedPriorities, overrides: updatedMemory,
     }));
-    localStorage.setItem('blinkfarms_wizard_answers', JSON.stringify(answers));
-    localStorage.setItem('blinkfarms_wizard_completed', 'true');
-    localStorage.setItem(
-      'blinkfarms_field_memory_overrides',
-      JSON.stringify(updatedMemory)
-    );
-    localStorage.setItem('blinkfarms_priorities', JSON.stringify(updatedPriorities));
-    localStorage.setItem('blinkfarms_area_feddan', String(answers.areaFeddan));
 
-    // Account copy: if this field exists as a server record, store the
-    // answers on it (wizard.rotationWizard + priorities), merging with
-    // what is already there (e.g. current crop / planting date). No
-    // matching record (sample field, device-only field, offline) stays
-    // honestly local-only; a matched record whose save fails is an error,
-    // never a faked success.
-    let fields: Awaited<ReturnType<typeof accountApi.listFields>>['data']['fields'];
-    try {
-      const { status, data } = await accountApi.listFields();
-      if (status !== 200) return;
-      fields = data.fields;
-    } catch {
-      return; // offline: local copy above is the record, labelled as such
+    // Account copy, addressed by record id. A device-only custom field
+    // is first saved to the account (one step) so its answers have a
+    // record to live on; a sample stays honestly local-only. A failed
+    // account save is an error, never a faked success.
+    if (selectedPresetId !== 'custom') return;
+    let recordId = accountFieldId;
+    let existingWizard: Record<string, unknown> = {};
+    const known = accountFields.find((f) => f.id === recordId);
+    if (known?.wizard && typeof known.wizard === 'object') {
+      existingWizard = known.wizard as Record<string, unknown>;
     }
-    const match = (fields || []).find((f) =>
-      selectedPresetId !== 'custom'
-        ? f.presetId === selectedPresetId
-        : custom.kind === 'ok' &&
-          f.name === custom.field.name &&
-          Array.isArray(f.polygon) &&
-          JSON.stringify(f.polygon) === JSON.stringify(custom.field.polygon));
-    if (!match) return;
-    const wizard = {
-      ...(match.wizard && typeof match.wizard === 'object' ? match.wizard : {}),
-      rotationWizard: answers,
-    };
-    const { status } = await accountApi.updateField(match.id, {
+    if (!recordId) {
+      if (custom.kind !== 'ok') return;
+      if (!pendingFieldIdRef.current) {
+        pendingFieldIdRef.current = newClientFieldId();
+      }
+      const field = await saveBoundaryToAccount({
+        polygon: custom.field.polygon,
+        name: custom.field.name || currentFieldName,
+        clientFieldId: pendingFieldIdRef.current,
+        cropId: custom.field.cropId,
+        plantingDate: custom.field.plantingDate,
+      }).catch(() => null);
+      if (!field) {
+        throw new Error(
+          lang === 'ar'
+            ? 'اتحفظ على الجهاز بس، وفشل الحفظ في سجل الحقل بالحساب'
+            : 'Saved on this device only; saving to the account field record failed');
+      }
+      pendingFieldIdRef.current = null;
+      recordId = field.id;
+      setAccountFieldId(field.id);
+      setAccountFields((prev) =>
+        [field, ...prev.filter((f) => f.id !== field.id)]);
+      if (field.wizard && typeof field.wizard === 'object') {
+        existingWizard = field.wizard as Record<string, unknown>;
+      }
+      // Answers now also live under the id key.
+      localStorage.setItem(
+        rotationWizardStorageKey(
+          rotationWizardFieldKey({ accountFieldId: field.id })),
+        JSON.stringify({
+          answers, priorities: updatedPriorities, overrides: updatedMemory,
+        }));
+    }
+    const wizard = { ...existingWizard, rotationWizard: answers };
+    const { status, data } = await accountApi.updateField(recordId, {
       wizard,
       priorities: updatedPriorities,
-    });
-    if (status !== 200) {
+    }).catch(() => ({ status: 0, data: {} as { field?: AccountField } }));
+    if (status !== 200 || !data.field) {
       throw new Error(
         lang === 'ar'
           ? 'اتحفظ على الجهاز بس، وفشل الحفظ في سجل الحقل بالحساب'
           : 'Saved on this device only; saving to the account field record failed');
     }
+    setAccountFields((prev) =>
+      prev.map((f) => (f.id === data.field!.id ? data.field! : f)));
   };
 
   const openScience = (
@@ -958,7 +1130,8 @@ export default function BlinkFarmsApp() {
   const checklist = setupChecklist({
     hasAccount: Boolean(currentUser),
     onboarding: readOnboarding(),
-    hasCustomField: readCustomField().kind === 'ok',
+    hasCustomField:
+      readCustomField().kind === 'ok' || accountFields.length > 0,
   });
   const missingSetup = checklist.items.filter((item) => !item.done);
   const setupLabel = (id: string) =>
@@ -1040,23 +1213,43 @@ export default function BlinkFarmsApp() {
               </label>
               <select
                 id="field-picker"
-                value={selectedPresetId}
+                value={
+                  selectedPresetId === 'custom'
+                    ? accountFieldId
+                      ? `account:${accountFieldId}`
+                      : 'custom'
+                    : selectedPresetId
+                }
                 onChange={(e) => {
-                  if (e.target.value === 'open_setup') {
+                  const value = e.target.value;
+                  if (value === 'open_setup') {
                     setAppStep('farm_setup');
-                  } else {
-                    const p = DEMO_FIELDS.find((f) => f.id === e.target.value);
-                    if (p) handleSelectPreset(p);
+                  } else if (value.startsWith('account:')) {
+                    const f = accountFields.find(
+                      (x) => x.id === value.slice('account:'.length));
+                    if (f) handleSelectAccountField(f);
+                  } else if (value !== 'custom') {
+                    const preset = DEMO_FIELDS.find((f) => f.id === value);
+                    if (preset) handleSelectPreset(preset);
                   }
                 }}
                 title={displayFieldName}
                 className="min-h-11 min-w-0 flex-1 cursor-pointer truncate bg-transparent px-2 text-[13px] font-bold text-[#243023] focus:outline-none [unicode-bidi:isolate]"
               >
-                {selectedPresetId === 'custom' && (
+                {selectedPresetId === 'custom' && !accountFieldId && (
                   <option value="custom" className="bg-[#FAF7F2] font-bold text-[#2F6E3E]">
                     {displayFieldName}
                   </option>
                 )}
+                {accountFields.map((f) => (
+                  <option
+                    key={f.id}
+                    value={`account:${f.id}`}
+                    className="bg-[#FAF7F2] font-bold text-[#2F6E3E]"
+                  >
+                    {f.name}
+                  </option>
+                ))}
                 {DEMO_FIELDS.map((f) => (
                   <option key={f.id} value={f.id} className="bg-[#FAF7F2] text-[#243023]">
                     {lang === 'ar'
@@ -1117,12 +1310,11 @@ export default function BlinkFarmsApp() {
               boundaryProvenance={
                 selectedPresetId === 'custom' ? 'user_drawn' : 'illustrative_sample'
               }
-              onBoundaryClear={() => {
-                clearFieldData();
-                setCustomPolygon(null);
-                localStorage.removeItem('blinkfarms_custom_polygon');
-                localStorage.removeItem('blinkfarms_custom_saved_at');
-              }}
+              onBoundaryClear={
+                selectedPresetId === 'custom'
+                  ? () => { void handleBoundaryClear(); }
+                  : undefined
+              }
               subParcels={
                 selectedPresetId === 'custom'
                   ? undefined
@@ -1131,6 +1323,18 @@ export default function BlinkFarmsApp() {
             />
 
             <div className="mx-auto w-full max-w-5xl space-y-5 px-4 pb-16 pt-5 sm:px-6">
+              {fieldNotice && (
+                <p
+                  role={fieldNotice.kind === 'error' ? 'alert' : 'status'}
+                  className={`text-xs font-bold ${
+                    fieldNotice.kind === 'error'
+                      ? 'text-[#A8382B]'
+                      : 'text-[#2F6E3E]'
+                  }`}
+                >
+                  {fieldNotice.text}
+                </p>
+              )}
               {/* Setup still missing: one quiet line, no box. */}
               {!checklist.complete && !checklistDismissed && missingSetup.length > 0 && (
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-bold text-[#576855]">

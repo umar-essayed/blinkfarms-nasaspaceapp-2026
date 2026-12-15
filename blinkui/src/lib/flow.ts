@@ -6,8 +6,10 @@
 // dashboard (/dashboard) → rotation (/dashboard?tab=rotation) → chat (/chat).
 //
 // Honesty limits:
-// - Everything here is localStorage on this device. Nothing syncs to a server
-//   yet, and the UI must say so wherever it shows this state.
+// - The device copy below is localStorage on this device; the account copy
+//   lives on the server (see lib/fieldSync.ts for the boot/sync contract:
+//   owned device field → newest account field → labelled sample only when
+//   the account is confirmed to have no fields).
 // - A stored profile is display data, not proof of a session. Real auth proof
 //   is the Supabase session / server-issued Google cookie; server APIs are
 //   responsible for enforcing it. `readAuthProfile` only decides which screen
@@ -29,6 +31,9 @@ export const FLOW_KEYS = {
   customCrop: 'blinkfarms_custom_crop',
   customPlantingDate: 'blinkfarms_custom_planting_date',
   fieldOwner: 'blinkfarms_field_owner',
+  // Server record id this device copy mirrors; null/absent = device-only
+  // (legacy) field. Identity is this id, never name+polygon matching.
+  customAccountId: 'blinkfarms_custom_account_id',
 } as const;
 
 // Current-crop options for a field. Ids are engine catalog ids
@@ -104,15 +109,20 @@ export function parseFieldCrop(wizard: unknown): {
 
 // --- rotation wizard answers, tied to a field identity ---------------------
 // Answers belong to ONE field: the device copy is keyed by field identity
-// (sample preset id, or name+boundary for a drawn field) so switching
-// fields never applies another field's answers. When the field exists in
-// the account, the same answers are also stored on its server record
+// so switching fields never applies another field's answers. Identity is
+// the account field id when the field has a server record (stable across
+// renames and boundary edits — the old name+polygon hash orphaned answers
+// on every edit); sample preset id for samples; name+boundary hash only
+// for legacy device-only fields. When the field exists in the account,
+// the same answers are also stored on its server record
 // (fields.wizard_json.rotationWizard + priorities_json) by the dashboard.
 export function rotationWizardFieldKey(input: {
+  accountFieldId?: string | null;
   presetId?: string | null;
   name?: string | null;
   polygon?: unknown;
 }): string {
+  if (input.accountFieldId) return `account:${input.accountFieldId}`;
   if (input.presetId && input.presetId !== 'custom') return `preset:${input.presetId}`;
   const raw = `${input.name ?? ''}|${JSON.stringify(input.polygon ?? null)}`;
   let hash = 5381;
@@ -356,6 +366,8 @@ export function writeOnboarding(state: OnboardingState): OnboardingState {
 
 export interface CustomField {
   name: string | null;
+  /** Server record this copy mirrors; null = device-only (legacy) field. */
+  accountFieldId: string | null;
   polygon: [number, number][];
   /** Area the app stored at save time; recompute from polygon when showing. */
   storedAreaFeddan: number | null;
@@ -396,6 +408,7 @@ export function readCustomField(): CustomFieldResult {
       kind: 'ok',
       field: {
         name: read(FLOW_KEYS.customName),
+        accountFieldId: read(FLOW_KEYS.customAccountId),
         polygon: poly as [number, number][],
         storedAreaFeddan: Number.isFinite(area) && area > 0 ? area : null,
         savedAt: read(FLOW_KEYS.customSavedAt),
@@ -416,29 +429,81 @@ export function readCustomField(): CustomFieldResult {
  * clears any previous field's values, so a switch can never apply the
  * old field's crop (and its ETc) to the new one.
  */
+/** Stable owner scope for a profile; null when it carries no identity. */
+export function fieldOwnerKey(
+  profile: { id?: unknown; email?: unknown } | null | undefined
+): string | null {
+  if (!profile) return null;
+  const id = typeof profile.id === 'string' ? profile.id.trim() : '';
+  if (id) return `id:${id}`;
+  const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
+  return email ? `email:${email}` : null;
+}
+
+/**
+ * The single device slot belongs to whoever saved it. Another signed-in
+ * user must neither see it nor overwrite/erase it (device hand-over):
+ * writes and clears refuse while the slot is tagged to someone else.
+ * Legacy untagged copies are claimable by the current user.
+ */
+export function deviceSlotOwnedByOther(): boolean {
+  const tag = read(FLOW_KEYS.fieldOwner);
+  if (!tag) return false;
+  return tag !== fieldOwnerKey(readAuthProfile());
+}
+
 export function saveCustomField(input: {
   name: string;
   polygon: [number, number][];
   areaFeddan: number;
   cropId?: string | null;
   plantingDate?: string | null;
-}): void {
+  accountFieldId?: string | null;
+}): boolean {
+  return saveFieldSelection({ ...input, polygon: input.polygon });
+}
+
+/**
+ * Persist the selected field on this device. Polygon may be null for an
+ * account field that has a point but no drawn boundary yet — the account
+ * id + name + crop still identify it, and no boundary is invented.
+ * Returns false (writing nothing) when the slot belongs to another user.
+ */
+export function saveFieldSelection(input: {
+  name: string;
+  polygon: [number, number][] | null;
+  areaFeddan: number | null;
+  cropId?: string | null;
+  plantingDate?: string | null;
+  accountFieldId?: string | null;
+}): boolean {
+  if (deviceSlotOwnedByOther()) return false;
   write(FLOW_KEYS.selectedPreset, 'custom');
-  // Tag the device field with its owner so chat never presents one user's
-  // field (crop/date/coords) as another user's after a device hand-over.
-  const owner = readAuthProfile();
-  const ownerKey = owner?.id ? `id:${owner.id}` : owner?.email ? `email:${owner.email.toLowerCase()}` : null;
+  // Tag the device field with its owner so no page ever presents one
+  // user's field (crop/date/coords) as another user's after hand-over.
+  const ownerKey = fieldOwnerKey(readAuthProfile());
   if (ownerKey) write(FLOW_KEYS.fieldOwner, ownerKey);
   else remove(FLOW_KEYS.fieldOwner);
-  write(FLOW_KEYS.customPolygon, JSON.stringify(input.polygon));
+  if (input.polygon && input.polygon.length >= 3) {
+    write(FLOW_KEYS.customPolygon, JSON.stringify(input.polygon));
+  } else {
+    remove(FLOW_KEYS.customPolygon);
+  }
   write(FLOW_KEYS.customName, input.name);
-  if (input.areaFeddan > 0) write(FLOW_KEYS.customArea, String(input.areaFeddan));
+  if (input.accountFieldId) write(FLOW_KEYS.customAccountId, input.accountFieldId);
+  else remove(FLOW_KEYS.customAccountId);
+  if (input.areaFeddan !== null && input.areaFeddan > 0) {
+    write(FLOW_KEYS.customArea, String(input.areaFeddan));
+  } else {
+    remove(FLOW_KEYS.customArea);
+  }
   write(FLOW_KEYS.customSavedAt, new Date().toISOString());
   if (isFieldCropId(input.cropId)) write(FLOW_KEYS.customCrop, input.cropId);
   else remove(FLOW_KEYS.customCrop);
   const plantingDate = parsePlantingDate(input.plantingDate);
   if (plantingDate) write(FLOW_KEYS.customPlantingDate, plantingDate);
   else remove(FLOW_KEYS.customPlantingDate);
+  return true;
 }
 
 /** Update only the current field's crop/planting date (fields page edit). */
@@ -455,15 +520,33 @@ export function readFieldOwner(): string | null {
   return read(FLOW_KEYS.fieldOwner);
 }
 
-export function clearCustomField(): void {
+/** Account record id of the selected device field, if it has one. */
+export function readCustomAccountId(): string | null {
+  return read(FLOW_KEYS.customAccountId);
+}
+
+export function readCustomName(): string | null {
+  return read(FLOW_KEYS.customName);
+}
+
+/**
+ * Erase the device copy. Refuses (returns false, erases nothing) while
+ * the slot is tagged to another user — their field survives hand-over
+ * until they themselves delete it or it is confirmed gone server-side
+ * under their own session.
+ */
+export function clearCustomField(): boolean {
+  if (deviceSlotOwnedByOther()) return false;
   remove(FLOW_KEYS.fieldOwner);
   remove(FLOW_KEYS.customPolygon);
   remove(FLOW_KEYS.customName);
+  remove(FLOW_KEYS.customAccountId);
   remove(FLOW_KEYS.customArea);
   remove(FLOW_KEYS.customSavedAt);
   remove(FLOW_KEYS.customCrop);
   remove(FLOW_KEYS.customPlantingDate);
   if (read(FLOW_KEYS.selectedPreset) === 'custom') remove(FLOW_KEYS.selectedPreset);
+  return true;
 }
 
 export function selectSampleField(presetId: string): void {

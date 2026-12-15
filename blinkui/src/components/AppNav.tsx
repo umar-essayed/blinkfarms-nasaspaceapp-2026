@@ -3,7 +3,8 @@
 // Shared app chrome: a sticky cream top bar (logo + name, icon-only
 // segmented pill nav on md+, ONE profile icon) and a mobile bottom
 // nav. Round 10 declutter: language / settings / account / usage live
-// on /profile, not in the header — the header keeps only the brand,
+// on /profile, not in the header (round 11: /settings itself is gone —
+// a permanent redirect to /profile in next.config.mjs) — the header keeps only the brand,
 // the four main sections (dashboard/fields/rotation/chat, icons over
 // words) and the single profile link. No sidebar. Active state is
 // passed explicitly by each page (no route guessing).
@@ -20,18 +21,16 @@ import {
   LightningIcon,
   MessageCircleIcon,
   RefreshIcon,
-  SlidersIcon,
   UserIcon,
 } from '@/components/Icons';
 
-export type AppSection = 'dashboard' | 'fields' | 'rotation' | 'chat' | 'settings' | 'profile';
+export type AppSection = 'dashboard' | 'fields' | 'rotation' | 'chat' | 'profile';
 
 const LABELS: Record<AppSection, { ar: string; en: string; href: string }> = {
   dashboard: { ar: 'الحقل', en: 'Field', href: '/dashboard' },
   fields: { ar: 'حقولي', en: 'Fields', href: '/fields' },
   rotation: { ar: 'الدورة', en: 'Rotation', href: '/dashboard?tab=rotation' },
   chat: { ar: 'المساعد', en: 'Assistant', href: '/chat' },
-  settings: { ar: 'الإعدادات', en: 'Settings', href: '/settings' },
   profile: { ar: 'حسابي', en: 'Profile', href: '/profile' },
 };
 
@@ -42,7 +41,6 @@ const ICONS: Record<AppSection, React.ReactNode> = {
   fields: <LayersIcon className="w-4 h-4" size={16} />,
   rotation: <RefreshIcon className="w-4 h-4" size={16} />,
   chat: <MessageCircleIcon className="w-4 h-4" size={16} />,
-  settings: <SlidersIcon className="w-4 h-4" size={16} />,
   profile: <UserIcon className="w-5 h-5" size={20} />,
 };
 
@@ -51,12 +49,11 @@ const BOTTOM_ICONS: Record<AppSection, React.ReactNode> = {
   fields: <LayersIcon className="w-5 h-5" size={20} />,
   rotation: <RefreshIcon className="w-5 h-5" size={20} />,
   chat: <MessageCircleIcon className="w-5 h-5" size={20} />,
-  settings: <SlidersIcon className="w-5 h-5" size={20} />,
   profile: <UserIcon className="w-5 h-5" size={20} />,
 };
 
-/* Main navigation only. Settings moved under /profile (round 10);
-   the /settings route itself still exists for direct links. */
+/* Main navigation only. Settings live on /profile; /settings is a
+   permanent redirect there, not a page. */
 const ORDER: AppSection[] = ['dashboard', 'fields', 'rotation', 'chat'];
 
 export function MobileNav({

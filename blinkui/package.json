@@ -18,7 +18,9 @@
     "test:tools": "tsc src/lib/ai/toolContracts.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/tool-contracts.test.mjs",
     "test:economics": "tsc src/lib/fieldShiftEngine.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --resolveJsonModule --esModuleInterop --types node && node --test tests/economics-honest.test.mjs",
     "test:r11": "tsc src/lib/sourceNames.ts src/lib/tileCache.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/economics-sources-perf-r11.test.mjs",
-    "test:e2e-units": "node scripts/e2e-units-settings.mjs"
+    "test:e2e-units": "node scripts/e2e-units-settings.mjs",
+    "test:fields": "tsc src/lib/fieldSync.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --strict && node --test tests/field-sync.test.mjs",
+    "test:e2e-fields-r11": "node scripts/e2e-fields-r11.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

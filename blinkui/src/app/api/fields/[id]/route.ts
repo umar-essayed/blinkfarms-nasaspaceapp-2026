@@ -30,5 +30,7 @@ export async function DELETE(request: Request, { params }: { params: { id: strin
   const guard = await requireSession(request, true);
   if (!guard.ok) return guard.response;
   const deleted = await deleteField(guard.session.user.id, params.id);
-  return deleted ? NextResponse.json({ success: true }) : notFound();
+  return deleted
+    ? NextResponse.json({ success: true, ...deleted })
+    : notFound();
 }

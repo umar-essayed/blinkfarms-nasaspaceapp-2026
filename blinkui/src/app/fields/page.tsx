@@ -11,15 +11,10 @@ import { useRouter } from 'next/navigation';
 import { DEMO_FIELDS, calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
 import {
   FIELD_CROPS,
-  clearCustomField,
-  parseAccountRotationWizard,
   parseFieldCrop,
   parsePlantingDate,
   readCustomField,
   readSelectedPresetId,
-  rotationWizardFieldKey,
-  rotationWizardStorageKey,
-  saveCustomField,
   saveCustomFieldCrop,
   selectSampleField,
   type CustomFieldResult,
@@ -27,6 +22,14 @@ import {
 import { accountApi, type AccountField } from '@/lib/accountClient';
 import { areaUnitLabel, formatAreaValue } from '@/lib/units';
 import { useAreaUnit } from '@/lib/useAreaUnit';
+import {
+  adoptAccountFieldToDevice,
+  bootFieldSelection,
+  clearDeviceFieldAndWizard,
+  currentOwnerKey,
+  deleteFieldEverywhere,
+  readDeviceFieldState,
+} from '@/lib/fieldSync';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { CheckIcon, LayersIcon, LeafIcon } from '@/components/Icons';
 
@@ -48,7 +51,11 @@ export default function FieldsPage() {
   const ar = lang === 'ar';
   const [custom, setCustom] = useState<CustomFieldResult>({ kind: 'none' });
   const [selected, setSelected] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  // Delete confirmation is keyed by field identity and always names
+  // the field: 'device' for the device-only copy, else the account id.
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [accountFields, setAccountFields] = useState<AccountField[] | null>(null);
   const [cropDraft, setCropDraft] = useState('');
   const [dateDraft, setDateDraft] = useState('');
@@ -56,21 +63,31 @@ export default function FieldsPage() {
   // Area display unit: account setting, device copy as fallback.
   const areaUnit = useAreaUnit();
 
+  // Boot rule (fieldSync): owned device field refreshed/ghost-cleaned,
+  // else newest account field adopted, else sample. Another user's
+  // device field is never listed here and never touched.
   useEffect(() => {
     if (!ready) return;
-    const stored = readCustomField();
-    setCustom(stored);
-    if (stored.kind === 'ok') {
-      setCropDraft(stored.field.cropId ?? '');
-      setDateDraft(stored.field.plantingDate ?? '');
-    }
-    setSelected(readSelectedPresetId());
-    accountApi
-      .listFields()
-      .then(({ status, data }) => {
-        if (status === 200 && Array.isArray(data.fields)) setAccountFields(data.fields);
-      })
-      .catch(() => undefined);
+    let cancelled = false;
+    (async () => {
+      const { accountFields: fields } =
+        await bootFieldSelection({ allowSampleFallback: true });
+      if (cancelled) return;
+      if (fields) setAccountFields(fields);
+      // Another user's device copy is never listed as mine.
+      const device = readDeviceFieldState();
+      const stored =
+        device.ownerTag && device.ownerTag !== currentOwnerKey()
+          ? { kind: 'none' as const }
+          : readCustomField();
+      setCustom(stored);
+      if (stored.kind === 'ok') {
+        setCropDraft(stored.field.cropId ?? '');
+        setDateDraft(stored.field.plantingDate ?? '');
+      }
+      setSelected(readSelectedPresetId());
+    })();
+    return () => { cancelled = true; };
   }, [ready]);
 
   if (!ready) return <PageLoading lang={lang} />;
@@ -97,57 +114,25 @@ export default function FieldsPage() {
     selectSampleField('custom');
     router.push('/dashboard');
   };
-  // Load an account field onto this device (dashboard/chat read the device
-  // copy) and open it. Switching fields never deletes the others.
+  // Load an account field onto this device (dashboard/chat read the
+  // device copy) and open it. Switching fields never deletes the others.
   const openAccountField = (field: AccountField) => {
-    const polygon = Array.isArray(field.polygon) ? (field.polygon as LatLon[]) : null;
-    // Rotation wizard answers saved on the account record come back with
-    // the field, keyed to this field's identity on the device.
-    const rotationWizard = parseAccountRotationWizard(field.wizard);
-    if (rotationWizard) {
-      const fieldKey = rotationWizardFieldKey({
-        // Opening loads it as the drawn (custom) field on this device.
-        presetId: polygon ? null : field.presetId,
-        name: field.name, polygon: field.polygon,
-      });
-      localStorage.setItem(rotationWizardStorageKey(fieldKey), JSON.stringify({
-        answers: rotationWizard,
-        priorities: field.priorities ?? null,
-        overrides: null,
-      }));
-    }
-    if (polygon && polygon.length >= 3) {
-      const { cropId, plantingDate } = parseFieldCrop(field.wizard);
-      saveCustomField({
-        name: field.name,
-        polygon,
-        areaFeddan: field.areaFeddan ?? calculatePolygonAreaFeddan(polygon),
-        cropId,
-        plantingDate,
-      });
-    } else {
-      selectSampleField('custom');
-    }
+    adoptAccountFieldToDevice(field);
     router.push('/dashboard');
   };
   const isCurrentAccountField = (field: AccountField) =>
-    selected === 'custom' &&
-    custom.kind === 'ok' &&
-    custom.field.name === field.name &&
-    Array.isArray(field.polygon) &&
-    JSON.stringify(custom.field.polygon) === JSON.stringify(field.polygon);
+    custom.kind === 'ok' && custom.field.accountFieldId === field.id;
 
-  // Crop + planting date for the drawn field: device copy always, account
-  // copy when this field is one of the account fields (wizard blob merge).
+  // Crop + planting date for the drawn field: account record by id when
+  // the device copy mirrors one (server first), device copy after.
   const saveCrop = async () => {
     const cropId = cropDraft || null;
     const plantingDate = parsePlantingDate(dateDraft);
-    saveCustomFieldCrop(cropId, plantingDate);
-    setCustom(readCustomField());
-    const match = accountFields?.find((f) => isCurrentAccountField(f) ||
-      (custom.kind === 'ok' && f.name === custom.field.name &&
-        Array.isArray(f.polygon) &&
-        JSON.stringify(f.polygon) === JSON.stringify(custom.field.polygon)));
+    const accountId =
+      custom.kind === 'ok' ? custom.field.accountFieldId : null;
+    const match = accountId
+      ? accountFields?.find((f) => f.id === accountId)
+      : undefined;
     if (match) {
       const wizard = {
         ...(match.wizard && typeof match.wizard === 'object' ? match.wizard : {}),
@@ -155,13 +140,91 @@ export default function FieldsPage() {
         plantingDate,
       };
       const { status, data } = await accountApi.updateField(match.id, { wizard });
-      if (status === 200 && data.field) {
-        setAccountFields((prev) =>
-          prev?.map((f) => (f.id === match.id ? data.field! : f)) ?? prev);
+      if (status !== 200 || !data.field) {
+        setDeleteError(
+          ar ? 'ما اتحفظش المحصول — جرّب تاني.' : 'Crop not saved — retry.');
+        return;
       }
+      setAccountFields((prev) =>
+        prev?.map((f) => (f.id === match.id ? data.field! : f)) ?? prev);
     }
+    saveCustomFieldCrop(cropId, plantingDate);
+    setCustom(readCustomField());
     setCropSaved(true);
   };
+
+  // Full delete: server first (conversations/plans unlinked, retained),
+  // then device copy + wizard answers. A device-only field deletes
+  // locally only when the account list is confirmed and holds no match.
+  const deleteAccountField = async (field: AccountField) => {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteFieldEverywhere({
+        id: field.id, name: field.name, polygon: field.polygon,
+      });
+      setAccountFields((prev) => prev?.filter((f) => f.id !== field.id) ?? prev);
+      const deviceAfter = readDeviceFieldState();
+      setCustom(
+        deviceAfter.ownerTag && deviceAfter.ownerTag !== currentOwnerKey()
+          ? { kind: 'none' }
+          : readCustomField());
+      setSelected(readSelectedPresetId());
+      setConfirmDelete(null);
+    } catch {
+      setDeleteError(
+        ar
+          ? `ما اتحذفش «${field.name}» — جرّب تاني.`
+          : `"${field.name}" was not deleted — retry.`);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const deleteDeviceField = async () => {
+    if (deleting || custom.kind !== 'ok') return;
+    const name = custom.field.name || (ar ? 'حقلّي' : 'My field');
+    // Mirrors an account record → the full server-first delete.
+    if (custom.field.accountFieldId) {
+      const field = accountFields?.find(
+        (f) => f.id === custom.field.accountFieldId);
+      await deleteAccountField(field ?? {
+        id: custom.field.accountFieldId,
+        name,
+        latitude: custom.field.polygon[0][0],
+        longitude: custom.field.polygon[0][1],
+        areaFeddan: custom.field.storedAreaFeddan,
+        presetId: null,
+        polygon: custom.field.polygon,
+        wizard: null,
+        priorities: null,
+        createdAt: '',
+        updatedAt: '',
+      });
+      return;
+    }
+    if (accountFields === null) {
+      // Cannot confirm it is device-only; deleting locally could leave
+      // a ghost account record. Refuse honestly.
+      setDeleteError(
+        ar
+          ? 'مش قادر أتأكد من حسابك دلوقتي — الحذف وقف عشان ما يفضلش شبح.'
+          : 'Cannot verify your account right now — delete paused so no ghost remains.');
+      return;
+    }
+    setDeleting(true);
+    clearDeviceFieldAndWizard(readDeviceFieldState());
+    setCustom({ kind: 'none' });
+    setSelected(readSelectedPresetId());
+    setConfirmDelete(null);
+    setDeleting(false);
+  };
+
+  const deleteConfirmText = (name: string) =>
+    ar
+      ? `حذف «${name}» نهائيًا؟ المحادثات والخطط هتفضل من غير حقل.`
+      : `Delete "${name}" permanently? Conversations and plans stay, unlinked.`;
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
@@ -211,7 +274,7 @@ export default function FieldsPage() {
                   type="button"
                   className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
                   onClick={() => {
-                    clearCustomField();
+                    clearDeviceFieldAndWizard(readDeviceFieldState());
                     setCustom({ kind: 'none' });
                     setSelected(readSelectedPresetId());
                   }}
@@ -286,33 +349,29 @@ export default function FieldsPage() {
                   {ar ? 'افتح' : 'Open'}
                 </button>
                 <Link href="/map" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all">{ar ? 'عدّل' : 'Edit'}</Link>
-                {confirmDelete ? (
+                {confirmDelete === 'device' ? (
                   <>
                     <button
                       type="button"
-                      className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
-                      onClick={() => {
-                        clearCustomField();
-                        setCustom({ kind: 'none' });
-                        setConfirmDelete(false);
-                        setSelected(readSelectedPresetId());
-                      }}
+                      disabled={deleting}
+                      className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B] hover:bg-[#8F2E23] text-[#FAF7F2] text-xs font-bold active:scale-95 transition-all disabled:opacity-40"
+                      onClick={() => { void deleteDeviceField(); }}
                     >
-                      {ar ? 'أيوه، امسح' : 'Yes, delete'}
+                      {ar ? 'أيوه، احذف' : 'Yes, delete'}
                     </button>
-                    <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all" onClick={() => setConfirmDelete(false)}>
+                    <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-xs active:scale-95 transition-all" onClick={() => setConfirmDelete(null)}>
                       {ar ? 'إلغاء' : 'Cancel'}
                     </button>
                   </>
                 ) : (
-                  <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all" onClick={() => setConfirmDelete(true)}>
+                  <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all" onClick={() => setConfirmDelete('device')}>
                     {ar ? 'حذف' : 'Delete'}
                   </button>
                 )}
               </div>
-              {confirmDelete && (
+              {confirmDelete === 'device' && (
                 <p className="mt-2 text-xs font-bold text-[#A8382B]" role="alert">
-                  {ar ? 'الحذف نهائي.' : 'Deletion is final.'}
+                  {deleteConfirmText(custom.field.name || (ar ? 'حقلّي' : 'My field'))}
                 </p>
               )}
             </article>
@@ -355,18 +414,60 @@ export default function FieldsPage() {
                         </p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      className="shrink-0 inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"
-                      onClick={() => openAccountField(f)}
-                    >
-                      {ar ? 'افتح' : 'Open'}
-                    </button>
+                    {confirmDelete === f.id ? (
+                      <span className="shrink-0 flex gap-2">
+                        <button
+                          type="button"
+                          disabled={deleting}
+                          className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B] hover:bg-[#8F2E23] text-[#FAF7F2] text-xs font-bold active:scale-95 transition-all disabled:opacity-40"
+                          onClick={() => { void deleteAccountField(f); }}
+                        >
+                          {ar ? 'أيوه، احذف' : 'Yes, delete'}
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-white hover:bg-[#EDE6D9] text-[#243023] text-xs font-bold border border-[#384536]/10 active:scale-95 transition-all"
+                          onClick={() => setConfirmDelete(null)}
+                        >
+                          {ar ? 'إلغاء' : 'Cancel'}
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="shrink-0 flex gap-2">
+                        <button
+                          type="button"
+                          className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all"
+                          onClick={() => openAccountField(f)}
+                        >
+                          {ar ? 'افتح' : 'Open'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={ar ? `حذف ${f.name}` : `Delete ${f.name}`}
+                          className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#A8382B]/10 hover:bg-[#A8382B]/15 text-[#A8382B] text-xs font-bold active:scale-95 transition-all"
+                          onClick={() => setConfirmDelete(f.id)}
+                        >
+                          {ar ? 'حذف' : 'Delete'}
+                        </button>
+                      </span>
+                    )}
                   </li>
                 );
               })}
             </ul>
+            {confirmDelete && confirmDelete !== 'device' && (
+              <p className="mt-2 text-xs font-bold text-[#A8382B]" role="alert">
+                {deleteConfirmText(
+                  accountFields.find((f) => f.id === confirmDelete)?.name ?? '')}
+              </p>
+            )}
           </section>
+        )}
+
+        {deleteError && (
+          <p className="mt-4 text-xs font-bold text-[#A8382B]" role="alert">
+            {deleteError}
+          </p>
         )}
 
         <section aria-labelledby="samples" className="mt-8">
