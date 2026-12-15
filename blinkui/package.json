@@ -34,7 +34,9 @@
     "test:polish": "tsc src/lib/i18n.ts src/lib/gis.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/polish-r13.test.mjs",
     "test:scouting": "tsc src/lib/scoutingPins.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/scouting-pins.test.mjs",
     "test:e2e-scouting": "node scripts/e2e-scouting-pins.mjs",
-    "test:ndvi-series": "tsc src/lib/ndviSeries.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/ndvi-series.test.mjs"
+    "test:ndvi-series": "tsc src/lib/ndviSeries.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/ndvi-series.test.mjs",
+    "test:multifield": "tsc src/lib/multiField.ts src/lib/liveDecision.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/multi-field.test.mjs",
+    "test:e2e-multifield": "node scripts/e2e-multi-field.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
