@@ -1,8 +1,28 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+// ==============================================================================
+// BlinkFarms — push-to-talk voice chat overlay (batch, not live streaming).
+//
+// Opening the overlay requests NOTHING: no microphone, no spoken greeting.
+// The mic is requested only when the user presses "start talking".
+// Speech-to-text: Web Speech API first (free, Chrome/Edge, needs internet),
+// recorder upload to /api/voice/transcribe as fallback (honest 503 when no
+// Whisper key is configured — no transcript is invented). The reply is read
+// aloud with speechSynthesis (device voice) and can be stopped/interrupted.
+// Closing cancels recording, aborts in-flight requests, stops speech, and
+// releases the microphone immediately. See useVoiceInput for guarantees.
+// ==============================================================================
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Language } from '@/lib/types';
-import { XIcon } from './Icons';
+import { CheckIcon, MicIcon, RefreshIcon, StopIcon, VolumeIcon, XIcon } from './Icons';
+import { useVoiceInput } from '@/lib/useVoiceInput';
+import {
+  VOICE_CHAT_TIMEOUT_MS,
+  cleanTextForSpeech,
+  formatElapsed,
+  pickVoice,
+} from '@/lib/voice';
 
 interface LiveVoiceOverlayProps {
   isOpen: boolean;
@@ -19,7 +39,7 @@ interface LiveVoiceOverlayProps {
   onConversationId?: (id: string) => void;
 }
 
-type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking';
+type OverlayState = 'idle' | 'processing' | 'speaking';
 
 export default function LiveVoiceOverlay({
   isOpen,
@@ -33,542 +53,338 @@ export default function LiveVoiceOverlay({
   fieldId,
   onConversationId,
 }: LiveVoiceOverlayProps) {
-  const [voiceState, setVoiceState] = useState<VoiceState>('idle');
-  const [userTranscript, setUserTranscript] = useState<string>('');
-  const [assistantReply, setAssistantReply] = useState<string>('');
-  const [isMuted, setIsMuted] = useState(false);
+  const ar = lang === 'ar';
+  const [state, setState] = useState<OverlayState>('idle');
+  const [userTranscript, setUserTranscript] = useState('');
+  const [assistantReply, setAssistantReply] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const synthRef = useRef<SpeechSynthesis | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const animFrameRef = useRef<number | null>(null);
-  const [volumeLevel, setVolumeLevel] = useState(0);
-  // Session generation: incremented on every close/stop so async continuations
-  // (recorder onstop, transcribe/chat fetches, TTS callbacks) from a dead
-  // session can never process audio, send chat, or speak after closing.
-  const sessionGenRef = useRef(0);
-  const discardRecordingRef = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const genRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const maxRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isMutedRef = useRef(false);
-  const MAX_RECORD_MS = 60_000; // batch push-to-talk cap, matches server size limit
+  const propsRef = useRef({ farmContext, centralMemory, headers, conversationId, fieldId });
+  propsRef.current = { farmContext, centralMemory, headers, conversationId, fieldId };
 
-  useEffect(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      synthRef.current = window.speechSynthesis;
+  const stopSpeaking = useCallback(() => {
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch { /* noop */ }
     }
+    setState((prev) => (prev === 'speaking' ? 'idle' : prev));
   }, []);
 
-  // When overlay opens, start mic
-  useEffect(() => {
-    if (isOpen) {
-      startVoiceSession();
-    } else {
-      stopVoiceSession();
+  const speakReply = useCallback((rawReply: string, gen: number) => {
+    const clean = cleanTextForSpeech(rawReply);
+    if (!clean || !('speechSynthesis' in window)) {
+      if (clean) {
+        setNotice(ar
+          ? 'قراءة الرد بصوت مش مدعومة في المتصفح ده — الرد مكتوب قدامك.'
+          : 'Reading the reply aloud is not supported in this browser — the reply is shown above.');
+      }
+      setState('idle');
+      return;
     }
-    return () => {
-      stopVoiceSession();
+    const synth = window.speechSynthesis;
+    try {
+      synth.cancel();
+      synth.resume();
+    } catch { /* noop */ }
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = ar ? 'ar-EG' : 'en-US';
+    utterance.rate = 1.0;
+    const voice = pickVoice(synth.getVoices(), lang);
+    if (voice) utterance.voice = voice;
+    (window as any).__voiceUtterance = utterance;
+    const done = () => {
+      if (gen === genRef.current) setState('idle');
     };
-  }, [isOpen]);
-
-  const startVoiceSession = async () => {
-    const gen = ++sessionGenRef.current;
-    discardRecordingRef.current = false;
-    setErrorMessage(null);
-    setUserTranscript('');
-    setAssistantReply(
-      lang === 'ar'
-        ? 'أهلاً بك يا حاج، أنا سامعك.. اتفضل قول اللي شاغل بالك في أرضك.'
-        : 'Hello! I am listening. Tell me what is happening on your farm.'
-    );
-
+    utterance.onend = done;
+    utterance.onerror = done;
+    setState('speaking');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (gen !== sessionGenRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      streamRef.current = stream;
-
-      // Audio analysis for pulsing orb effect
-      try {
-        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-        const ctx = new AudioContextClass();
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
-        const source = ctx.createMediaStreamSource(stream);
-        source.connect(analyser);
-        audioContextRef.current = ctx;
-        analyserRef.current = analyser;
-
-        const updateVolume = () => {
-          if (!analyserRef.current) return;
-          const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount);
-          analyserRef.current.getByteFrequencyData(dataArray);
-          let sum = 0;
-          for (let i = 0; i < dataArray.length; i++) {
-            sum += dataArray[i];
-          }
-          const avg = sum / dataArray.length;
-          setVolumeLevel(Math.min(100, Math.round((avg / 128) * 100)));
-          animFrameRef.current = requestAnimationFrame(updateVolume);
-        };
-        updateVolume();
-      } catch (err) {
-        console.warn('Audio analyzer not available', err);
-      }
-
-      // Initial greeting voice (batch push-to-talk, not streaming)
-      if (gen === sessionGenRef.current) speakGreeting();
-    } catch (err: any) {
-      console.error('Microphone access denied:', err);
-      setErrorMessage(
-        lang === 'ar'
-          ? 'تعذر الوصول إلى الميكروفون. يرجى تفعيل إذن الميكروفون في المتصفح.'
-          : 'Microphone permission denied. Please allow microphone access.'
-      );
+      synth.speak(utterance);
+    } catch {
+      done();
     }
-  };
+  }, [ar, lang]);
 
-  const speakGreeting = () => {
-    const greeting =
-      lang === 'ar'
-        ? 'أهلاً بك يا حاج، أنا سامعك.. اتفضل قول اللي شاغل بالك في أرضك.'
-        : 'Hello! I am listening. Tell me what is happening on your farm.';
-
-    // True push-to-talk: do not start recording until the user presses start.
-    speakText(greeting, () => setVoiceState('idle'));
-  };
-
-  const startListening = () => {
-    if (!streamRef.current || isMutedRef.current) return;
-    const gen = sessionGenRef.current;
-    if (synthRef.current?.speaking) synthRef.current.cancel();
-
-    setVoiceState('listening');
-    audioChunksRef.current = [];
-
-    try {
-      const mediaRecorder = new MediaRecorder(streamRef.current, {
-        mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : 'audio/webm',
-      });
-      mediaRecorderRef.current = mediaRecorder;
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = () => {
-        if (maxRecordTimerRef.current) clearTimeout(maxRecordTimerRef.current);
-        // Closed/muted while recording: discard, never process or send.
-        if (discardRecordingRef.current || gen !== sessionGenRef.current) {
-          audioChunksRef.current = [];
-          return;
-        }
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        if (audioBlob.size > 1000) {
-          processUserAudio(audioBlob, gen);
-        } else {
-          setVoiceState('idle');
-          setErrorMessage(lang === 'ar' ? 'لم يُسجل صوت كافٍ. اضغط ابدأ الكلام وحاول مرة أخرى.' : 'Not enough audio recorded. Tap start and try again.');
-        }
-      };
-
-      discardRecordingRef.current = false;
-      mediaRecorder.start(250);
-      maxRecordTimerRef.current = setTimeout(() => {
-        if (gen === sessionGenRef.current) stopListeningAndSend();
-      }, MAX_RECORD_MS);
-    } catch (e: any) {
-      console.error('Failed to start MediaRecorder:', e);
-      setVoiceState('idle');
-    }
-  };
-
-  const stopListeningAndSend = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      mediaRecorderRef.current.stop();
-      setVoiceState('processing');
-    }
-  };
-
-  const processUserAudio = async (blob: Blob, gen: number) => {
-    setVoiceState('processing');
+  const sendChat = useCallback(async (text: string, gen: number) => {
+    setState('processing');
+    setUserTranscript(text);
     const controller = new AbortController();
     abortRef.current = controller;
-    const alive = () => gen === sessionGenRef.current && !controller.signal.aborted;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, VOICE_CHAT_TIMEOUT_MS);
     try {
-      // 1. Batch transcription (Whisper) — field names must match the server:
-      //    file + language.
-      const formData = new FormData();
-      formData.append('file', blob, 'user_audio.webm');
-      formData.append('language', lang);
-
-      const transcribeRes = await fetch('/api/voice/transcribe', {
+      const p = propsRef.current;
+      const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: headers || {},
-        body: formData,
-        signal: controller.signal,
-      });
-      if (!alive()) return;
-      if (!transcribeRes.ok) {
-        const errData = await transcribeRes.json().catch(() => ({}));
-        // Honest 503 (no Whisper key): short, and no transcript is invented.
-        throw new Error(
-          errData.code === 'transcription_not_available'
-            ? lang === 'ar' ? 'الصوت غير متاح — اكتب سؤالك.' : 'Voice unavailable — type instead.'
-            : lang === 'ar' ? 'فشل تفريغ الصوت' : 'Transcription failed'
-        );
-      }
-
-      const transcribeData = await transcribeRes.json();
-      let transcribedText = (transcribeData.text || '').trim();
-
-      // Filter out Whisper music / ambient noise hallucinations
-      transcribedText = transcribedText
-        .replace(/\[\s*(موسيقى|موسيقي|music|ضحك|laughter|تصفيق|applause|صوت|noise)\s*\]/gi, '')
-        .replace(/\(\s*(موسيقى|موسيقي|music|ضحك|laughter|تصفيق|applause|صوت|noise)\s*\)/gi, '')
-        .trim();
-
-      if (!transcribedText || /^(\s*موسيقى\s*|\s*موسيقي\s*|\s*music\s*|\.+)$/i.test(transcribedText)) {
-        if (!alive()) return;
-        setVoiceState('idle');
-        setErrorMessage(lang === 'ar' ? 'لم أسمع كلامًا واضحًا. اضغط ابدأ الكلام وحاول مرة أخرى.' : 'No clear speech heard. Tap start and try again.');
-        return;
-      }
-
-      setUserTranscript(transcribedText);
-
-      // 2. Chat reply (batch). A non-OK response is an error, never a reply.
-      const chatRes = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(headers || {}) },
+        headers: { 'Content-Type': 'application/json', ...(p.headers || {}) },
         body: JSON.stringify({
-          message: transcribedText,
-          conversationId: conversationId ?? null,
-          fieldId: fieldId ?? null,
+          message: text,
+          conversationId: p.conversationId ?? null,
+          fieldId: p.fieldId ?? null,
           lang,
-          context: farmContext,
-          centralMemory,
+          context: p.farmContext,
+          centralMemory: p.centralMemory,
         }),
         signal: controller.signal,
       });
-      if (!alive()) return;
-      const chatData = await chatRes.json().catch(() => ({}));
-      if (chatData.conversationId) onConversationId?.(chatData.conversationId);
-      if (!chatRes.ok || !chatData.reply) {
-        throw new Error(
-          chatData.reply || chatData.error ||
-            (lang === 'ar' ? 'تعذر الحصول على رد حاليًا.' : 'Could not get a reply right now.')
-        );
+      const data = await res.json().catch(() => ({}));
+      if (gen !== genRef.current) return;
+      if (data.conversationId) onConversationId?.(data.conversationId);
+      if (!res.ok || !data.reply) {
+        setState('idle');
+        setErrorMessage(ar
+          ? `تعذر الحصول على رد (خطأ ${res.status}). اضغط ابدأ الكلام وحاول تاني.`
+          : `Could not get a reply (error ${res.status}). Press start and try again.`);
+        return;
       }
-      const rawReply = chatData.reply;
-      
-      // Clean reply for TTS (remove markdown tables, asterisks, etc.)
-      const cleanedSpokenReply = rawReply
-        .replace(/\[MEMORY:[^\]]+\]/g, '')
-        .replace(/\*\*/g, '')
-        .replace(/###/g, '')
-        .replace(/\|/g, ' ')
-        .replace(/-{3,}/g, '')
-        .trim();
-
-      if (!alive()) return;
+      const rawReply = String(data.reply).replace(/\[MEMORY:[^\]]+\]/g, '').trim();
       setAssistantReply(rawReply);
-      onNewMessage(transcribedText, rawReply);
-
-      // 3. Speak the reply, then wait for the user to press-to-talk again.
-      speakText(cleanedSpokenReply, () => {
-        if (gen === sessionGenRef.current) setVoiceState('idle');
-      });
-    } catch (err: any) {
-      if (!alive() || err?.name === 'AbortError') return;
-      console.error('Voice processing error:', err);
-      setErrorMessage(err.message || (lang === 'ar' ? 'حدث خطأ في معالجة الصوت.' : 'Voice processing error.'));
-      setVoiceState('idle');
+      onNewMessage(text, rawReply);
+      speakReply(rawReply, gen);
+    } catch {
+      if (gen !== genRef.current) return;
+      setState('idle');
+      setErrorMessage(timedOut
+        ? (ar ? 'الرد أخد وقت طويل واتوقف. حاول تاني.' : 'The reply timed out. Try again.')
+        : (ar ? 'تعذر الاتصال بالخادم. اتأكد من الإنترنت وحاول تاني.' : 'Could not reach the server. Check your connection and try again.'));
     } finally {
+      clearTimeout(timer);
       if (abortRef.current === controller) abortRef.current = null;
     }
-  };
+  }, [ar, lang, onConversationId, onNewMessage, speakReply]);
 
-  const speakText = (text: string, onEnd?: () => void) => {
-    const gen = sessionGenRef.current;
-    if (!synthRef.current) {
-      if (onEnd && gen === sessionGenRef.current) onEnd();
-      return;
-    }
+  const voice = useVoiceInput({
+    lang,
+    headers: () => propsRef.current.headers || {},
+    onFinal: (text) => {
+      setErrorMessage(null);
+      void sendChat(text, genRef.current);
+    },
+    onError: (message) => {
+      setState('idle');
+      setErrorMessage(message);
+    },
+    onNotice: (message) => setNotice(message),
+  });
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
 
-    synthRef.current.cancel();
-    if (synthRef.current.paused) {
-      synthRef.current.resume();
+  const close = useCallback(() => {
+    genRef.current += 1;
+    voiceRef.current.cancel();
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch { /* noop */ }
     }
-    setVoiceState('speaking');
+    setState('idle');
+    onClose();
+  }, [onClose]);
 
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = lang === 'ar' ? 'ar-EG' : 'en-US';
-    utterance.rate = 1.0;
-    utterance.pitch = 1.0;
-    try {
-      (window as any).__voiceUtterance = utterance;
-    } catch {}
-
-    // Pick appropriate voice if available
-    const voices = synthRef.current.getVoices();
-    if (voices && voices.length > 0) {
-      const match = voices.find((v) =>
-        lang === 'ar' ? (v.lang.startsWith('ar') || v.lang.includes('Arabic')) : v.lang.startsWith('en')
-      );
-      if (match) utterance.voice = match;
+  // Open/close lifecycle: opening only resets text — mic and speech wait for
+  // an explicit press. Closing (including unmount) releases everything.
+  useEffect(() => {
+    if (isOpen) {
+      genRef.current += 1;
+      setState('idle');
+      setUserTranscript('');
+      setAssistantReply('');
+      setErrorMessage(null);
+      setNotice(null);
     }
-
-    utterance.onend = () => {
-      if (gen !== sessionGenRef.current) return; // session closed: stay silent
-      setVoiceState('idle');
-      if (onEnd) onEnd();
-    };
-
-    utterance.onerror = (e) => {
-      if (gen !== sessionGenRef.current) return;
-      console.warn('Speech synthesis error:', e);
-      setVoiceState('idle');
-      if (onEnd) onEnd();
-    };
-
-    synthRef.current.speak(utterance);
-  };
-
-  const stopVoiceSession = () => {
-    // Invalidate the session first so recorder onstop / fetch continuations /
-    // TTS callbacks become no-ops, then stop hardware and speech immediately.
-    sessionGenRef.current += 1;
-    discardRecordingRef.current = true;
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
+  }, [isOpen]);
+  useEffect(() => () => {
+    genRef.current += 1;
+    abortRef.current?.abort();
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch { /* noop */ }
     }
-    if (maxRecordTimerRef.current) clearTimeout(maxRecordTimerRef.current);
-    try { synthRef.current?.cancel(); } catch {}
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try { mediaRecorderRef.current.stop(); } catch {}
-    }
-    mediaRecorderRef.current = null;
-    audioChunksRef.current = [];
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-    }
-    if (audioContextRef.current) {
-      audioContextRef.current.close().catch(() => {});
-      audioContextRef.current = null;
-    }
-    setVoiceState('idle');
-  };
-
-  const toggleMute = () => {
-    if (isMuted) {
-      isMutedRef.current = false;
-      setIsMuted(false);
-      startListening();
-      return;
-    }
-    // Mute immediately: cancel speech, discard any in-progress recording
-    // (do NOT send it), and abort in-flight processing.
-    isMutedRef.current = true;
-    setIsMuted(true);
-    discardRecordingRef.current = true;
-    try { synthRef.current?.cancel(); } catch {}
-    if (abortRef.current) abortRef.current.abort();
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try { mediaRecorderRef.current.stop(); } catch {}
-    }
-    setVoiceState('idle');
-  };
+  }, []);
 
   if (!isOpen) return null;
 
+  const listening = voice.phase === 'recording' || voice.phase === 'requesting';
+  const transcribing = voice.phase === 'transcribing';
+  const busy = listening || transcribing || state === 'processing';
+
+  const startTalking = () => {
+    setErrorMessage(null);
+    setNotice(null);
+    if (state === 'speaking') stopSpeaking();
+    void voice.start();
+  };
+
+  const statusText = listening
+    ? voice.phase === 'requesting'
+      ? (ar ? 'مستني إذن المايك…' : 'Waiting for microphone permission…')
+      : (ar ? 'بيسمعك… اضغط تم لما تخلص' : 'Listening… press done when you finish')
+    : transcribing
+      ? (ar ? 'بيفرّغ الصوت…' : 'Transcribing…')
+      : state === 'processing'
+        ? (ar ? 'بيجهّز الرد…' : 'Preparing the reply…')
+        : state === 'speaking'
+          ? (ar ? 'بيقرا الرد بصوت الجهاز' : 'Reading the reply in the device voice')
+          : (ar ? 'اضغط ابدأ الكلام واتكلم، وبعدين اضغط تم' : 'Press start, speak, then press done');
+
   return (
     <div
-      dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#1B241A]/95 backdrop-blur-2xl text-[#FAF7F2] select-none p-4 sm:p-8 animate-in fade-in duration-300"
+      dir={ar ? 'rtl' : 'ltr'}
+      role="dialog"
+      aria-modal="true"
+      aria-label={ar ? 'محادثة صوتية' : 'Voice chat'}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#1B241A]/95 backdrop-blur-2xl text-[#FAF7F2] select-none p-4 sm:p-8"
     >
-      {/* Top Header: Status & Close */}
       <div className="w-full max-w-xl flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2.5">
-          <img
-            src="/logo.png"
-            alt="BlinkAI"
-            className="w-9 h-9 rounded-full object-cover border border-[#EFDFC8]/40 shadow-md shrink-0"
-          />
-          <div className="flex flex-col">
-            <span className="text-sm font-bold text-[#FAF7F2] flex items-center gap-1.5">
-              <span>{lang === 'ar' ? 'محادثة صوتية بالضغط والتحدث' : 'Push-to-Talk Voice Chat'}</span>
-            </span>
-            <span className="text-[11px] text-[#EDE6D9]">
-              {voiceState === 'listening' && (lang === 'ar' ? 'أنا سامعك.. اتفضل اتكلم' : 'Listening to you...')}
-              {voiceState === 'processing' && (lang === 'ar' ? 'جاري تفريغ التسجيل وتجهيز الرد...' : 'Transcribing recording & preparing reply...')}
-              {voiceState === 'speaking' && (lang === 'ar' ? 'BlinkAI يتحدث الآن' : 'BlinkAI is speaking...')}
-              {voiceState === 'idle' && (lang === 'ar' ? 'اضغط ابدأ الكلام، سجّل، ثم اضغط تم الكلام (تسجيل دفعة واحدة، ليس بثًا مباشرًا)' : 'Press start, speak, then press done (batch recording, not live streaming)')}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${listening ? 'bg-[#A8382B] animate-pulse' : 'bg-[#7E907C]'}`} />
+          <div className="flex flex-col min-w-0">
+            <span className="text-sm font-bold">{ar ? 'محادثة صوتية' : 'Voice chat'}</span>
+            <span className="text-[11px] text-[#EDE6D9] truncate" role="status" aria-live="polite">
+              {statusText}
             </span>
           </div>
         </div>
-
         <button
-          onClick={() => { stopVoiceSession(); onClose(); }}
-          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[#FAF7F2] flex items-center justify-center transition-all"
-          title={lang === 'ar' ? 'إغلاق الصوت والرجوع للشات' : 'Close voice and return to chat'}
+          onClick={close}
+          aria-label={ar ? 'إغلاق الصوت والرجوع للشات' : 'Close voice and return to chat'}
+          title={ar ? 'إغلاق' : 'Close'}
+          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center transition-all shrink-0"
         >
           <XIcon className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Central Visualizer: Futuristic Glowing Pulsing Audio Orb */}
-      <div className="relative flex-1 flex flex-col items-center justify-center w-full max-w-md my-auto">
-        <div className="relative flex items-center justify-center w-64 h-64 sm:w-72 sm:h-72">
-          {/* Outer Pulsing Glow Rings */}
-          <div
-            className={`absolute inset-0 rounded-full transition-all duration-700 blur-2xl opacity-40 ${
-              voiceState === 'listening'
-                ? 'bg-[#2F6E3E] scale-110'
-                : voiceState === 'processing'
-                ? 'bg-[#EFDFC8] animate-spin'
-                : voiceState === 'speaking'
-                ? 'bg-[#384536] scale-125 animate-pulse'
-                : 'bg-[#384536]/30'
-            }`}
-            style={{
-              transform: voiceState === 'listening' ? `scale(${1 + volumeLevel / 150})` : undefined,
-            }}
-          />
-
-          {/* Secondary Ring */}
-          <div
-            className={`absolute inset-4 rounded-full border transition-all duration-300 ${
-              voiceState === 'listening'
-                ? 'border-[#EFDFC8]/40 animate-ping'
-                : voiceState === 'speaking'
-                ? 'border-[#EFDFC8]/50 animate-pulse'
-                : 'border-white/10'
-            }`}
-          />
-
-          {/* Core Interactive Glowing Orb with BlinkAI Brand Logo */}
-          <div
-            onClick={() => {
-              if (voiceState === 'listening') {
-                stopListeningAndSend();
-              } else if (voiceState === 'speaking') {
-                if (synthRef.current?.speaking) synthRef.current.cancel();
-                startListening();
-              } else {
-                startListening();
-              }
-            }}
-            className={`relative z-10 w-44 h-44 sm:w-52 sm:h-52 rounded-full flex flex-col items-center justify-center cursor-pointer shadow-2xl transition-all duration-300 active:scale-95 p-3 ${
-              voiceState === 'listening'
-                ? 'bg-primary shadow-md'
-                : voiceState === 'processing'
-                ? 'bg-primary shadow-md animate-pulse'
-                : voiceState === 'speaking'
-                ? 'bg-primary-hover shadow-md'
-                : 'bg-text shadow-md'
-            }`}
-          >
-            <img
-              src="/logo.png"
-              alt="BlinkAI"
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-white/30 shadow-2xl mb-1.5 transition-transform duration-200"
-              style={{
-                transform: voiceState === 'listening' ? `scale(${1 + volumeLevel / 180})` : undefined,
-              }}
-            />
-            <span className="text-[11px] font-bold tracking-wide text-white drop-shadow">
-              BlinkAI
+      <div className="relative flex-1 flex flex-col items-center justify-center w-full max-w-md my-auto min-h-0">
+        <button
+          onClick={() => {
+            if (listening) voice.stop();
+            else if (!busy) startTalking();
+          }}
+          aria-label={listening ? (ar ? 'تم الكلام' : 'Done speaking') : (ar ? 'ابدأ الكلام' : 'Start speaking')}
+          className={`relative w-40 h-40 sm:w-48 sm:h-48 rounded-full flex flex-col items-center justify-center gap-2 shadow-2xl transition-all active:scale-95 ${
+            listening
+              ? 'bg-[#A8382B] text-white'
+              : state === 'speaking'
+                ? 'bg-[#2F6E3E] text-white'
+                : 'bg-[#384536] text-[#FAF7F2] hover:bg-[#253024]'
+          }`}
+          style={{
+            transform: listening && voice.level !== null ? `scale(${1 + voice.level / 400})` : undefined,
+          }}
+        >
+          {listening ? <StopIcon className="w-10 h-10" /> : state === 'speaking' ? <VolumeIcon className="w-10 h-10" /> : <MicIcon className="w-10 h-10" />}
+          <span className="text-xs font-bold">
+            {listening
+              ? `${formatElapsed(voice.elapsedSec)} · ${ar ? 'تم' : 'Done'}`
+              : transcribing || state === 'processing'
+                ? (ar ? 'لحظة…' : 'One moment…')
+                : state === 'speaking'
+                  ? (ar ? 'اضغط للمقاطعة والكلام' : 'Tap to interrupt and speak')
+                  : (ar ? 'ابدأ الكلام' : 'Start speaking')}
+          </span>
+          {listening && voice.level !== null && (
+            <span className="flex items-end gap-1 h-4" aria-hidden="true">
+              {[0.25, 0.5, 0.75, 1].map((t) => (
+                <span
+                  key={t}
+                  className={`w-1.5 rounded-full transition-all ${voice.level! >= t * 60 ? 'bg-white' : 'bg-white/30'}`}
+                  style={{ height: `${4 + t * 12}px` }}
+                />
+              ))}
             </span>
-            <span className="text-[9px] font-semibold text-white/80">
-              {voiceState === 'listening' && (lang === 'ar' ? 'المس للإرسال' : 'Tap to send')}
-              {voiceState === 'processing' && (lang === 'ar' ? 'بيفكر...' : 'Thinking...')}
-              {voiceState === 'speaking' && (lang === 'ar' ? 'المس للمقاطعة' : 'Tap to interrupt')}
-              {voiceState === 'idle' && (lang === 'ar' ? 'المس للتحدث' : 'Tap to speak')}
-            </span>
-          </div>
-        </div>
+          )}
+        </button>
 
-        {/* Transcript of the last batch exchange */}
-        <div className="w-full mt-6 px-4 text-center space-y-2">
-          {userTranscript && (
-            <div className="p-2.5 rounded-2xl bg-[#253024]/80 border border-[#EFDFC8]/15 text-xs sm:text-sm text-[#FAF7F2] font-medium">
-              <span className="text-[#EFDFC8] font-bold block text-[10px] mb-0.5">
-                {lang === 'ar' ? 'كلامك:' : 'You said:'}
-              </span>
-              &quot;{userTranscript}&quot;
+        <div className="w-full mt-6 px-2 text-center space-y-2 overflow-y-auto">
+          {listening && voice.interim && (
+            <p className="text-sm text-[#EDE6D9] italic" aria-live="polite">{voice.interim}</p>
+          )}
+          {userTranscript && !listening && (
+            <div className="p-2.5 rounded-2xl bg-[#253024]/80 border border-[#EFDFC8]/15 text-xs sm:text-sm font-medium">
+              <span className="text-[#EFDFC8] font-bold block text-[10px] mb-0.5">{ar ? 'كلامك:' : 'You said:'}</span>
+              {userTranscript}
             </div>
           )}
-
           {assistantReply && (
-            <div className="p-3 rounded-2xl bg-white/95 border border-[#384536]/15 text-xs sm:text-sm text-[#243023] leading-relaxed font-normal max-h-32 overflow-y-auto scrollbar-thin shadow-md">
-              <span className="text-[#384536] font-bold block text-[10px] mb-0.5">
-                {lang === 'ar' ? 'رد المرشد الزراعي:' : 'Agent Response:'}
-              </span>
+            <div className="p-3 rounded-2xl bg-white/95 text-xs sm:text-sm text-[#243023] leading-relaxed max-h-36 overflow-y-auto shadow-md text-start">
+              <span className="text-[#384536] font-bold block text-[10px] mb-0.5">{ar ? 'الرد:' : 'Reply:'}</span>
               {assistantReply}
             </div>
           )}
-
+          {notice && !errorMessage && (
+            <p className="text-xs text-[#EFDFC8]">{notice}</p>
+          )}
           {errorMessage && (
-            <div className="p-2 rounded-xl bg-[#A8382B]/20 border border-[#A8382B]/30 text-xs text-[#A8382B]">
-              {errorMessage}
+            <div className="p-3 rounded-2xl bg-[#A8382B]/20 border border-[#A8382B]/40 text-sm" role="alert">
+              <p>{errorMessage}</p>
+              <button
+                onClick={startTalking}
+                className="mt-2 px-4 py-2 rounded-full bg-[#FAF7F2] text-[#243023] text-xs font-bold active:scale-95 transition-all inline-flex items-center gap-1.5"
+              >
+                <RefreshIcon className="w-3.5 h-3.5" />
+                {ar ? 'حاول تاني' : 'Try again'}
+              </button>
             </div>
           )}
         </div>
       </div>
 
-      {/* Bottom Controls Bar: End, Mute, Push-to-Talk */}
-      <div className="w-full max-w-sm flex items-center justify-center gap-6 shrink-0 pt-4">
-        {/* Toggle Mute / Pause */}
+      <div className="w-full max-w-sm flex items-center justify-center gap-3 shrink-0 pt-4">
+        {listening ? (
+          <>
+            <button
+              onClick={() => voice.cancel()}
+              className="px-5 py-3 rounded-full bg-white/10 hover:bg-white/20 text-sm font-bold active:scale-95 transition-all flex items-center gap-2"
+            >
+              <XIcon className="w-4 h-4" />
+              {ar ? 'إلغاء' : 'Cancel'}
+            </button>
+            <button
+              onClick={() => voice.stop()}
+              className="px-6 py-3 rounded-full bg-[#2F6E3E] hover:bg-[#253024] text-white text-sm font-bold active:scale-95 transition-all flex items-center gap-2"
+            >
+              <CheckIcon className="w-4 h-4" />
+              {ar ? 'تم الكلام' : 'Done'}
+            </button>
+          </>
+        ) : state === 'speaking' ? (
+          <>
+            <button
+              onClick={stopSpeaking}
+              className="px-5 py-3 rounded-full bg-white/10 hover:bg-white/20 text-sm font-bold active:scale-95 transition-all flex items-center gap-2"
+            >
+              <StopIcon className="w-4 h-4" />
+              {ar ? 'وقف الصوت' : 'Stop voice'}
+            </button>
+            <button
+              onClick={startTalking}
+              className="px-6 py-3 rounded-full bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] border border-[#EFDFC8]/20 text-sm font-bold active:scale-95 transition-all flex items-center gap-2"
+            >
+              <MicIcon className="w-4 h-4" />
+              {ar ? 'اتكلم' : 'Speak'}
+            </button>
+          </>
+        ) : (
+          <button
+            onClick={startTalking}
+            disabled={busy}
+            className="px-6 py-3 rounded-full bg-[#384536] hover:bg-[#253024] disabled:opacity-50 text-[#FAF7F2] border border-[#EFDFC8]/20 text-sm font-bold active:scale-95 transition-all flex items-center gap-2"
+          >
+            <MicIcon className="w-4 h-4" />
+            {ar ? 'ابدأ الكلام' : 'Start speaking'}
+          </button>
+        )}
         <button
-          onClick={toggleMute}
-          className={`w-13 h-13 rounded-full flex items-center justify-center text-lg transition-all active:scale-95 ${
-            isMuted
-              ? 'bg-[#B87314] text-white'
-              : 'bg-white/10 hover:bg-white/20 text-white'
-          }`}
-          title={isMuted ? 'إلغاء الكتم' : 'كتم الميكروفون'}
+          onClick={close}
+          aria-label={ar ? 'إنهاء المحادثة الصوتية' : 'End voice chat'}
+          title={ar ? 'إنهاء' : 'End'}
+          className="w-12 h-12 rounded-full bg-[#A8382B] hover:bg-[#8f2e23] text-white flex items-center justify-center active:scale-95 transition-all shrink-0"
         >
-          {isMuted ? '' : ''}
-        </button>
-
-        {/* Big Push-To-Talk Button */}
-        <button
-          onClick={() => {
-            if (voiceState === 'listening') {
-              stopListeningAndSend();
-            } else {
-              startListening();
-            }
-          }}
-          className="px-6 py-3 rounded-full font-bold text-xs shadow-lg transition-all active:scale-95 flex items-center gap-2 bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] border border-[#EFDFC8]/20"
-        >
-          <span>{voiceState === 'listening' ? '⏹ تم الكلام' : '▶ ابدأ الكلام'}</span>
-        </button>
-
-        {/* End Call Button */}
-        <button
-          onClick={() => { stopVoiceSession(); onClose(); }}
-          className="w-13 h-13 rounded-full bg-[#A8382B] hover:bg-[#A8382B] text-white flex items-center justify-center text-lg shadow-lg shadow-[#A8382B]/30 transition-all active:scale-95"
-          title={lang === 'ar' ? 'إغلاق الصوت والرجوع للشات' : 'Close voice and return to chat'}
-        >
-          
+          <XIcon className="w-5 h-5" />
         </button>
       </div>
     </div>

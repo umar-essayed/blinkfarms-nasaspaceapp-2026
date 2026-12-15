@@ -5,8 +5,16 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Language, ChatMessage } from '@/lib/types';
 import MarkdownMessage, { AnimatedStreamingMessage } from '@/components/MarkdownMessage';
-import { GlobeIcon, LeafIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
+import { GlobeIcon, LeafIcon, LightningIcon, MenuIcon, MessageCircleIcon, MicIcon, RefreshIcon, SatelliteIcon, SendIcon, SparklesIcon, StopIcon, TrashIcon, VolumeIcon, XIcon } from '@/components/Icons';
 import LiveVoiceOverlay from '@/components/LiveVoiceOverlay';
+import { useVoiceInput } from '@/lib/useVoiceInput';
+import {
+  cleanTextForSpeech,
+  formatElapsed,
+  pickVoice,
+  readTtsAutoplay,
+  writeTtsAutoplay,
+} from '@/lib/voice';
 import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 import ToolExecutionBadge from '@/components/ToolExecutionBadge';
 import { DEMO_FIELDS,
@@ -158,109 +166,54 @@ export default function DedicatedChatPage() {
   const [centralMemory, setCentralMemory] = useState<MemoryNote[]>([]);
   const [isVoiceOverlayOpen, setIsVoiceOverlayOpen] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
-  const [isDictating, setIsDictating] = useState(false);
-  const [dictationError, setDictationError] = useState<string | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const streamRef = useRef<MediaStream | null>(null);
-  const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const discardDictationRef = useRef(false);
   // Memory facts the user has confirmed/rejected (persisted decisions).
   const [memoryDecisions, setMemoryDecisions] = useState<Record<string, 'confirmed' | 'rejected'>>({});
   const chatEndRef = useRef<HTMLDivElement>(null);
-
-  // Batch dictation: record, then transcribe via Whisper on stop.
-  // Server contract is form-data fields `file` + `language` — must match
-  // /api/voice/transcribe exactly.
-  const handleToggleDictation = async () => {
-    if (isDictating) {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        try { mediaRecorderRef.current.stop(); } catch {}
-      }
-      return;
-    }
-    if (typeof window === 'undefined') return;
-    setDictationError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      audioChunksRef.current = [];
-      discardDictationRef.current = false;
-      const options: MediaRecorderOptions = {};
-      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
-        options.mimeType = 'audio/webm;codecs=opus';
-      }
-      const recorder = new MediaRecorder(stream, options);
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
-      };
-      recorder.onstop = async () => {
-        if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
-        stream.getTracks().forEach((track) => track.stop());
-        setIsDictating(false);
-        if (discardDictationRef.current) return;
-        const chunks = audioChunksRef.current;
-        if (chunks.length === 0) return;
-        const blob = new Blob(chunks, { type: options.mimeType || 'audio/webm' });
-        if (blob.size < 600) {
-          setDictationError(lang === 'ar' ? 'التسجيل قصير جدًا، حاول مرة أخرى.' : 'Recording too short, try again.');
-          return;
-        }
-        try {
-          const formData = new FormData();
-          formData.append('file', blob, 'dictation.webm');
-          formData.append('language', lang);
-          const res = await fetch('/api/voice/transcribe', {
-            method: 'POST',
-            headers: authHeaders(),
-            body: formData,
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            // Honest 503 (no Whisper key): short, no invented transcript.
-            setDictationError(
-              data.code === 'transcription_not_available'
-                ? lang === 'ar' ? 'الصوت غير متاح — اكتب سؤالك.' : 'Voice unavailable — type instead.'
-                : lang === 'ar' ? 'فشل تفريغ الصوت، حاول مرة أخرى.' : 'Transcription failed, try again.'
-            );
-            return;
-          }
-          const text = (data.text || '').trim();
-          if (text) {
-            setInputText((prev) => (prev ? `${prev} ${text}` : text));
-          } else {
-            setDictationError(lang === 'ar' ? 'لم يُسمع كلام واضح في التسجيل.' : 'No clear speech in the recording.');
-          }
-        } catch {
-          setDictationError(lang === 'ar' ? 'تعذر الاتصال بخدمة التفريغ الصوتي.' : 'Could not reach the transcription service.');
-        }
-      };
-      recorder.start(250);
-      mediaRecorderRef.current = recorder;
-      setIsDictating(true);
-      // Cap batch recording at 60s (matches server size limit).
-      dictationTimerRef.current = setTimeout(() => {
-        if (recorder.state !== 'inactive') { try { recorder.stop(); } catch {} }
-      }, 60_000);
-    } catch {
-      setIsDictating(false);
-      setDictationError(
-        lang === 'ar'
-          ? 'تعذر الوصول إلى الميكروفون. فعّل إذن الميكروفون في المتصفح.'
-          : 'Could not access the microphone. Allow microphone permission in the browser.'
-      );
+  const [voiceNotice, setVoiceNotice] = useState<{ text: string; kind: 'error' | 'info'; retry: boolean } | null>(null);
+  const [ttsAutoplay, setTtsAutoplay] = useState(false);
+  const ttsAutoplayRef = useRef(false);
+  // Auto-speak setting: localStorage key blinkfarms_voice_tts_autoplay
+  // ('1'/'0', absent = off). The profile page shows/edits the same key.
+  useEffect(() => {
+    const on = readTtsAutoplay(window.localStorage);
+    ttsAutoplayRef.current = on;
+    setTtsAutoplay(on);
+  }, []);
+  const toggleTtsAutoplay = () => {
+    const next = !ttsAutoplayRef.current;
+    ttsAutoplayRef.current = next;
+    setTtsAutoplay(next);
+    writeTtsAutoplay(window.localStorage, next);
+    if (!next && 'speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+      setSpeakingMessageId(null);
     }
   };
-
-  // Discard any in-progress dictation on unmount.
-  useEffect(() => {
-    return () => {
-      discardDictationRef.current = true;
-      if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
-      try { mediaRecorderRef.current?.stop(); } catch {}
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-    };
+  // Stop any speech when leaving the chat page.
+  useEffect(() => () => {
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
   }, []);
+
+  // Push-to-talk dictation: Web Speech API first (free, Chrome/Edge, needs
+  // internet), recorder upload to /api/voice/transcribe as fallback. The
+  // transcript lands in the input for review — it is never auto-sent.
+  // Permission is requested only on this button press. See useVoiceInput.
+  const dictation = useVoiceInput({
+    lang,
+    headers: authHeaders,
+    onFinal: (text) => {
+      setVoiceNotice(null);
+      setInputText((prev) => (prev ? `${prev} ${text}` : text));
+      composerRef.current?.focus();
+    },
+    onError: (message, kind) => {
+      setVoiceNotice({ text: message, kind: 'error', retry: kind !== 'aborted' });
+    },
+    onNotice: (message) => setVoiceNotice({ text: message, kind: 'info', retry: false }),
+  });
+  const isDictating = dictation.phase === 'recording' || dictation.phase === 'requesting';
 
   // Field context comes from the active session's bound snapshot (name,
   // crop, planting date, coords as entered/stored for THAT field) plus —
@@ -547,7 +500,7 @@ export default function DedicatedChatPage() {
     setField(snap);
     setInputText('');
     setLastFailed(null);
-    setDictationError(null);
+    setVoiceNotice(null);
     const existing = sessionForField(sessionsRef.current, snap.key);
     if (existing) {
       // Refresh the snapshot with the field's current crop/date.
@@ -672,74 +625,69 @@ export default function DedicatedChatPage() {
     });
   };
 
+  // TTS via speechSynthesis (free, device voice — quality is the device's,
+  // never claimed natural). Tap again to stop.
   const handleSpeakMessage = (msgId: string, text: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setVoiceNotice({
+        text: lang === 'ar'
+          ? 'قراءة الرد بصوت مش مدعومة في المتصفح ده.'
+          : 'Reading replies aloud is not supported in this browser.',
+        kind: 'error',
+        retry: false,
+      });
+      return;
+    }
     const synth = window.speechSynthesis;
-
     if (speakingMessageId === msgId) {
       try { synth.cancel(); } catch {}
       setSpeakingMessageId(null);
       return;
     }
-
+    const clean = cleanTextForSpeech(text);
+    if (!clean) return;
     try {
       synth.cancel();
       synth.resume();
     } catch {}
-
     setSpeakingMessageId(msgId);
-
-    // Clean text for speech
-    const clean = text
-      .replace(/\[MEMORY:[^\]]+\]/g, '')
-      .replace(/\[موسيقى\]|\[Music\]/gi, '')
-      .replace(/[\*#_`~>]/g, '')
-      .replace(/\|/g, ' ')
-      .replace(/-{3,}/g, '')
-      .trim();
-
-    if (!clean) {
-      setSpeakingMessageId(null);
-      return;
-    }
-
+    const speakLang = /[\u0600-\u06FF]/.test(clean) ? 'ar' : lang;
     const utterance = new SpeechSynthesisUtterance(clean);
-    const hasArabic = /[\u0600-\u06FF]/.test(clean);
-    utterance.lang = hasArabic ? 'ar-EG' : (lang === 'ar' ? 'ar-EG' : 'en-US');
+    utterance.lang = speakLang === 'ar' ? 'ar-EG' : 'en-US';
     utterance.rate = 1.0;
     utterance.pitch = 1.0;
-
-    const pickVoice = () => {
-      const voices = synth.getVoices();
-      if (voices && voices.length > 0) {
-        const prefix = hasArabic ? 'ar' : (lang === 'ar' ? 'ar' : 'en');
-        const match = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-        if (match) utterance.voice = match;
+    const done = () => {
+      setSpeakingMessageId((prev) => (prev === msgId ? null : prev));
+      delete (window as any).__activeChatUtterance;
+    };
+    utterance.onend = done;
+    utterance.onerror = done;
+    // Keep a reference so Chrome does not GC the utterance mid-speech.
+    (window as any).__activeChatUtterance = utterance;
+    const speakNow = () => {
+      const voice = pickVoice(synth.getVoices(), speakLang);
+      if (voice) utterance.voice = voice;
+      try {
+        synth.speak(utterance);
+      } catch (e) {
+        console.warn('SpeechSynthesis speak failed', e);
+        done();
       }
     };
-
-    pickVoice();
-    if (synth.onvoiceschanged !== undefined) {
-      synth.onvoiceschanged = pickVoice;
-    }
-
-    utterance.onend = () => {
-      setSpeakingMessageId(null);
-      delete (window as any).__activeChatUtterance;
-    };
-    utterance.onerror = () => {
-      setSpeakingMessageId(null);
-      delete (window as any).__activeChatUtterance;
-    };
-
-    // Keep reference in window to prevent Chrome GC reaping it mid-speech
-    (window as any).__activeChatUtterance = utterance;
-
-    try {
-      synth.speak(utterance);
-    } catch (e) {
-      console.warn('SpeechSynthesis speak failed', e);
-      setSpeakingMessageId(null);
+    if (synth.getVoices().length > 0) {
+      speakNow();
+    } else {
+      // Voices load async in Chrome; wait briefly, then speak regardless
+      // (the utterance lang still guides the default voice). Listening with
+      // addEventListener instead of overwriting onvoiceschanged.
+      let spoken = false;
+      const once = () => {
+        if (spoken) return;
+        spoken = true;
+        speakNow();
+      };
+      synth.addEventListener('voiceschanged', once, { once: true });
+      setTimeout(once, 400);
     }
   };
 
@@ -792,6 +740,7 @@ export default function DedicatedChatPage() {
         persistSessions(next);
         return next;
       });
+      return botMsg.id;
     };
 
     try {
@@ -831,10 +780,11 @@ export default function DedicatedChatPage() {
         ? data.learnedMemory.filter((x: any) => typeof x === 'string').slice(0, 3)
         : [];
       const rawBotReply = String(data.reply).replace(/\[MEMORY:[^\]]+\]/g, '').trim();
-      appendBotMessage(rawBotReply, {
+      const botMsgId = appendBotMessage(rawBotReply, {
         toolsUsed: data.invokedTools || [],
         learnedMemory: learnedList,
       });
+      if (ttsAutoplayRef.current) handleSpeakMessage(botMsgId, rawBotReply);
     } catch (err) {
       setLastFailed({ sessionId, text: q });
       console.error('Chat error:', err);
@@ -1329,9 +1279,61 @@ export default function DedicatedChatPage() {
               </button>
             </div>
           )}
-          {dictationError && (
-            <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 text-sm font-bold text-[#A8382B]">
-              {dictationError}
+          {dictation.isActive ? (
+            <div className="max-w-4xl lg:max-w-5xl mx-auto mb-2 flex items-center gap-2.5 text-sm font-bold text-[#243023]" role="status" aria-live="polite">
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dictation.phase === 'transcribing' ? 'bg-[#B87314] animate-pulse' : 'bg-[#A8382B] animate-pulse'}`} />
+              <span className="tabular-nums shrink-0">{formatElapsed(dictation.elapsedSec)}</span>
+              {dictation.level !== null && dictation.phase === 'recording' && (
+                <span className="flex items-end gap-0.5 h-4 shrink-0" aria-hidden="true">
+                  {[0.25, 0.5, 0.75, 1].map((t) => (
+                    <span
+                      key={t}
+                      className={`w-1 rounded-full transition-all ${dictation.level! >= t * 60 ? 'bg-[#2F6E3E]' : 'bg-[#384536]/25'}`}
+                      style={{ height: `${4 + t * 12}px` }}
+                    />
+                  ))}
+                </span>
+              )}
+              <span className="truncate font-medium text-[#384536]">
+                {dictation.phase === 'requesting'
+                  ? (lang === 'ar' ? 'مستني إذن المايك…' : 'Waiting for microphone permission…')
+                  : dictation.phase === 'transcribing'
+                    ? (lang === 'ar' ? 'بيفرّغ الصوت…' : 'Transcribing…')
+                    : dictation.interim || (lang === 'ar' ? 'بيسمعك… اضغط وقف لما تخلص' : 'Listening… tap stop when done')}
+              </span>
+              <button
+                type="button"
+                onClick={dictation.cancel}
+                className="ms-auto shrink-0 px-3 py-1.5 rounded-full bg-[#EDE6D9] hover:bg-[#A8382B] hover:text-white text-[#243023] text-xs font-bold active:scale-95 transition-all flex items-center gap-1"
+              >
+                <XIcon className="w-3.5 h-3.5" />
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+            </div>
+          ) : voiceNotice && (
+            <div
+              className={`max-w-4xl lg:max-w-5xl mx-auto mb-2 text-sm font-bold flex items-center gap-2 flex-wrap ${voiceNotice.kind === 'error' ? 'text-[#A8382B]' : 'text-[#384536]'}`}
+              role="alert"
+            >
+              <span>{voiceNotice.text}</span>
+              {voiceNotice.retry && (
+                <button
+                  type="button"
+                  onClick={() => { setVoiceNotice(null); void dictation.start(); }}
+                  className="px-3 py-1.5 rounded-full bg-[#EDE6D9] hover:bg-[#384536] hover:text-white text-[#243023] text-xs font-bold active:scale-95 transition-all flex items-center gap-1"
+                >
+                  <RefreshIcon className="w-3.5 h-3.5" />
+                  {lang === 'ar' ? 'حاول تاني' : 'Retry'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setVoiceNotice(null)}
+                aria-label={lang === 'ar' ? 'إخفاء' : 'Dismiss'}
+                className="p-1 rounded-full hover:bg-[#EDE6D9] text-[#384536] active:scale-95 transition-all"
+              >
+                <XIcon className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
           <form
@@ -1353,10 +1355,12 @@ export default function DedicatedChatPage() {
               <span className="hidden sm:inline">{lang === 'ar' ? 'صوت' : 'Voice'}</span>
             </button>
 
-            {/* 2. Microphone Dictation Button (Speech to Text directly into input) */}
+            {/* 2. Microphone dictation: browser speech first, upload fallback;
+                transcript lands in the input, never auto-sent. */}
             <button
               type="button"
-              onClick={handleToggleDictation}
+              onClick={() => (dictation.isActive ? dictation.stop() : void dictation.start())}
+              disabled={dictation.phase === 'transcribing'}
               className={`h-11 w-11 lg:h-12 lg:w-12 rounded-2xl border text-sm lg:text-base transition-all active:scale-95 shrink-0 flex items-center justify-center ${
                 isDictating
                   ? 'bg-[#A8382B] text-white animate-pulse border-[#A8382B] shadow-md ring-2 ring-[#A8382B]/30'
@@ -1364,8 +1368,29 @@ export default function DedicatedChatPage() {
               }`}
               title={isDictating ? (lang === 'ar' ? 'إيقاف التسجيل' : 'Stop Dictation') : (lang === 'ar' ? 'إملاء صوتي بالميكروفون' : 'Voice Dictation')}
               aria-label={isDictating ? (lang === 'ar' ? 'إيقاف الإملاء' : 'Stop dictation') : (lang === 'ar' ? 'إملاء صوتي' : 'Voice dictation')}
+              aria-pressed={isDictating}
             >
-              {isDictating ? <StopIcon className="w-5 h-5" /> : <MicIcon className="w-5 h-5" />}
+              {dictation.phase === 'transcribing'
+                ? <RefreshIcon className="w-5 h-5 animate-spin" />
+                : isDictating ? <StopIcon className="w-5 h-5" /> : <MicIcon className="w-5 h-5" />}
+            </button>
+
+            {/* 2b. Auto-speak replies toggle (persisted; profile shows it too) */}
+            <button
+              type="button"
+              onClick={toggleTtsAutoplay}
+              aria-pressed={ttsAutoplay}
+              title={ttsAutoplay
+                ? (lang === 'ar' ? 'قراءة الردود بصوت: شغالة — اضغط للإيقاف' : 'Read replies aloud: on — tap to turn off')
+                : (lang === 'ar' ? 'قراءة الردود بصوت: مقفولة — اضغط للتشغيل' : 'Read replies aloud: off — tap to turn on')}
+              aria-label={lang === 'ar' ? 'قراءة الردود بصوت تلقائيًا' : 'Read replies aloud automatically'}
+              className={`h-11 w-11 lg:h-12 lg:w-12 rounded-2xl border text-sm transition-all active:scale-95 shrink-0 flex items-center justify-center ${
+                ttsAutoplay
+                  ? 'bg-[#384536] text-[#FAF7F2] border-[#384536] shadow-md'
+                  : 'bg-[#EDE6D9] text-[#384536]/60 border-[#384536]/15 hover:bg-[#E3D9C9] shadow-xs'
+              }`}
+            >
+              <VolumeIcon className="w-5 h-5" />
             </button>
 
             {/* 3. Composer: Enter sends, Shift+Enter adds a line. */}
@@ -1380,7 +1405,7 @@ export default function DedicatedChatPage() {
                   void handleSendMessage();
                 }
               }}
-              placeholder={isDictating ? (lang === 'ar' ? 'بيسمعك…' : 'Listening…') : (lang === 'ar' ? 'اسأل عن حقلّك…' : 'Ask about your field…')}
+              placeholder={dictation.phase === 'transcribing' ? (lang === 'ar' ? 'بيفرّغ الصوت…' : 'Transcribing…') : isDictating ? (lang === 'ar' ? 'بيسمعك…' : 'Listening…') : (lang === 'ar' ? 'اسأل عن حقلّك…' : 'Ask about your field…')}
               aria-label={lang === 'ar' ? 'اكتب سؤالك' : 'Type your question'}
               disabled={isChatLoading}
               className="flex-1 min-h-11 lg:min-h-12 max-h-[120px] resize-none overflow-y-auto px-4 lg:px-5 py-2.5 lg:py-3 rounded-2xl bg-white text-xs sm:text-sm lg:text-base leading-relaxed font-medium text-[#243023] placeholder:text-[#7E907C] focus:outline-none focus:ring-2 focus:ring-[#384536] border border-[#384536]/15 shadow-sm min-w-0 disabled:opacity-60"

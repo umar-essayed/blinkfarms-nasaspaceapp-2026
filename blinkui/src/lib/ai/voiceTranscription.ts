@@ -47,8 +47,8 @@ export async function transcribeAudio(
         reason: 'groq_not_configured',
         text: null,
         error: ar
-          ? 'تفريغ الصوت غير متاح: خدمة Whisper غير مهيأة على الخادم، ولن يتم اختراع نص من التسجيل. اكتب سؤالك نصيًا وسيرد عليك المساعد.'
-          : 'Transcription unavailable: Whisper is not configured on the server, and no transcript will be invented from the recording. Type your question instead and the assistant will reply.',
+          ? 'التفريغ الصوتي غير متاح حاليًا: خدمة Whisper غير مهيأة على الخادم، ولن يتم اختراع نص من التسجيل. اكتب سؤالك نصيًا وسيرد عليك المساعد.'
+          : 'Voice transcription is currently unavailable: Whisper is not configured on the server, and no transcript will be invented from the recording. Type your question instead and the assistant will reply.',
       },
     };
   }
@@ -83,6 +83,9 @@ export async function transcribeAudio(
         };
       }
       lastError = `HTTP ${res.status}`;
+      // An auth/bad-request rejection will fail identically on the second
+      // model; do not burn a second slow call on it.
+      if (res.status === 400 || res.status === 401 || res.status === 403) break;
     } catch (err: any) {
       lastError = err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'timeout' : 'network error';
     }

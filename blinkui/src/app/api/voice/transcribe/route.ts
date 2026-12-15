@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { transcribeAudio } from '@/lib/ai/voiceTranscription';
+import { sniffAudioType } from '@/lib/voice';
 
 // Server-only key. Never expose to the client. Read per request so setting
 // GROQ_API_KEY in the server environment enables Groq/Whisper without a
@@ -77,57 +78,63 @@ export async function POST(request: Request) {
   try {
     if (rateLimited(clientIp(request))) {
       return NextResponse.json(
-        { success: false, error: 'Too many requests — retry in a minute.' },
+        { success: false, code: 'rate_limited', error: 'Too many requests — retry in a minute.' },
         { status: 429, headers: { 'Retry-After': '60' } }
       );
     }
     const auth = await checkAuth(request);
     if (!auth.ok) {
-      return NextResponse.json({ success: false, error: auth.error }, { status: auth.status || 401 });
+      return NextResponse.json({ success: false, code: auth.status === 503 ? 'auth_unavailable' : 'unauthorized', error: auth.error }, { status: auth.status || 401 });
     }
     const contentLength = Number(request.headers.get('content-length') || 0);
     if (contentLength > MAX_AUDIO_BYTES + 64 * 1024) {
-      return NextResponse.json({ success: false, error: 'Audio file too large' }, { status: 413 });
+      return NextResponse.json({ success: false, code: 'audio_too_large', error: 'Audio file too large' }, { status: 413 });
     }
 
     let formData: FormData;
     try {
       formData = await request.formData();
     } catch {
-      return NextResponse.json({ success: false, error: 'Expected multipart form-data' }, { status: 400 });
+      return NextResponse.json({ success: false, code: 'bad_request', error: 'Expected multipart form-data' }, { status: 400 });
     }
     const file = formData.get('file');
     if (!file || !(file instanceof Blob)) {
       return NextResponse.json(
-        { success: false, error: 'Audio file required.' },
+        { success: false, code: 'bad_request', error: 'Audio file required.' },
         { status: 400 }
       );
     }
     if (file.size === 0) {
-      return NextResponse.json({ success: false, error: 'Audio file is empty' }, { status: 400 });
+      return NextResponse.json({ success: false, code: 'empty_audio', error: 'Audio file is empty' }, { status: 400 });
     }
     if (file.size > MAX_AUDIO_BYTES) {
       return NextResponse.json(
-        { success: false, error: `Audio exceeds ${MAX_AUDIO_BYTES / (1024 * 1024)}MB limit` },
+        { success: false, code: 'audio_too_large', error: `Audio exceeds ${MAX_AUDIO_BYTES / (1024 * 1024)}MB limit` },
         { status: 413 }
       );
     }
     const mime = (file.type || '').split(';')[0].trim().toLowerCase();
     if (mime && !ALLOWED_AUDIO_TYPES.includes(mime)) {
       return NextResponse.json(
-        { success: false, error: `Unsupported audio type: ${mime}` },
+        { success: false, code: 'unsupported_audio_type', error: `Unsupported audio type: ${mime}` },
+        { status: 415 }
+      );
+    }
+    // Do not trust the declared type: sniff the container magic bytes and
+    // reject anything that is not really one of the allowed audio formats.
+    // The raw audio is never stored; it is forwarded to Whisper in-memory.
+    const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    const sniffed = sniffAudioType(head);
+    if (!sniffed) {
+      return NextResponse.json(
+        { success: false, code: 'unsupported_audio_type', error: 'Unrecognised audio format' },
         { status: 415 }
       );
     }
     const rawLanguage = formData.get('language');
     const language =
       typeof rawLanguage === 'string' && ALLOWED_LANGUAGES.has(rawLanguage) ? rawLanguage : null;
-    const ext = mime === 'audio/mp4' || mime === 'audio/m4a' || mime === 'audio/x-m4a' ? 'm4a'
-      : mime === 'audio/ogg' ? 'ogg'
-      : mime === 'audio/mpeg' ? 'mp3'
-      : mime === 'audio/wav' || mime === 'audio/x-wav' ? 'wav'
-      : mime === 'audio/flac' ? 'flac'
-      : 'webm';
+    const ext = sniffed === 'mp4' ? 'm4a' : sniffed;
 
     // Whisper when GROQ_API_KEY is set; explicit transcription_not_available
     // (no invented transcript) otherwise. See voiceTranscription.ts.
@@ -139,7 +146,7 @@ export async function POST(request: Request) {
   } catch (error: any) {
     console.error('Voice transcription error:', error?.message || error);
     return NextResponse.json(
-      { success: false, error: 'Internal voice transcription error' },
+      { success: false, code: 'internal_error', error: 'Internal voice transcription error' },
       { status: 500 }
     );
   }
