@@ -5,6 +5,20 @@ export interface AccountUser {
   id: string; email: string; name: string; role: 'farmer';
   authProvider: string; onboardingCompleted: boolean;
 }
+export interface ProfileUser extends AccountUser {
+  createdAt: string;
+  hasPassword: boolean;
+}
+export interface ProfileUsage {
+  fields: number; conversations: number; messages: number;
+  userMessages: number; assistantMessages: number; messageChars: number;
+  rotationPlans: number; totalAreaFeddan: number | null;
+  activeSessions: number; lastConversationAt: string | null;
+  toolCalls: null; modelTokens: null; limits: null;
+}
+export interface ProfileField extends AccountField {
+  conversationCount: number;
+}
 export interface AccountField {
   id: string; name: string; latitude: number; longitude: number;
   areaFeddan: number | null; presetId: string | null;
@@ -61,4 +75,30 @@ export const accountApi = {
     api<{ success: boolean; plan?: { id: string } }>('/api/plans', {
       method: 'POST', body: JSON.stringify(plan),
     }),
+  profile: () =>
+    api<{ success: boolean; user?: ProfileUser; usage?: ProfileUsage; fields?: ProfileField[]; error?: string }>(
+      '/api/profile'),
+  updateName: (name: string) =>
+    api<{ success: boolean; user?: ProfileUser; error?: string }>('/api/profile', {
+      method: 'PATCH', body: JSON.stringify({ name }),
+    }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    api<{ success: boolean; revokedSessions?: number; error?: string }>(
+      '/api/profile/password', {
+        method: 'POST', body: JSON.stringify({ currentPassword, newPassword }),
+      }),
+  deleteAccount: (password: string | null) =>
+    api<{ success: boolean; error?: string }>('/api/profile', {
+      method: 'DELETE', body: JSON.stringify({ confirm: 'DELETE', password }),
+    }),
+  clearServerConversations: () =>
+    api<{ success: boolean; deletedConversations?: number; error?: string }>(
+      '/api/profile/conversations', {
+        method: 'DELETE', body: JSON.stringify({ confirm: 'CLEAR' }),
+      }),
+  /** Raw export download (not JSON-wrapped); caller saves the blob. */
+  exportData: async (): Promise<{ status: number; blob: Blob | null }> => {
+    const res = await fetch('/api/profile/export', { headers: { ...csrfHeaders() } });
+    return { status: res.status, blob: res.ok ? await res.blob() : null };
+  },
 };
