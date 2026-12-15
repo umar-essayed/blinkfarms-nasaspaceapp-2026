@@ -300,14 +300,17 @@ export default function LiveDataList({
             {state.kind === 'loading' ? (
               <RefreshIcon className="h-4 w-4 animate-spin" />
             ) : okCount !== null ? (
-              <N>
-                {okCount}/
-                {
-                  (state as { sources: SourceEnvelope[] }).sources.filter(
-                    (src) => src.source !== 'earthdata'
-                  ).length
-                }
-              </N>
+              <>
+                {ar ? 'شغالة ' : 'Working '}
+                <N>
+                  {okCount}/
+                  {
+                    (state as { sources: SourceEnvelope[] }).sources.filter(
+                      (src) => src.source !== 'earthdata'
+                    ).length
+                  }
+                </N>
+              </>
             ) : (
               ar ? 'غير متاح' : 'Unavailable'
             )}

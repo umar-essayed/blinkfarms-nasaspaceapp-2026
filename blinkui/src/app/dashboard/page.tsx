@@ -1192,7 +1192,7 @@ export default function BlinkFarmsApp() {
             <button
               type="button"
               onClick={() => setActiveTab('radar')}
-              className="flex items-center gap-2 shrink-0 focus:outline-none group"
+              className="flex min-h-11 min-w-11 items-center justify-center gap-2 shrink-0 group"
               aria-label="BlinkFarms"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1410,7 +1410,7 @@ export default function BlinkFarmsApp() {
                   <Link href="/fields" className="font-black text-[#2F6E3E] underline underline-offset-4">
                     {ar ? 'أضف محصول الحقل وتاريخ الزراعة' : 'Add the field crop and planting date'}
                   </Link>{' '}
-                  {ar ? 'عشان قرار الري وETc يتحسبوا.' : 'so irrigation and ETc can be computed.'}
+                  {ar ? 'عشان قرار الري واحتياج المحصول للمية يتحسبوا.' : 'so irrigation and crop water demand can be computed.'}
                 </p>
               )}
 

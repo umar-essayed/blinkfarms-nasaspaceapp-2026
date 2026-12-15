@@ -172,9 +172,10 @@ export default function FarmerMorningVitals({
       onClick={onRetry}
       aria-label={d.retry}
       title={d.retry}
-      className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[#384536] text-[#FAF7F2] shadow-sm transition active:scale-95"
+      className="flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-[#384536] px-4 text-sm font-black text-[#FAF7F2] shadow-sm transition active:scale-95"
     >
       <RefreshIcon className="h-5 w-5" />
+      {ar ? 'حاول تاني' : 'Retry'}
     </button>
   ) : null;
 
@@ -215,18 +216,28 @@ export default function FarmerMorningVitals({
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-xl font-black text-[#243023]">{headline || word}</p>
-            <p className="text-xs font-bold text-[#7E907C]">{word}</p>
+            <p className="text-xs font-bold text-[#7E907C]">
+              {loading
+                ? ar
+                  ? 'بنقرأ الطقس والتربة وصورة القمر — أول مرة ممكن تاخد لحد 15 ثانية'
+                  : 'Reading weather, soil and satellite — first load can take up to 15s'
+                : reason}
+            </p>
           </div>
           {!loading && retryButton}
         </div>
+        {loading && (
+          <div aria-hidden="true" className="space-y-2 py-2">
+            <div className="h-4 w-2/3 animate-pulse rounded-full bg-[#EDE6D9]" />
+            <div className="h-4 w-1/2 animate-pulse rounded-full bg-[#EDE6D9]" />
+          </div>
+        )}
         {!loading && (
-          <details className="group">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-xs font-bold text-[#576855] [&::-webkit-details-marker]:hidden">
-              <InfoIcon className="h-4 w-4" />
-              {ar ? 'ليه؟' : 'Why?'}
-            </summary>
-            <p className="pb-2 text-xs leading-relaxed text-[#576855]">{reason}</p>
-          </details>
+          <p className="pb-1 text-xs font-bold leading-relaxed text-[#576855]">
+            {ar
+              ? 'الأرقام محجوبة بدل ما تتخترع. دوس «حاول تاني»، ولو فضلت كده شوف المصادر تحت عشان تعرف إيه الواقع.'
+              : 'Numbers are withheld rather than invented. Tap Retry; if it persists, check Sources below to see what is down.'}
+          </p>
         )}
       </section>
     );
@@ -395,6 +406,46 @@ export default function FarmerMorningVitals({
           </div>
         )}
       </div>
+
+      {/* Plain action sentence: what to do, for the whole field. */}
+      {!depthDegraded && depthMm !== null && irr.volumePerFeddanM3 !== null && (
+        <p className="mt-2 text-sm font-bold leading-relaxed text-[#243023]">
+          {ar ? (
+            <>
+              الحقل كله محتاج حوالي{' '}
+              <N>{fmtNum(irr.volumePerFeddanM3 * areaFeddan, lang, 0)}</N> م³
+              {volumeRangePerFeddanM3
+                ? <> (المجال يعني الاحتياج غالبًا بين <N>{fmtNum(volumeRangePerFeddanM3.low * areaFeddan, lang, 0)}</N> و<N>{fmtNum(volumeRangePerFeddanM3.high * areaFeddan, lang, 0)}</N> م³ حسب دقة البيانات)</>
+                : null}
+              .
+            </>
+          ) : (
+            <>
+              The whole field needs about{' '}
+              <N>{fmtNum(irr.volumePerFeddanM3 * areaFeddan, lang, 0)}</N> m³
+              {volumeRangePerFeddanM3
+                ? <> (the range means the need is likely between <N>{fmtNum(volumeRangePerFeddanM3.low * areaFeddan, lang, 0)}</N> and <N>{fmtNum(volumeRangePerFeddanM3.high * areaFeddan, lang, 0)}</N> m³ given data accuracy)</>
+                : null}
+              .
+            </>
+          )}{' '}
+          {calibration !== 'field_measurement_applied' && (
+            <button
+              type="button"
+              className="font-black text-[#2F6E3E] underline underline-offset-4"
+              onClick={() => {
+                const el = document.getElementById('field-measurement');
+                if (el instanceof HTMLDetailsElement) el.open = true;
+                el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }}
+            >
+              {ar
+                ? 'ده تقدير من بيانات، مش قياس من أرضك — قيس رطوبة التربة عشان يدقّ'
+                : 'This is a data estimate, not a reading from your soil — measure moisture to sharpen it'}
+            </button>
+          )}
+        </p>
+      )}
 
       {/* Icon stats row — tap any for its details. */}
       <div className="mt-4 grid grid-cols-4 divide-x divide-[#384536]/10 border-y border-[#384536]/10 rtl:divide-x-reverse">
