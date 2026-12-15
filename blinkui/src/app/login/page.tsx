@@ -182,7 +182,7 @@ function LoginForm() {
     setIsLoading(false);
     setRedirecting(true);
     setAuthError(null);
-    setAuthSuccess(ar ? 'تم بنجاح، جارٍ التحويل...' : 'Done, redirecting...');
+    setAuthSuccess(ar ? 'تم بنجاح، جارٍ التحويل…' : 'Done, redirecting…');
     router.push(user.onboardingCompleted ? '/' : '/onboarding');
   };
 
@@ -197,7 +197,7 @@ function LoginForm() {
     if (!password) {
       errors.password = ar ? 'اكتب كلمة المرور' : 'Enter your password';
     } else if (password.length < 8) {
-      errors.password = ar ? 'كلمة المرور ٨ أحرف على الأقل' : 'Password must be at least 8 characters';
+      errors.password = ar ? 'كلمة المرور 8 أحرف على الأقل' : 'Password must be at least 8 characters';
     }
     setFieldErrors(errors);
     if (errors.email) emailRef.current?.focus();
@@ -283,8 +283,8 @@ function LoginForm() {
       <header className="w-full max-w-sm sm:max-w-md lg:max-w-lg mx-auto flex justify-between items-center shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="" className="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 object-contain shrink-0" />
-          <span className="font-black text-sm lg:text-base tracking-tight text-[#243023]">BlinkFarms</span>
+          <img src="/logo.svg" alt="" className="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 object-contain shrink-0" />
+          <span dir="ltr" className="font-black text-sm lg:text-base tracking-tight text-[#243023] [unicode-bidi:isolate]">BlinkFarms</span>
         </div>
         <button
           type="button"
@@ -297,8 +297,8 @@ function LoginForm() {
 
       {/* Main form card (original composition) */}
       <div className="w-full max-w-sm sm:max-w-md lg:max-w-lg mx-auto bg-white/95 backdrop-blur-2xl rounded-3xl p-5 sm:p-7 lg:p-8 shadow-[0_12px_40px_rgba(56,69,54,0.08)] border border-[#384536]/10 space-y-4 my-auto shrink-0">
-        <div className="text-center space-y-1">
-          <h1 className="text-lg sm:text-xl lg:text-2xl font-black text-[#243023] tracking-tight">
+        <div>
+          <h1 className="sr-only">
             {isRegisterMode
               ? ar
                 ? 'حساب جديد'
@@ -426,7 +426,7 @@ function LoginForm() {
 
           <div>
             <div className="flex justify-between items-center">
-              <label htmlFor="login-password" className={labelCls}>
+              <label htmlFor="login-password" className={`${labelCls} mb-0`}>
                 {ar ? 'كلمة المرور' : 'Password'}
               </label>
               <button
@@ -461,7 +461,13 @@ function LoginForm() {
               </p>
             ) : (
               <p id="login-password-hint" className="mt-1 text-[11px] text-[#7E907C]">
-                {ar ? '٨ أحرف على الأقل' : 'At least 8 characters'}
+                {ar ? (
+                  <>
+                    <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">8</span> أحرف على الأقل
+                  </>
+                ) : (
+                  'At least 8 characters'
+                )}
               </p>
             )}
           </div>
@@ -481,11 +487,11 @@ function LoginForm() {
                 <span>
                   {redirecting
                     ? ar
-                      ? 'تم، جارٍ التحويل...'
-                      : 'Done, redirecting...'
+                      ? 'تم، جارٍ التحويل…'
+                      : 'Done, redirecting…'
                     : ar
-                      ? 'جارٍ الاتصال...'
-                      : 'Connecting...'}
+                      ? 'جارٍ الاتصال…'
+                      : 'Connecting…'}
                 </span>
               </>
             ) : isRegisterMode ? (

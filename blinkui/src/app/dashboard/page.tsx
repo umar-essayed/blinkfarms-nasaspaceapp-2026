@@ -10,10 +10,8 @@ import {
   FlashDroughtTelemetry,
   Language,
   RotationStrategy,
-  TelemetryProvenanceInfo,
   UnifiedFarmVitals,
 } from '@/lib/types';
-import { DailyWeatherObservation } from '@/lib/provenanceTypes';
 import {
   DEFAULT_PRIORITIES,
   DEMO_FIELDS,
@@ -21,12 +19,13 @@ import {
   UserPriorities,
   deriveFieldMemoryFromCoords,
 } from '@/lib/fieldPresets';
-import { buildUnifiedFarmVitals } from '@/lib/veloceRootEngine';
 import { simulateRotationStrategies } from '@/lib/fieldShiftEngine';
 import {
+  fetchLiveDecisionFromPython,
   fetchSimulationFromPython,
-  fetchTelemetryFromPython,
+  type LiveUrgency,
 } from '@/lib/pythonBridgeClient';
+import { mapLiveDecision } from '@/lib/liveDecision';
 import { dirFor, t } from '@/lib/i18n';
 import {
   readCustomField,
@@ -125,7 +124,6 @@ export default function BlinkFarmsApp() {
   }>({ isOpen: false, tab: 'diagnostic', targetMetric: 'health' });
 
   // ---- Field data state: null means unavailable, never a default number.
-  const [weatherObs] = useState<DailyWeatherObservation | null>(null);
   const [liveTelemetry, setLiveTelemetry] = useState<FlashDroughtTelemetry | null>(null);
   const [serverVitals, setServerVitals] = useState<UnifiedFarmVitals | null>(null);
   const [liveStrategies, setLiveStrategies] = useState<RotationStrategy[] | null>(null);
@@ -133,6 +131,10 @@ export default function BlinkFarmsApp() {
     useState<DataAvailabilityStatus>('loading');
   const [simulationStatus, setSimulationStatus] = useState<SimulationStatus>('loading');
   const [retryNonce, setRetryNonce] = useState(0);
+  const [decisionMeta, setDecisionMeta] = useState<{
+    urgency: LiveUrgency | null;
+    depthWarning: boolean;
+  } | null>(null);
 
   /** Changing field wipes every trace of the previous field's data. */
   const clearFieldData = useCallback(() => {
@@ -141,6 +143,7 @@ export default function BlinkFarmsApp() {
     setLiveStrategies(null);
     setTelemetryStatus('loading');
     setSimulationStatus('loading');
+    setDecisionMeta(null);
     setScienceModalConfig((prev) => ({ ...prev, isOpen: false }));
   }, []);
 
@@ -251,103 +254,61 @@ export default function BlinkFarmsApp() {
     setBootReady(true);
   }, [router]);
 
-  // Engine telemetry for the current field only.
+  // Live irrigation decision for the current field only. The engine's live
+  // endpoint feeds on keyless weather/soil inputs; the old telemetry call
+  // needed caller-supplied NDVI/soil moisture and always returned nulls.
   useEffect(() => {
     if (!bootReady) return;
     let cancelled = false;
     setTelemetryStatus('loading');
     (async () => {
       try {
-        const res = await fetchTelemetryFromPython({
+        const res = await fetchLiveDecisionFromPython({
           lat: currentLat,
           lon: currentLon,
-          fieldNameAr: currentFieldName,
-          fieldNameEn: currentFieldName,
           areaFeddan: currentAreaFeddan,
-          polygonBoundary: activePolygonBoundary,
-          subParcels:
-            selectedPresetId === 'custom' ? undefined : activePreset?.internalSubParcels,
-          lang,
         });
         if (cancelled) return;
-        const provenance = res.provenance as TelemetryProvenanceInfo | undefined;
-        const degraded =
-          provenance?.is_degraded === true ||
-          /FALLBACK|SYNTHETIC/i.test(provenance?.data_source || '');
-        if (!res.success || !res.telemetry) {
+        const mapped = mapLiveDecision(res, {
+          lat: currentLat,
+          lon: currentLon,
+          areaFeddan: currentAreaFeddan,
+          fieldName: currentFieldName,
+        });
+        if (!mapped) {
           setLiveTelemetry(null);
           setServerVitals(null);
+          setDecisionMeta(null);
           setTelemetryStatus('error');
           return;
         }
-        if (degraded) {
-          // Synthetic fallback numbers are withheld, not displayed.
+        if (mapped.vitals.irrigationPrescription.depthMm === null) {
+          // Engine answered but cannot estimate irrigation (missing live
+          // moisture/soil inputs): say so, show no numbers.
           setLiveTelemetry(null);
           setServerVitals(null);
-          setTelemetryStatus('degraded');
+          setDecisionMeta(null);
+          setTelemetryStatus('empty');
           return;
         }
-        const telemetry: FlashDroughtTelemetry = {
-          ...res.telemetry,
-          provenance,
-          dataStatus: 'ready',
-        };
-        setLiveTelemetry(telemetry);
-        if (res.unifiedVitals) {
-          // Strip unvalidated claims the server contract still carries.
-          setServerVitals({
-            ...res.unifiedVitals,
-            provenance,
-            dataStatus: 'ready',
-            irrigationPrescription: {
-              ...res.unifiedVitals.irrigationPrescription,
-              optimalWindowAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا غير متاح حاليًا',
-              optimalWindowEn: 'Not computed — needs an hourly forecast',
-            },
-            sprayWindow: {
-              ...res.unifiedVitals.sprayWindow,
-              recommendedTimeSlotAr: 'غير محسوب — يحتاج تنبؤًا ساعيًا',
-              recommendedTimeSlotEn: 'Not computed — needs an hourly forecast',
-            },
-            flashDroughtThreat: {
-              ...res.unifiedVitals.flashDroughtThreat,
-              daysToIrreversibleBrowning: null,
-            },
-          });
-        } else {
-          setServerVitals(null);
-        }
+        setLiveTelemetry(mapped.telemetry);
+        setServerVitals(mapped.vitals);
+        setDecisionMeta({ urgency: mapped.urgency, depthWarning: mapped.depthWarning });
         setTelemetryStatus('ready');
       } catch {
         if (cancelled) return;
         setLiveTelemetry(null);
         setServerVitals(null);
+        setDecisionMeta(null);
         setTelemetryStatus('error');
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [
-    currentLat,
-    currentLon,
-    currentFieldName,
-    currentAreaFeddan,
-    activePolygonBoundary,
-    activePreset,
-    selectedPresetId,
-    lang,
-    retryNonce,
-    bootReady,
-  ]);
+  }, [currentLat, currentLon, currentFieldName, currentAreaFeddan, retryNonce, bootReady]);
 
-  const unifiedVitals = useMemo<UnifiedFarmVitals | null>(() => {
-    if (!liveTelemetry) return null;
-    return (
-      serverVitals ??
-      buildUnifiedFarmVitals(liveTelemetry, weatherObs, currentAreaFeddan, lang)
-    );
-  }, [liveTelemetry, serverVitals, weatherObs, currentAreaFeddan, lang]);
+  const unifiedVitals = liveTelemetry ? serverVitals : null;
 
   const fieldMemory = useMemo<FieldMemoryState>(() => {
     const base = deriveFieldMemoryFromCoords(currentLat, currentLon);
@@ -616,17 +577,19 @@ export default function BlinkFarmsApp() {
   // The one decision, first. Derived only from real vitals; when the engine
   // has no honest data the decision says so and offers one action: retry.
   const ar = lang === 'ar';
-  const urgency = unifiedVitals?.irrigationPrescription.urgencyLevel;
+  const urgency = decisionMeta?.urgency ?? null;
   const decisionTitle =
     telemetryStatus === 'loading'
       ? ar ? 'بنقرأ…' : 'Reading…'
       : !unifiedVitals
         ? ar ? 'مفيش قرار' : 'No decision'
-        : urgency === 'emergency_quenching'
-          ? ar ? 'اسقِ دلوقتي' : 'Irrigate now'
-          : urgency === 'early_deficit_replenish'
-            ? ar ? 'قرّب الري' : 'Irrigate sooner'
-            : ar ? 'الري على معاده' : 'On schedule';
+        : urgency === 'irrigate_soon'
+          ? ar ? 'قرّب الري' : 'Irrigate soon'
+          : urgency === 'plan_irrigation'
+            ? ar ? 'جهّز للري' : 'Plan irrigation'
+            : urgency === 'on_schedule'
+              ? ar ? 'الري على معاده' : 'On schedule'
+              : ar ? 'تقدير الري' : 'Irrigation estimate';
 
   return (
     <div
@@ -839,6 +802,7 @@ export default function BlinkFarmsApp() {
                 areaFeddan={currentAreaFeddan}
                 lang={lang}
                 headline={decisionTitle}
+                depthWarning={decisionMeta?.depthWarning ?? false}
                 onOpenScienceModal={openScience}
                 onRetry={retryTelemetry}
               />

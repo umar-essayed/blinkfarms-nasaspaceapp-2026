@@ -4,6 +4,14 @@ import React, { useState, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cleanVisible } from '@/lib/ai/deterministicChat';
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  DropletsIcon,
+  GaugeIcon,
+  RefreshIcon,
+  WindIcon,
+} from './Icons';
 
 interface MarkdownMessageProps {
   content: string;
@@ -104,7 +112,7 @@ function parseWidget(rawToken: string):
   return null;
 }
 
-const UNVERIFIED_LABEL = '⚠️ قيمة من نص الرد — ليست قياسًا موثقًا';
+const UNVERIFIED_LABEL = 'قيمة من نص الرد — ليست قياسًا موثقًا';
 
 export default function MarkdownMessage({ content }: MarkdownMessageProps) {
   const renderInlineWidget = (rawToken: string, key: number) => {
@@ -125,14 +133,18 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
                 <circle cx="24" cy="24" r={radius} stroke="#384536" strokeWidth="4" fill="transparent"
                   strokeDasharray={circ} strokeDashoffset={offset} strokeLinecap="round" />
               </svg>
-              <span className="absolute inset-0 flex items-center justify-center font-mono font-bold text-xs text-[#243023]">
+              <span dir="ltr" className="absolute inset-0 flex items-center justify-center font-mono font-bold text-xs text-[#243023] [unicode-bidi:isolate] tabular-nums">
                 {w.value}%
               </span>
             </div>
             <div>
-              <span className="text-[10px] text-[#7E907C] font-bold block">🏅 مؤشر صحة (من الرد)</span>
+              <span className="text-[10px] text-[#7E907C] font-bold flex items-center gap-1">
+                <GaugeIcon className="h-3.5 w-3.5" /> مؤشر صحة (من الرد)
+              </span>
               <span className="text-xs font-bold text-[#384536]">{verdict}</span>
-              <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
+              <span className="text-[9px] text-[#A8382B] flex items-center gap-1">
+                <AlertTriangleIcon className="h-3 w-3 shrink-0" /> {UNVERIFIED_LABEL}
+              </span>
             </div>
           </div>
         </div>
@@ -143,13 +155,17 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
       return (
         <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#243023]">💧 رطوبة (من الرد)</span>
-            <span className="font-mono font-bold text-[#384536]">{w.value}%</span>
+            <span className="font-bold text-[#243023] flex items-center gap-1">
+              <DropletsIcon className="h-4 w-4 text-[#576855]" /> رطوبة (من الرد)
+            </span>
+            <span dir="ltr" className="font-mono font-bold text-[#384536] [unicode-bidi:isolate] tabular-nums">{w.value}%</span>
           </div>
           <div className="relative w-full h-2 rounded-full bg-[#EDE6D9] overflow-hidden flex">
             <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.value}%` }} />
           </div>
-          <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
+          <span className="text-[9px] text-[#A8382B] flex items-center gap-1">
+            <AlertTriangleIcon className="h-3 w-3 shrink-0" /> {UNVERIFIED_LABEL}
+          </span>
         </div>
       );
     }
@@ -158,14 +174,21 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
       return (
         <div key={key} className="my-2.5 p-3 rounded-2xl bg-white border border-[#384536]/15 space-y-1.5 shadow-xs not-prose">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-[#243023]">🌫️ رش (من الرد)</span>
+            <span className="font-bold text-[#243023] flex items-center gap-1">
+              <WindIcon className="h-4 w-4 text-[#576855]" /> رش (من الرد)
+            </span>
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
               w.safe ? 'bg-[#EDE6D9] text-[#2F6E3E] border-[#2F6E3E]/30' : 'bg-[#A8382B]/10 text-[#A8382B] border-[#A8382B]/30'
             }`}>
-              {w.safe ? '✅ آمنة؟' : '⚠️ غير آمنة؟'}
+              <span className="inline-flex items-center gap-1">
+                {w.safe ? <CheckIcon className="h-3 w-3" /> : <AlertTriangleIcon className="h-3 w-3" />}
+                {w.safe ? 'آمنة؟' : 'غير آمنة؟'}
+              </span>
             </span>
           </div>
-          <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL} — تحقق قبل الرش</span>
+          <span className="text-[9px] text-[#A8382B] flex items-center gap-1">
+            <AlertTriangleIcon className="h-3 w-3 shrink-0" /> {UNVERIFIED_LABEL} — تحقق قبل الرش
+          </span>
         </div>
       );
     }
@@ -175,37 +198,50 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
     return (
       <div key={key} className="my-2.5 p-3.5 rounded-2xl bg-white border border-[#384536]/15 space-y-2 shadow-xs not-prose text-[#243023]">
         <div>
-          <span className="text-[10px] text-[#384536] font-bold block">🔄 دورة (من الرد)</span>
-          <span className="text-xs font-bold text-[#243023]">{w.crop}</span>
+          <span className="text-[10px] text-[#384536] font-bold flex items-center gap-1">
+            <RefreshIcon className="h-3.5 w-3.5" /> دورة (من الرد)
+          </span>
+          <span dir="auto" className="text-xs font-bold text-[#243023]">{w.crop}</span>
         </div>
         <div className="space-y-1.5 pt-1 text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[#576855] text-[11px] font-bold">💰 المكسب:</span>
+            <span className="text-[#576855] text-[11px] font-bold">المكسب:</span>
             <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
               <div className={`h-full rounded-full ${w.profitK >= 0 ? 'bg-[#2F6E3E]' : 'bg-[#A8382B]'}`} style={{ width: `${profitWidth}%` }} />
             </div>
-            <span className={`font-mono font-bold text-[11px] ${w.profitK >= 0 ? 'text-[#2F6E3E]' : 'text-[#A8382B]'}`}>
-              {w.profitK >= 0 ? '+' : ''}{w.profitK}k ج/ف
+            <span className={`font-mono font-bold text-[11px] whitespace-nowrap ${w.profitK >= 0 ? 'text-[#2F6E3E]' : 'text-[#A8382B]'}`}>
+              <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">
+                {w.profitK >= 0 ? '+' : ''}{w.profitK}k
+              </span>{' '}
+              جنيه/فدان
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[#576855] text-[11px] font-bold">💧 توفير المياه:</span>
+            <span className="text-[#576855] text-[11px] font-bold flex items-center gap-1">
+              <DropletsIcon className="h-3.5 w-3.5" /> توفير المياه:
+            </span>
             <div className="flex-1 mx-2 h-2 rounded-full bg-[#EDE6D9] overflow-hidden">
               <div className="h-full rounded-full bg-[#384536]" style={{ width: `${w.waterPct}%` }} />
             </div>
-            <span className="font-mono font-bold text-[#384536] text-[11px]">وفر {w.waterPct}%</span>
+            <span dir="ltr" className="font-mono font-bold text-[#384536] text-[11px] [unicode-bidi:isolate] tabular-nums">{w.waterPct}%</span>
           </div>
         </div>
-        <span className="text-[9px] text-[#A8382B] block">{UNVERIFIED_LABEL}</span>
+        <span className="text-[9px] text-[#A8382B] flex items-center gap-1">
+            <AlertTriangleIcon className="h-3 w-3 shrink-0" /> {UNVERIFIED_LABEL}
+          </span>
       </div>
     );
   };
 
   const widgetRegex = /(\[WIDGET:[A-Z_]+:[^\]]+\])/g;
-  const segments = cleanVisible(content, /[\u0600-\u06FF]/.test(content) ? 'ar' : 'en').split(widgetRegex);
+  const lang = /[\u0600-\u06FF]/.test(content) ? 'ar' : 'en';
+  const segments = content.split(widgetRegex);
 
   return (
-    <div className="prose prose-sm sm:prose-base lg:prose-lg dark:prose-invert max-w-none text-inherit leading-relaxed font-sans">
+    <div
+      dir="auto"
+      className="prose prose-sm sm:prose-base lg:prose-lg dark:prose-invert max-w-none text-start text-inherit leading-relaxed font-sans"
+    >
       {segments.map((seg, idx) => {
         if (seg.startsWith('[WIDGET:') && seg.endsWith(']')) {
           return renderInlineWidget(seg, idx);
@@ -217,24 +253,34 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
             components={{
               p: ({ children }) => <p className="mb-2.5 last:mb-0 leading-relaxed text-inherit text-xs sm:text-sm lg:text-[16px]">{children}</p>,
               strong: ({ children }) => <strong className="font-bold text-inherit">{children}</strong>,
-              ul: ({ children }) => <ul className="list-disc pr-4 pl-4 mb-2.5 space-y-1 text-xs sm:text-sm lg:text-[16px]">{children}</ul>,
-              ol: ({ children }) => <ol className="list-decimal pr-4 pl-4 mb-2.5 space-y-1 text-xs sm:text-sm lg:text-[16px]">{children}</ol>,
+              ul: ({ children }) => <ul className="list-disc ps-5 mb-2.5 space-y-1 text-xs sm:text-sm lg:text-[16px]">{children}</ul>,
+              ol: ({ children }) => <ol className="list-decimal ps-5 mb-2.5 space-y-1 text-xs sm:text-sm lg:text-[16px]">{children}</ol>,
               li: ({ children }) => <li className="text-inherit leading-normal">{children}</li>,
               h3: ({ children }) => <h3 className="text-sm sm:text-base lg:text-lg font-bold text-inherit mt-3 mb-1.5 flex items-center gap-1.5">{children}</h3>,
               h4: ({ children }) => <h4 className="text-xs sm:text-sm lg:text-base font-bold text-[#384536] mt-2 mb-1">{children}</h4>,
               blockquote: ({ children }) => (
-                <blockquote className="border-r-2 rtl:border-r-2 rtl:border-l-0 ltr:border-l-2 ltr:border-r-0 border-[#384536] px-3 py-1.5 my-2 italic bg-[#EDE6D9]/50 rounded-xl text-inherit text-xs sm:text-sm lg:text-[15px]">
+                <blockquote className="border-s-2 border-[#384536] ps-3 pe-3 py-1.5 my-2 italic bg-[#EDE6D9]/50 rounded-xl text-inherit text-xs sm:text-sm lg:text-[15px]">
                   {children}
                 </blockquote>
               ),
               code: ({ children }) => (
-                <code className="px-1.5 py-0.5 text-xs lg:text-sm font-mono rounded bg-[#EDE6D9] text-[#384536]">
+                <code dir="ltr" className="px-1.5 py-0.5 text-xs lg:text-sm font-mono rounded bg-[#EDE6D9] text-[#384536] [unicode-bidi:isolate]">
                   {children}
                 </code>
               ),
+              pre: ({ children }) => (
+                <pre dir="ltr" className="my-2 overflow-x-auto rounded-xl bg-[#EDE6D9]/60 p-3 text-left text-xs lg:text-sm font-mono">
+                  {children}
+                </pre>
+              ),
+              a: ({ children, href }) => (
+                <a href={href} target="_blank" rel="noreferrer" className="font-bold underline break-all">
+                  {children}
+                </a>
+              ),
               table: ({ children }) => (
                 <div className="my-3 overflow-x-auto rounded-2xl border border-[#384536]/15 bg-[#FAF7F2] shadow-sm not-prose">
-                  <table className="w-full text-right rtl:text-right ltr:text-left text-xs lg:text-sm border-collapse font-sans">
+                  <table className="w-full text-start text-xs lg:text-sm border-collapse font-sans">
                     {children}
                   </table>
                 </div>
@@ -255,18 +301,18 @@ export default function MarkdownMessage({ content }: MarkdownMessageProps) {
                 </tr>
               ),
               th: ({ children }) => (
-                <th className="px-3.5 py-2.5 lg:px-4 lg:py-3 font-bold text-[#243023] whitespace-nowrap text-xs lg:text-sm">
+                <th dir="auto" className="px-3.5 py-2.5 lg:px-4 lg:py-3 font-bold text-[#243023] whitespace-nowrap text-xs lg:text-sm">
                   {children}
                 </th>
               ),
               td: ({ children }) => (
-                <td className="px-3.5 py-2.5 lg:px-4 lg:py-3 whitespace-nowrap text-[#576855] text-xs lg:text-sm">
+                <td dir="auto" className="px-3.5 py-2.5 lg:px-4 lg:py-3 whitespace-nowrap text-[#576855] text-xs lg:text-sm tabular-nums">
                   {children}
                 </td>
               ),
             }}
           >
-            {seg}
+            {cleanVisible(seg, lang)}
           </ReactMarkdown>
         );
       })}

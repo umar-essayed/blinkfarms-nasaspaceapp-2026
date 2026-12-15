@@ -25,7 +25,7 @@ const ar = {
   // Data availability states
   statusLoading: 'جاري جلب بيانات الحقل…',
   statusReady: 'بيانات مرجعة من المحرك',
-  statusDegraded: '⚠️ بيانات ناقصة — الأرقام محجوبة',
+  statusDegraded: 'بيانات ناقصة — الأرقام محجوبة',
   statusError: 'تعذر جلب البيانات',
   statusNotConfigured: 'المصدر غير مهيأ',
   statusUnavailable: 'غير متاح',
@@ -40,16 +40,16 @@ const ar = {
   userInput: 'مدخلاتك',
   historical: 'أرشيف',
   live: 'رصد حديث',
-  degradedNote: '⚠️ بيانات احتياطية — الأرقام محجوبة. جرّب تاني.',
-  errorNote: '⚠️ المحرك لا يرد — القرارات محجوبة.',
-  notConfiguredNote: '⚠️ المصدر غير مهيأ — لا أرقام.',
+  degradedNote: 'بيانات احتياطية — الأرقام محجوبة. جرّب تاني.',
+  errorNote: 'المحرك لا يرد — القرارات محجوبة.',
+  notConfiguredNote: 'المصدر غير مهيأ — لا أرقام.',
   emptyNote: 'لسه مفيش بيانات للحقل ده.',
-  modelEstimateNote: '📐 مؤشرات نموذج — ليست قياسًا ميدانيًا.',
-  weatherDelayedNote: '🕐 طقس تاريخي متأخر — التاريخ المعروض تاريخ الرصد.',
+  modelEstimateNote: 'مؤشرات نموذج — ليست قياسًا ميدانيًا.',
+  weatherDelayedNote: 'طقس تاريخي متأخر — التاريخ المعروض تاريخ الرصد.',
 
   // Dashboard decisions
   decisionsTitle: 'قرارات الحقل',
-  irrigationToday: '💧 ري اليوم',
+  irrigationToday: 'ري اليوم',
   irrigationDepth: 'عمق المياه',
   perFeddan: 'م³/فدان',
   totalForField: 'إجمالي الحقل',
@@ -64,20 +64,20 @@ const ar = {
   airTemp: 'حرارة الهواء',
   tempDiff: 'الفرق عن الهواء',
   esi: 'مؤشر الإجهاد التبخري ESI (نموذج)',
-  deltaEsi: 'تغير ESI في ٧ أيام',
-  ndvi: 'NDVI (مرجع من المحرك)',
+  deltaEsi: 'تغير ESI في 7 أيام',
+  ndvi: 'مؤشر الخضرة NDVI (مرجع من المحرك)',
   rootMoisture: 'رطوبة منطقة الجذور (نموذج)',
-  alertActive: '⚠️ تنبيه إجهاد',
-  alertNone: '✅ لا تنبيه إجهاد',
+  alertActive: 'تنبيه إجهاد',
+  alertNone: 'لا تنبيه إجهاد',
   indicatorsTitle: 'مؤشرات المحرك',
   details: 'المصادر',
   equations: 'المعادلات',
 
   // Weather card
-  weatherTitle: '🌤️ طقس الحقل',
+  weatherTitle: 'طقس الحقل',
   weatherLoading: 'جاري جلب طقس الحقل…',
   weatherError: 'تعذر جلب الطقس',
-  weatherEstimated: '📐 تقدير مناخي',
+  weatherEstimated: 'تقدير مناخي',
   tempMean: 'متوسط الحرارة',
   tempHighLow: 'العظمى / الصغرى',
   solar: 'الإشعاع الشمسي',
@@ -85,10 +85,10 @@ const ar = {
   hideProvenance: 'إخفاء المصدر',
 
   // Rotation banner
-  rotationLocalSim: '⚠️ محاكاة محلية تقديرية — المحرك لا يرد.',
+  rotationLocalSim: 'محاكاة محلية تقديرية — المحرك لا يرد.',
   rotationLoading: 'جاري حساب استراتيجيات الدورة…',
 
-  disclaimer: '⚠️ إرشادي فقط — القرار النهائي للمزارع.',
+  disclaimer: 'إرشادي فقط — القرار النهائي للمزارع.',
 };
 
 export type Dictionary = typeof ar;
@@ -109,7 +109,7 @@ const en: Dictionary = {
 
   statusLoading: 'Loading field data…',
   statusReady: 'Data returned by the engine',
-  statusDegraded: '⚠️ Incomplete data — numbers withheld',
+  statusDegraded: 'Incomplete data — numbers withheld',
   statusError: 'Could not load data',
   statusNotConfigured: 'Source not configured',
   statusUnavailable: 'Unavailable',
@@ -124,15 +124,15 @@ const en: Dictionary = {
   userInput: 'Your input',
   historical: 'Historical',
   live: 'Recent observation',
-  degradedNote: '⚠️ Fallback data — numbers withheld. Retry.',
-  errorNote: '⚠️ Engine not responding — decisions withheld.',
-  notConfiguredNote: '⚠️ Source not configured — no numbers.',
+  degradedNote: 'Fallback data — numbers withheld. Retry.',
+  errorNote: 'Engine not responding — decisions withheld.',
+  notConfiguredNote: 'Source not configured — no numbers.',
   emptyNote: 'No data for this field yet.',
-  modelEstimateNote: '📐 Model indicators — not field measurements.',
-  weatherDelayedNote: '🕐 Delayed historical weather — date shown is observation date.',
+  modelEstimateNote: 'Model indicators — not field measurements.',
+  weatherDelayedNote: 'Delayed historical weather — date shown is observation date.',
 
   decisionsTitle: 'Field decisions',
-  irrigationToday: '💧 Irrigation today',
+  irrigationToday: 'Irrigation today',
   irrigationDepth: 'Water depth',
   perFeddan: 'm³/feddan',
   totalForField: 'Field total',
@@ -150,26 +150,26 @@ const en: Dictionary = {
   deltaEsi: '7-day ESI change',
   ndvi: 'NDVI (returned by engine)',
   rootMoisture: 'Root-zone moisture (model)',
-  alertActive: '⚠️ Stress alert',
-  alertNone: '✅ No stress alert',
+  alertActive: 'Stress alert',
+  alertNone: 'No stress alert',
   indicatorsTitle: 'Engine indicators',
   details: 'Sources',
   equations: 'Equations',
 
-  weatherTitle: '🌤️ Field weather',
+  weatherTitle: 'Field weather',
   weatherLoading: 'Loading field weather…',
   weatherError: 'Could not load weather',
-  weatherEstimated: '📐 Climate estimate',
+  weatherEstimated: 'Climate estimate',
   tempMean: 'Mean temperature',
   tempHighLow: 'High / low',
   solar: 'Solar radiation',
   showProvenance: 'Source & state',
   hideProvenance: 'Hide source',
 
-  rotationLocalSim: '⚠️ Local simulation estimate — engine not responding.',
+  rotationLocalSim: 'Local simulation estimate — engine not responding.',
   rotationLoading: 'Computing rotation strategies…',
 
-  disclaimer: '⚠️ Guidance only — final call is the farmer’s.',
+  disclaimer: 'Guidance only — final call is the farmer’s.',
 };
 
 export const I18N: Record<Language, Dictionary> = { ar, en };
@@ -191,7 +191,9 @@ export function fmtNum(
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return t(lang).unavailable;
   }
-  return value.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', {
+  // One numeral system across the UI: Western digits (123) in both
+  // languages; ar-EG alone would render Arabic-Indic digits (١٢٣).
+  return value.toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });

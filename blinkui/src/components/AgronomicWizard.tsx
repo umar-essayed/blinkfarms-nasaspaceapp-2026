@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import type { Language, UserPriorities, FieldMemoryState } from '@/lib/types';
-import { CheckIcon, CompassIcon, DropletsIcon, LeafIcon, RefreshIcon } from '@/components/Icons';
+import { CheckIcon, CompassIcon, DropletsIcon, LayersIcon, LeafIcon, MapPinIcon, RefreshIcon, XIcon } from '@/components/Icons';
 import {
   calculatePolygonAreaFeddan,
   isValidCoordinate,
@@ -229,18 +229,18 @@ export default function AgronomicWizard({
         : 'No boundary yet'
       : boundaryProvenance === 'user_drawn'
         ? ar
-          ? `حدودك (${boundary.length})`
-          : `Your boundary (${boundary.length})`
+          ? 'حدودك'
+          : 'Your boundary'
         : boundaryProvenance === 'illustrative_sample'
           ? ar
-            ? `عينة توضيحية (${boundary.length})`
-            : `Illustrative sample (${boundary.length})`
+            ? 'عينة توضيحية'
+            : 'Illustrative sample'
           : ar
-            ? `مصدر غير مؤكد (${boundary.length})`
-            : `Unverified origin (${boundary.length})`;
+            ? 'مصدر غير مؤكد'
+            : 'Unverified origin';
 
   const optionClass = (selected: boolean) =>
-    `flex min-h-[56px] w-full items-center justify-between gap-3 rounded-full px-5 py-3 text-start transition active:scale-[0.98] ${
+    `flex min-h-[52px] w-full items-center justify-between gap-2 rounded-full px-4 py-2.5 text-start transition active:scale-[0.98] ${
       selected
         ? 'bg-[#384536] text-[#F8F5EE]'
         : 'bg-[#EFDFC8]/45 text-[#243023] hover:bg-[#EFDFC8]/80'
@@ -265,7 +265,7 @@ export default function AgronomicWizard({
               aria-label={ar ? 'إلغاء الإعداد' : 'Cancel setup'}
               className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/80 text-sm font-bold text-[#576855] shadow-[0_4px_14px_rgba(56,69,54,0.06)] transition active:scale-95"
             >
-              ✕
+              <XIcon className="w-5 h-5" size={20} />
             </button>
           )}
         </div>
@@ -284,22 +284,32 @@ export default function AgronomicWizard({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#243023]">
-          <span className="font-bold">
-             {fieldName || (ar ? 'حقل' : 'Field')}{' '}
-            <span dir="ltr" className="font-semibold text-[#576855] tabular-nums [unicode-bidi:isolate]">
-              {coordsValid ? `(${lat!.toFixed(4)}, ${lon!.toFixed(4)})` : ar ? '(؟)' : '(?)'}
-            </span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-[#576855]">
+          <span className="font-black text-[#243023] min-w-0 max-w-full truncate">
+            <bdi>{fieldName || (ar ? 'حقل' : 'Field')}</bdi>
           </span>
-          <span className="font-semibold text-[#576855]">
-            {boundaryLabel}
-            {polygonAreaFeddan !== null && (
-              <>
-                {' · '}
-                {ar ? 'المضلع' : 'Polygon'}{' '}<span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>{' '}{ar ? 'فدان' : 'feddan'}
-              </>
+          <span className="inline-flex items-center gap-1 font-semibold">
+            <MapPinIcon className="w-3.5 h-3.5 shrink-0" size={14} />
+            {coordsValid ? (
+              <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                {lat!.toFixed(4)}, {lon!.toFixed(4)}
+              </span>
+            ) : ar ? (
+              'إحداثيات غير متاحة'
+            ) : (
+              'Coordinates unavailable'
             )}
           </span>
+          <span className="font-semibold">{boundaryLabel}</span>
+          {polygonAreaFeddan !== null && (
+            <span className="inline-flex items-center gap-1 font-semibold">
+              <LayersIcon className="w-3.5 h-3.5 shrink-0" size={14} />
+              <span className="inline-flex items-baseline gap-1">
+                <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>
+                <span>{ar ? 'فدان' : 'feddan'}</span>
+              </span>
+            </span>
+          )}
         </div>
       </div>
 
@@ -310,28 +320,21 @@ export default function AgronomicWizard({
               <LeafIcon className="w-6 h-6 text-[#384536]" size={24} />{ar ? 'محصولك الجاي؟' : 'Next crop?'}
             </h4>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
             {[
-              { id: 'all', ar: 'كل التصنيفات', en: 'All categories', tagAr: 'الكل', tagEn: 'All' },
-              { id: 'cereals', ar: 'حبوب', en: 'Cereals', tagAr: 'قمح، ذرة، شعير، أرز', tagEn: 'Wheat, maize, barley, rice' },
-              { id: 'vegetables', ar: 'خضروات', en: 'Vegetables', tagAr: 'بطاطس، طماطم، بصل', tagEn: 'Potato, tomato, onion' },
-              { id: 'fruits', ar: 'فاكهة وبساتين', en: 'Fruits & orchards', tagAr: 'موالح، نخيل، زيتون', tagEn: 'Citrus, dates, olive' },
-              { id: 'legumes', ar: 'بقوليات', en: 'Legumes', tagAr: 'فول، حمص، صويا', tagEn: 'Faba bean, chickpea, soybean' },
-              { id: 'forages', ar: 'أعلاف', en: 'Forages', tagAr: 'برسيم، حجازي', tagEn: 'Berseem, alfalfa' },
-              { id: 'sugar_crops', ar: 'محاصيل سكرية', en: 'Sugar crops', tagAr: 'بنجر، قصب', tagEn: 'Beet, cane' },
-              { id: 'oil_fiber', ar: 'زيتية وألياف', en: 'Oil & fiber', tagAr: 'قطن، عباد شمس، سمسم', tagEn: 'Cotton, sunflower, sesame' },
-              { id: 'medicinal_aromatic', ar: 'طبية وعطرية', en: 'Medicinal & aromatic', tagAr: 'كمون، شمر، كركديه', tagEn: 'Cumin, fennel, hibiscus' },
+              { id: 'all', ar: 'الكل', en: 'All' },
+              { id: 'cereals', ar: 'حبوب', en: 'Cereals' },
+              { id: 'vegetables', ar: 'خضروات', en: 'Vegetables' },
+              { id: 'fruits', ar: 'فاكهة وبساتين', en: 'Fruits & orchards' },
+              { id: 'legumes', ar: 'بقوليات', en: 'Legumes' },
+              { id: 'forages', ar: 'أعلاف', en: 'Forages' },
+              { id: 'sugar_crops', ar: 'محاصيل سكرية', en: 'Sugar crops' },
+              { id: 'oil_fiber', ar: 'زيتية وألياف', en: 'Oil & fiber' },
+              { id: 'medicinal_aromatic', ar: 'طبية وعطرية', en: 'Medicinal & aromatic' },
             ].map((cat) => (
               <button key={cat.id} type="button" aria-pressed={cropCategory === cat.id} onClick={() => setCropCategory(cat.id)} className={optionClass(cropCategory === cat.id)}>
-                <span className="flex items-center gap-3">
-                  <span>
-                    <span className="block text-sm font-bold">{ar ? cat.ar : cat.en}</span>
-                    <span className={`mt-0.5 block text-[11px] ${cropCategory === cat.id ? 'text-[#EFDFC8]' : 'text-[#576855]'}`}>
-                      {ar ? cat.tagAr : cat.tagEn}
-                    </span>
-                  </span>
-                </span>
-                {cropCategory === cat.id && <span aria-hidden className="font-bold">✓</span>}
+                <span className="text-sm font-bold leading-tight">{ar ? cat.ar : cat.en}</span>
+                {cropCategory === cat.id && <CheckIcon className="w-4 h-4 shrink-0" size={16} />}
               </button>
             ))}
           </div>
@@ -363,7 +366,7 @@ export default function AgronomicWizard({
                     </span>
                   </span>
                 </span>
-                {primaryPriority === p.id && <span aria-hidden className="font-bold">✓</span>}
+                {primaryPriority === p.id && <CheckIcon className="w-4 h-4 shrink-0" size={16} />}
               </button>
             ))}
           </div>
@@ -377,7 +380,7 @@ export default function AgronomicWizard({
               <RefreshIcon className="w-6 h-6 text-[#384536]" size={24} />{ar ? 'المحصول السابق؟' : 'Previous crop?'}
             </h4>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-2 gap-2.5">
             {[
               { id: 'berseem', ar: 'برسيم', en: 'Berseem / alfalfa' },
               { id: 'maize', ar: 'ذرة شامية', en: 'Maize' },
@@ -392,7 +395,7 @@ export default function AgronomicWizard({
                 <span className="flex items-center gap-3.5">
                   <span className="text-sm font-bold">{ar ? c.ar : c.en}</span>
                 </span>
-                {previousCrop === c.id && <span aria-hidden className="font-bold">✓</span>}
+                {previousCrop === c.id && <CheckIcon className="w-4 h-4 shrink-0" size={16} />}
               </button>
             ))}
           </div>
@@ -414,10 +417,10 @@ export default function AgronomicWizard({
                 value: irrigationType,
                 set: setIrrigationType,
                 options: [
-                  { id: 'drip', ar: ' تنقيط', en: ' Drip' },
-                  { id: 'pivot', ar: ' محوري', en: ' Pivot' },
-                  { id: 'sprinkler', ar: ' رش ثابت', en: ' Sprinkler' },
-                  { id: 'flood', ar: ' غمر', en: ' Flood' },
+                  { id: 'drip', ar: 'تنقيط', en: 'Drip' },
+                  { id: 'pivot', ar: 'محوري', en: 'Pivot' },
+                  { id: 'sprinkler', ar: 'رش ثابت', en: 'Sprinkler' },
+                  { id: 'flood', ar: 'غمر', en: 'Flood' },
                   { id: 'other', ar: 'طريقة أخرى', en: 'Other' },
                   { id: 'unknown', ar: 'لا أعرف', en: 'Not sure' },
                 ],
@@ -499,9 +502,11 @@ export default function AgronomicWizard({
             {polygonAreaFeddan !== null ? (
               <div className="mt-2 space-y-2">
                 <p className="text-xs leading-relaxed text-[#576855]">
-                  {ar
-                    ? `المضلع: ${polygonAreaFeddan.toFixed(2)} فدان`
-                    : `Polygon: ${polygonAreaFeddan.toFixed(2)} feddan`}
+                  {ar ? 'المضلع: ' : 'Polygon: '}
+                  <span className="inline-flex items-baseline gap-1">
+                    <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>
+                    <span>{ar ? 'فدان' : 'feddan'}</span>
+                  </span>
                 </p>
                 <button
                   type="button"
@@ -522,9 +527,13 @@ export default function AgronomicWizard({
                       className="mt-0.5 h-5 w-5 shrink-0 accent-[#2F6E3E]"
                     />
                     <span>
-                      {ar
-                        ? `المكتوبة (${areaValidation.valid ? areaValidation.areaFeddan : '—'}) مقصودة، مش المضلع (${polygonAreaFeddan.toFixed(2)}).`
-                        : `Entered (${areaValidation.valid ? areaValidation.areaFeddan : '—'}) intended, not polygon (${polygonAreaFeddan.toFixed(2)}).`}
+                      {ar ? 'المكتوبة (' : 'Entered ('}
+                      <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                        {areaValidation.valid ? areaValidation.areaFeddan : '—'}
+                      </span>
+                      {ar ? ') مقصودة، مش المضلع (' : ') intended, not polygon ('}
+                      <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>
+                      {').'}
                     </span>
                   </label>
                 )}
@@ -591,7 +600,7 @@ export default function AgronomicWizard({
       )}
       {submitState === 'done' && (
         <p role="status" className="rounded-[18px] bg-[#2F6E3E]/10 px-4 py-3 text-sm font-bold leading-relaxed text-[#2F6E3E]">
-          {ar ? 'اتحفظ ✓' : 'Saved ✓'}
+          {ar ? 'اتحفظ' : 'Saved'}
         </p>
       )}
 
@@ -617,7 +626,7 @@ export default function AgronomicWizard({
             onClick={goNext}
             className="min-h-[52px] rounded-[16px] bg-[#384536] px-8 text-sm font-bold text-[#F8F5EE] shadow-[0_10px_28px_rgba(56,69,54,0.22)] transition hover:bg-[#253024] active:scale-95"
           >
-            {ar ? 'التالي ' : 'Next '}
+            {ar ? 'التالي' : 'Next'}
           </button>
         ) : (
           <button

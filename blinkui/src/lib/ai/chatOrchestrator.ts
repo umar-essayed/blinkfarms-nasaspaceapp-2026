@@ -17,6 +17,7 @@
 // ==============================================================================
 
 import {
+  cleanVisible,
   deterministicReply,
   normalizeDigits,
   ChatLang,
@@ -293,7 +294,7 @@ export async function runChat(deps: ChatDeps, input: ChatInput): Promise<{ statu
     const clean = sanitizeMemoryItem(match[1]);
     if (clean && !learnedMemory.includes(clean)) learnedMemory.push(clean);
   }
-  const cleanedReply = noWidgets.replace(/\[MEMORY:[^\]]+\]/g, '').trim();
+  const cleanedReply = cleanVisible(noWidgets.replace(/\[MEMORY:[^\]]+\]/g, '').trim(), lang);
 
   return {
     status: 200,

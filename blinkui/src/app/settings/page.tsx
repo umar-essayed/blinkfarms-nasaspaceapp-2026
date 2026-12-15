@@ -59,7 +59,7 @@ export default function SettingsPage() {
   const checkEngine = useCallback(async () => {
     setEngine({ kind: 'checking' });
     const res = await checkPythonEngineHealth(4000);
-    const at = new Date().toLocaleTimeString(ar ? 'ar-EG' : 'en-US', {
+    const at = new Date().toLocaleTimeString(ar ? 'ar-EG-u-nu-latn' : 'en-US', {
       hour: '2-digit',
       minute: '2-digit',
     });
@@ -84,9 +84,9 @@ export default function SettingsPage() {
     onboarding.status === 'done'
       ? ar ? 'مكتمل' : 'Complete'
       : onboarding.status === 'skipped'
-        ? ar ? `متخطى — وقفت عند خطوة ${onboarding.step + 1} من ٣` : `Skipped at step ${onboarding.step + 1} of 3`
+        ? ar ? `متخطى — وقفت عند خطوة ${onboarding.step + 1} من 3` : `Skipped at step ${onboarding.step + 1} of 3`
         : onboarding.status === 'in_progress'
-          ? ar ? `جارٍ — خطوة ${onboarding.step + 1} من ٣` : `In progress — step ${onboarding.step + 1} of 3`
+          ? ar ? `جارٍ — خطوة ${onboarding.step + 1} من 3` : `In progress — step ${onboarding.step + 1} of 3`
           : ar ? 'لسه ما بدأش' : 'Not started';
 
   const clearLocal = (what: 'field' | 'chats' | 'notes') => {
@@ -144,23 +144,27 @@ export default function SettingsPage() {
         <section className={section} aria-labelledby="acc">
           <h2 id="acc" className={h2}>{ar ? 'الحساب' : 'Account'}</h2>
           <dl className="divide-y divide-[#384536]/10 text-sm">
-            {[
-              [ar ? 'الاسم' : 'Name', profile?.name || (ar ? 'غير مسجل' : 'Not recorded')],
-              [ar ? 'البريد' : 'Email', profile?.email || (ar ? 'غير مسجل' : 'Not recorded')],
+            {(
               [
-                ar ? 'الدخول' : 'Sign-in',
-                profile?.authProvider === 'google'
-                  ? 'Google'
-                  : profile?.authProvider === 'supabase'
-                    ? 'Supabase'
-                    : ar
-                      ? 'بريد وكلمة سر'
-                      : 'Email & password',
-              ],
-            ].map(([k, v]) => (
-              <div key={k} className="py-3 flex items-baseline justify-between gap-3">
+                [ar ? 'الاسم' : 'Name', profile?.name || (ar ? 'غير مسجل' : 'Not recorded')],
+                [ar ? 'البريد' : 'Email', profile?.email || (ar ? 'غير مسجل' : 'Not recorded')],
+                [
+                  ar ? 'الدخول' : 'Sign-in',
+                  profile?.authProvider === 'google'
+                    ? 'Google'
+                    : profile?.authProvider === 'supabase'
+                      ? 'Supabase'
+                      : ar
+                        ? 'بريد وكلمة سر'
+                        : 'Email & password',
+                ],
+              ] as [string, string][]
+            ).map(([k, v]) => (
+              <div key={k} className="py-3 flex items-baseline justify-between gap-3 min-w-0">
                 <dt className="text-[#576855] shrink-0">{k}</dt>
-                <dd className="font-bold break-all text-end [unicode-bidi:isolate]">{v}</dd>
+                <dd className="font-bold text-end min-w-0 [overflow-wrap:anywhere] [unicode-bidi:isolate]">
+                  <bdi>{v}</bdi>
+                </dd>
               </div>
             ))}
           </dl>
@@ -188,8 +192,8 @@ export default function SettingsPage() {
               ))}
             </div>
           </div>
-          <div>
-            <span className="text-sm font-bold block mb-2">{ar ? 'هدفك' : 'Your goal'}</span>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-sm font-bold">{ar ? 'هدفك' : 'Your goal'}</span>
             <div className="inline-flex items-center bg-[#EDE6D9] p-1 rounded-2xl text-xs font-bold border border-[#384536]/10 shadow-sm flex-wrap" role="radiogroup" aria-label={ar ? 'هدفك' : 'Your goal'}>
               {(Object.keys(GOAL_LABELS) as UserGoal[]).map((g) => (
                 <button
@@ -205,7 +209,7 @@ export default function SettingsPage() {
               ))}
             </div>
             {!onboarding.goal && (
-              <p className="mt-2 text-xs font-bold text-[#B87314]">{ar ? 'لسه ما اخترتش.' : 'Not chosen yet.'}</p>
+              <p className="w-full text-xs font-bold text-[#B87314]">{ar ? 'لسه ما اخترتش.' : 'Not chosen yet.'}</p>
             )}
           </div>
           <div className="flex items-center justify-between gap-3 flex-wrap border-t border-[#384536]/10 pt-4">
@@ -259,7 +263,7 @@ export default function SettingsPage() {
                   : ar ? 'غير مهيأ' : 'Not configured',
               ],
             ].map(([label, state]) => (
-              <li key={label as string} className="py-3 flex items-center justify-between gap-3">
+              <li key={label as string} className="py-3 flex items-center justify-between gap-3 min-w-0">
                 <span className="font-bold">{label as string}</span>
                 <span
                   className={`text-xs font-bold ${
@@ -277,9 +281,9 @@ export default function SettingsPage() {
               [ar ? 'صورة الخريطة' : 'Map imagery', ar ? 'تاريخها غير معروف' : 'Date unknown'],
               [ar ? 'رطوبة التربة والحرارة' : 'Soil moisture & heat', ar ? 'غير مهيأة — لا أرقام' : 'Not configured — no numbers'],
             ].map(([name, state]) => (
-              <li key={name} className="py-3 flex items-center justify-between gap-3">
+              <li key={name} className="py-3 flex items-center justify-between gap-3 min-w-0">
                 <span className="font-bold" dir="auto">{name}</span>
-                <span className="text-xs font-bold text-[#576855] text-end">{state}</span>
+                <span className="text-xs font-bold text-[#576855] text-end shrink-0">{state}</span>
               </li>
             ))}
           </ul>
@@ -299,7 +303,15 @@ export default function SettingsPage() {
           ).map(([id, label, value, has]) => (
             <div key={id} className="flex items-center justify-between gap-3 flex-wrap border-b border-[#384536]/10 pb-4 last:border-0 last:pb-0">
               <span className="text-sm font-bold">
-                {label} <span className="text-[#576855] font-bold">· <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{value}</span></span>
+                {label}{' '}
+                <span className="text-[#576855] font-bold">
+                  ·{' '}
+                  {/^\d+$/.test(value) ? (
+                    <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{value}</span>
+                  ) : (
+                    value
+                  )}
+                </span>
               </span>
               {confirmClear === id ? (
                 <span className="flex gap-2" role="alert">

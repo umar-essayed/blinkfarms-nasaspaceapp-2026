@@ -3,6 +3,19 @@
 import React, { useState } from 'react';
 import { ToolInvocation, Language } from '@/lib/types';
 import { cleanVisible } from '@/lib/ai/deterministicChat';
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  CompassIcon,
+  DropletsIcon,
+  GaugeIcon,
+  LayersIcon,
+  LeafIcon,
+  LightningIcon,
+  RefreshIcon,
+  SatelliteIcon,
+  SettingsIcon,
+} from './Icons';
 
 interface ToolExecutionBadgeProps {
   tool: ToolInvocation;
@@ -14,19 +27,28 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
 
 
   const getToolIcon = (name: string) => {
+    const cls = 'h-3.5 w-3.5 shrink-0';
     switch (name) {
       case 'simulate_crop_scenario':
-        return '🧬';
+        return <LeafIcon className={cls} />;
       case 'run_topsis_rotation_optimizer':
-        return '⚖️';
+        return <RefreshIcon className={cls} />;
       case 'fetch_nasa_drought_telemetry':
-        return '🛰️';
+        return <SatelliteIcon className={cls} />;
       case 'query_ithmar_knowledge_base':
-        return '🌱';
+        return <LayersIcon className={cls} />;
       case 'update_field_parameters':
-        return '⚙️';
+        return <SettingsIcon className={cls} />;
+      case 'explain_crop_decision_xai':
+        return <CompassIcon className={cls} />;
+      case 'get_smart_irrigation_prescription':
+        return <DropletsIcon className={cls} />;
+      case 'compute_field_intelligence_score':
+        return <GaugeIcon className={cls} />;
+      case 'fetch_5year_field_history':
+        return <LayersIcon className={cls} />;
       default:
-        return '⚡';
+        return <LightningIcon className={cls} />;
     }
   };
 
@@ -38,11 +60,11 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
   const status = (tool as any).status as string | undefined;
   const statusText =
     status === 'success'
-      ? lang === 'ar' ? '✅ تم' : '✅ done'
+      ? lang === 'ar' ? 'تم' : 'done'
       : status === 'not_available'
         ? lang === 'ar' ? 'غير متاح' : 'unavailable'
         : status === 'error'
-          ? lang === 'ar' ? '⚠️ فشل' : '⚠️ failed'
+          ? lang === 'ar' ? 'فشل' : 'failed'
           : '';
   const statusClasses =
     status === 'success'
@@ -64,21 +86,23 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
         }`}
         title={lang === 'ar' ? 'التفاصيل' : 'Details'}
       >
-        <span className="text-xs" aria-hidden="true">{getToolIcon(tool.name)}</span>
-        <span className="truncate">{label}</span>
+        {getToolIcon(tool.name)}
+        <span dir="auto" className="truncate">{label}</span>
         {statusText && (
-          <span className={`text-[9px] px-1.5 py-0.5 rounded-full border font-bold shrink-0 ${statusClasses}`}>
+          <span className={`inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 rounded-full border font-bold shrink-0 ${statusClasses}`}>
+            {status === 'success' && <CheckIcon className="h-2.5 w-2.5" />}
+            {status === 'error' && <AlertTriangleIcon className="h-2.5 w-2.5" />}
             {statusText}
           </span>
         )}
-        <span className="text-[9px] opacity-70 ml-0.5">{isExpanded ? '▲' : '▼'}</span>
+        <span aria-hidden="true" className="text-[9px] opacity-70 ms-0.5">{isExpanded ? '▲' : '▼'}</span>
       </button>
 
       {/* Expandable Parameter & Telemetry Drawer */}
       {isExpanded && (
         <div className="mt-1.5 p-3 rounded-2xl bg-[#FAF7F2] border border-[#384536]/15 text-[#243023] text-[11px] space-y-2 animate-fadeIn max-w-full overflow-hidden shadow-xs">
           {summary && (
-            <p className={`font-semibold leading-snug ${
+            <p dir="auto" className={`font-semibold leading-snug text-start ${
               status === 'success' ? 'text-[#2F6E3E]' : status === 'not_available' ? 'text-[#B87314]' : 'text-[#A8382B]'
             }`}>
               {summary}
@@ -90,8 +114,8 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
               <span className="font-bold text-[#7E907C] block text-[10px] uppercase">
                 {lang === 'ar' ? 'المدخلات:' : 'Inputs:'}
               </span>
-              <pre className="p-2 rounded-xl bg-white border border-[#384536]/10 text-[10px] font-mono overflow-x-auto text-[#243023]">
-                {cleanVisible(JSON.stringify(tool.input, null, 2), lang)}
+              <pre dir="ltr" className="p-2 rounded-xl bg-white border border-[#384536]/10 text-[10px] font-mono overflow-x-auto text-left text-[#243023]">
+                {cleanVisible(JSON.stringify(tool.input, null, 2), lang, { isolate: false })}
               </pre>
             </div>
           )}
@@ -101,8 +125,8 @@ export default function ToolExecutionBadge({ tool, lang }: ToolExecutionBadgePro
               <span className="font-bold text-[#7E907C] block text-[10px] uppercase">
                 {lang === 'ar' ? 'المخرجات:' : 'Outputs:'}
               </span>
-              <pre className="p-2 rounded-xl bg-white border border-[#384536]/10 text-[10px] font-mono overflow-x-auto text-[#243023]">
-                {cleanVisible(JSON.stringify(tool.output, null, 2), lang)}
+              <pre dir="ltr" className="p-2 rounded-xl bg-white border border-[#384536]/10 text-[10px] font-mono overflow-x-auto text-left text-[#243023]">
+                {cleanVisible(JSON.stringify(tool.output, null, 2), lang, { isolate: false })}
               </pre>
             </div>
           )}

@@ -3,7 +3,7 @@
 // TS modules to .test-dist first; no network, no keys, no Next server).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deterministicReply, extractCrop } from '../.test-dist/deterministicChat.js';
+import { cleanVisible, deterministicReply, extractCrop } from '../.test-dist/deterministicChat.js';
 import { runChat, guardModelReply } from '../.test-dist/chatOrchestrator.js';
 import { transcribeAudio } from '../.test-dist/voiceTranscription.js';
 
@@ -101,7 +101,7 @@ test('deterministic: crop trial needs salinity; Arabic digits/percent parsed', a
   const ok = await det('لو زرعت قمح في ملوحة متوسطة؟');
   assert.equal(ok.calls[0].args.salinity_level, 'moderate');
   assert.match(ok.reply, /0\.82/);
-  assert.match(ok.reply, /2100/);
+  assert.match(ok.reply, /2,100/);
 });
 
 test('deterministic: what-if without a lever asks instead of simulating zeros', async () => {
@@ -250,4 +250,47 @@ test('whisper with key: all models fail -> 502, no empty success', async () => {
   assert.equal(status, 502);
   assert.equal(body.code, 'transcription_failed');
   assert.equal(body.text, null);
+});
+
+// --- Bidi / numeral system ---------------------------------------------------
+const LRI = '\u2066', RLI = '\u2067', PDI = '\u2069';
+
+test('cleanVisible: Latin/number/unit runs isolated inside Arabic', () => {
+  assert.equal(
+    cleanVisible('الملوحة 1.2 dS/m بتاريخ 2026-12-10', 'ar'),
+    `الملوحة ${LRI}1.2 dS/m${PDI} بتاريخ ${LRI}2026-12-10${PDI}`
+  );
+  assert.equal(
+    cleanVisible('درجة الحقل 85/100 والحرارة +2°C', 'ar'),
+    `درجة الحقل ${LRI}85/100${PDI} والحرارة ${LRI}+2°C${PDI}`
+  );
+  assert.equal(
+    cleanVisible('الإحداثيات 30.04, 31.24 والساعة 13:37', 'ar'),
+    `الإحداثيات ${LRI}30.04, 31.24${PDI} والساعة ${LRI}13:37${PDI}`
+  );
+});
+
+test('cleanVisible: Arabic run isolated inside English', () => {
+  assert.equal(
+    cleanVisible('Crop قمح قمح needs water', 'en'),
+    `Crop ${RLI}قمح قمح${PDI} needs water`
+  );
+});
+
+test('cleanVisible: one numeral system, no emoji, agency names gone', () => {
+  const out = cleanVisible('💧 نقص مياه ٢٠٪ من NASA POWER ⚠️', 'ar');
+  assert.equal(out, `نقص مياه ${LRI}20%${PDI} من طقس تاريخي`);
+  assert.doesNotMatch(out, /[٠-٩٪]|NASA|ناسا/);
+});
+
+test('cleanVisible: idempotent and markdown links/code untouched', () => {
+  const once = cleanVisible('راجع [الدليل](https://example.com/a1) وقيمة NDVI', 'ar');
+  assert.equal(cleanVisible(once, 'ar'), once);
+  assert.match(once, /\[الدليل\]\(https:\/\/example\.com\/a1\)/);
+  assert.equal(cleanVisible('{"ndvi": 0.62}', 'ar', { isolate: false }), '{"ndvi": 0.62}');
+});
+
+test('deterministic replies carry no emoji', async () => {
+  const r = await det('سلام');
+  assert.doesNotMatch(r.reply, /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF]/);
 });

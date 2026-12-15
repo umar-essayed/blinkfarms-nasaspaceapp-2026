@@ -16,6 +16,19 @@ import {
   type CustomFieldResult,
 } from '@/lib/flow';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
+import { CheckIcon, LayersIcon, LeafIcon } from '@/components/Icons';
+
+// Sample labels in the data repeat «عينة / مفترض» in every field; the
+// section header + badge already say that once, so rows show only the
+// actual place / crop / soil.
+const shortSample = (value: string) =>
+  value
+    .replace(/^عينة توضيحية\s*/, '')
+    .replace(/^محصول عينة مفترض:\s*/, '')
+    .replace(/^تربة عينة مفترضة:\s*/, '')
+    .replace(/^Illustrative sample\s*/i, '')
+    .replace(/^Assumed sample (?:crop|soil):\s*/i, '')
+    .replace(/^near\s/, 'Near ');
 
 export default function FieldsPage() {
   const router = useRouter();
@@ -64,9 +77,11 @@ export default function FieldsPage() {
               {ar ? 'على الجهاز ده بس.' : 'On this device only.'}
             </p>
           </div>
-          <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all shrink-0">
-            {custom.kind === 'ok' ? (ar ? 'حقل جديد' : 'New field') : ar ? 'ارسم حدودي' : 'Draw boundary'}
-          </Link>
+          {custom.kind === 'ok' && (
+            <Link href="/fields/new" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all shrink-0">
+              {ar ? 'حقل جديد' : 'New field'}
+            </Link>
+          )}
         </div>
 
         <section aria-labelledby="mine" className="mt-6">
@@ -113,32 +128,27 @@ export default function FieldsPage() {
                 <h3 className="font-black text-xl min-w-0">
                   <bdi>{custom.field.name || (ar ? 'حقلّي' : 'My field')}</bdi>
                 </h3>
-                <p className="text-end shrink-0">
+                <p className="inline-flex items-baseline gap-1.5 shrink-0">
                   <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-3xl font-black text-[#2F6E3E]">
                     {calculatePolygonAreaFeddan(custom.field.polygon).toFixed(2)}
-                  </span>{' '}
+                  </span>
                   <span className="text-sm font-bold text-[#576855]">{ar ? 'فدان' : 'feddan'}</span>
                 </p>
               </div>
               <p className="text-[11px] text-[#7E907C] font-medium mt-2 leading-relaxed">
                 {selected === 'custom' ? (ar ? 'الحالي · ' : 'Current · ') : ''}
-                {ar ? 'رسمك على ' : 'Drawn on '}
-                <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">Esri</span>
+                <span dir="ltr" className="[unicode-bidi:isolate]">Esri</span>
                 {' · '}
                 <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{custom.field.polygon.length}</span>{' '}
                 {ar ? 'نقطة' : 'points'}
-                {' · '}
                 {fmtDate(custom.field.savedAt) ? (
                   <>
-                    {ar ? 'اتحفظ ' : 'saved '}
+                    {' · '}
                     <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums">{fmtDate(custom.field.savedAt)}</span>
                   </>
-                ) : ar ? (
-                  'تاريخ الحفظ غير مسجل'
                 ) : (
-                  'Save date not recorded'
+                  ar ? ' · تاريخ الحفظ غير مسجل' : ' · save date not recorded'
                 )}
-                {ar ? ' · الجهاز ده بس' : ' · this device only'}
               </p>
               <div className="mt-4 flex gap-2 flex-wrap">
                 <button type="button" className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all" onClick={openCustom}>
@@ -181,7 +191,7 @@ export default function FieldsPage() {
         <section aria-labelledby="samples" className="mt-8">
           <h2 id="samples" className="text-sm font-black">{ar ? 'عينات' : 'Samples'}</h2>
           <p className="mt-1 text-xs font-bold text-[#576855]">
-            {ar ? 'يدوية — للتجربة بس، مش رسمية.' : 'Hand-drawn — trying only, not official.'}
+            {ar ? 'يدوية للتجربة — المحصول والتربة افتراض عينة، مش رسمي.' : 'Hand-drawn for trying — crop and soil are sample assumptions, not official.'}
           </p>
           <ul className="mt-2 divide-y divide-[#384536]/10">
             {DEMO_FIELDS.map((f) => (
@@ -191,16 +201,23 @@ export default function FieldsPage() {
               >
                 <div className="min-w-0 flex-1">
                   <h3 className="font-black leading-snug">
-                    <bdi>{ar ? f.nameAr : f.nameEn}</bdi>{' '}
+                    <bdi>{shortSample(ar ? f.nameAr : f.nameEn)}</bdi>{' '}
                     <span className="text-xs font-black text-[#B87314]">{ar ? 'عينة' : 'Sample'}</span>
                   </h3>
-                  <p className="text-[11px] text-[#7E907C] font-medium mt-1.5 leading-relaxed">
-                    {ar ? f.locationAr : f.locationEn} · {ar ? f.cropNameAr : f.cropNameEn} · {ar ? f.soilTypeAr : f.soilTypeEn}
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#7E907C] font-bold mt-1.5">
+                    <span className="inline-flex items-center gap-1">
+                      <LeafIcon className="w-3.5 h-3.5 shrink-0" size={14} />
+                      <bdi>{shortSample(ar ? f.cropNameAr : f.cropNameEn)}</bdi>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <LayersIcon className="w-3.5 h-3.5 shrink-0" size={14} />
+                      <bdi>{shortSample(ar ? f.soilTypeAr : f.soilTypeEn)}</bdi>
+                    </span>
                   </p>
-                  <p className="mt-1">
+                  <p className="mt-1 inline-flex items-baseline gap-1.5">
                     <span dir="ltr" className="[unicode-bidi:isolate] tabular-nums text-2xl font-black text-[#2F6E3E]">
                       {calculatePolygonAreaFeddan(f.polygonBoundary).toFixed(1)}
-                    </span>{' '}
+                    </span>
                     <span className="text-sm font-bold text-[#576855]">{ar ? 'فدان' : 'feddan'}</span>
                   </p>
                 </div>
@@ -208,8 +225,20 @@ export default function FieldsPage() {
                   type="button"
                   className={`shrink-0 ${selected === f.id ? 'inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#EDE6D9] hover:bg-[#E4DBCB] text-[#243023] text-xs font-bold border border-[#384536]/10 shadow-sm active:scale-95 transition-all' : 'inline-flex items-center justify-center min-h-[44px] px-4 rounded-2xl bg-[#384536] hover:bg-[#253024] text-[#FAF7F2] text-xs font-bold shadow-sm active:scale-95 transition-all'}`}
                   onClick={() => openSample(f.id)}
+                  aria-label={
+                    selected === f.id
+                      ? ar
+                        ? `افتح العينة الحالية: ${shortSample(f.nameAr)}`
+                        : `Open current sample: ${shortSample(f.nameEn)}`
+                      : undefined
+                  }
                 >
-                  {selected === f.id ? (ar ? 'الحالي — افتحه' : 'Current — open') : ar ? 'جرّبها' : 'Try it'}
+                  {selected === f.id ? (
+                    <>
+                      <CheckIcon className="w-4 h-4 me-1.5" size={16} />
+                      {ar ? 'الحالي' : 'Current'}
+                    </>
+                  ) : ar ? 'جرّبها' : 'Try it'}
                 </button>
               </li>
             ))}

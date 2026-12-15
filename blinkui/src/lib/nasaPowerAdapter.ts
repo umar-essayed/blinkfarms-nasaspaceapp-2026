@@ -40,7 +40,7 @@ interface PowerApiResponse {
 const POWER_SOURCE_NAME = 'طقس تاريخي';
 const POWER_SOURCE_PRODUCT = 'بيانات مناخية يومية (نموذج شبكي متأخر)';
 const POWER_LIMITATIONS =
-  '🕐 بيانات يومية شبكية متأخرة (~50km) — ليست قياسًا في الحقل.';
+  'بيانات يومية شبكية متأخرة (~50km) — ليست قياسًا في الحقل.';
 /** Requested window ends this many days before the as-of date. */
 const REQUEST_LAG_DAYS = 2;
 const WINDOW_DAYS = 10;
@@ -332,7 +332,7 @@ function generateLocalEstimateFallback(
   const retrievedAt = new Date().toISOString();
   const todayStr = retrievedAt.split('T')[0];
   const limitations =
-    `📐 تقدير محلي — ${reason}. لا رصد خارجي، وليس قياسًا.`;
+    `تقدير محلي — ${reason}. لا رصد خارجي، وليس قياسًا.`;
 
   const createEstRecord = (val: number, unit: string, variable: string): ProvenanceRecord<number> => ({
     value: Number(val.toFixed(2)),

@@ -22,6 +22,19 @@ export const PYTHON_ENGINE_URL =
   process.env.ENGINE_API_URL ||
   'http://127.0.0.1:8000';
 
+/**
+ * Engine auth header, server-side only. ENGINE_API_KEY has no NEXT_PUBLIC_
+ * prefix, so it is never inlined into the browser bundle; in the browser
+ * this returns {} and calls go through the Next API routes instead. Without
+ * this header a locked engine (the default) answers 503/401 and every
+ * decision silently reads "unavailable".
+ */
+export function engineHeaders(): Record<string, string> {
+  if (typeof window !== 'undefined') return {};
+  const key = process.env.ENGINE_API_KEY;
+  return key ? { 'X-API-Key': key } : {};
+}
+
 export interface PythonTelemetryParams {
   lat: number;
   lon: number;
@@ -187,6 +200,7 @@ export async function fetchTelemetryFromPython(
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        ...engineHeaders(),
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
@@ -238,11 +252,14 @@ export async function fetchSimulationFromPython(
   };
 
   try {
-    const res = await fetch(`${PYTHON_ENGINE_URL}/api/v1/simulate`, {
+    const endpoint =
+      typeof window !== 'undefined' ? '/api/simulate' : `${PYTHON_ENGINE_URL}/api/v1/simulate`;
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        ...engineHeaders(),
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
@@ -396,4 +413,100 @@ export async function ingest5YearFieldHistoryFromPython(params: {
   });
   if (!res.ok) throw new Error(`5-year field history ingestion failed: ${res.statusText}`);
   return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Live irrigation decision: engine /api/v1/telemetry/live over keyless live
+// inputs (Open-Meteo + SoilGrids + delayed historical weather). This is what
+// feeds the dashboard decision; /api/v1/telemetry alone needs caller-supplied
+// NDVI/soil moisture, so from the dashboard it always returned nulls.
+// ---------------------------------------------------------------------------
+
+export type LiveUrgency = 'irrigate_soon' | 'plan_irrigation' | 'on_schedule';
+
+export interface LiveRecommendation {
+  value: number | boolean | null;
+  unit: string;
+  status: 'ok' | 'degraded' | 'unavailable';
+  limitations: string[];
+  missing_reason: string | null;
+  [key: string]: unknown;
+}
+
+export interface LiveDecisionResponse {
+  success: boolean;
+  generated_at_utc?: string;
+  coordinates?: [number, number];
+  source_status?: Record<string, { status: string }>;
+  inputs?: Record<string, { value: number | null; observation_time?: string | null }>;
+  recommendations?: {
+    et0: LiveRecommendation;
+    soil_water_status_rew: LiveRecommendation & {
+      theta_root_m3m3: number | null;
+      theta_fc_m3m3: number | null;
+      theta_wp_m3m3: number | null;
+    };
+    irrigation: LiveRecommendation & {
+      net_depth_mm: number | null;
+      gross_depth_mm: number | null;
+      volume_per_feddan_m3: number | null;
+      volume_total_m3: number | null;
+      urgency: LiveUrgency | null;
+      urgency_basis_rew: number | null;
+      precip_forecast_next_24h_mm: number | null;
+      assumptions: { name: string; value: unknown; source: string }[];
+    };
+    esi: LiveRecommendation & { eta_mm_day: number | null };
+    spray: LiveRecommendation & { windows_next_48h: unknown[] };
+    [key: string]: LiveRecommendation;
+  };
+  unavailable?: { item: string; reason: string }[];
+  error?: string;
+}
+
+export async function fetchLiveDecisionFromPython(params: {
+  lat: number;
+  lon: number;
+  cropId?: string;
+  areaFeddan?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<LiveDecisionResponse> {
+  // First (uncached) live call fetches three upstreams and took ~8s locally;
+  // the old 5s telemetry timeout would abort it. Cached calls are ~ms.
+  const timeoutMs = params.timeoutMs ?? 25_000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (params.signal) params.signal.addEventListener('abort', () => controller.abort());
+  try {
+    const endpoint =
+      typeof window !== 'undefined'
+        ? '/api/decision'
+        : `${PYTHON_ENGINE_URL}/api/v1/telemetry/live`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...engineHeaders(),
+      },
+      body: JSON.stringify({
+        lat: params.lat,
+        lon: params.lon,
+        crop_id: params.cropId || 'wheat_giza171',
+        area_feddan: params.areaFeddan,
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error(`Engine returned status ${res.status}`);
+    return (await res.json()) as LiveDecisionResponse;
+  } catch (err: any) {
+    clearTimeout(timer);
+    throw new Error(
+      `[PythonBridge] Failed to fetch live decision: ${
+        err.name === 'AbortError' ? 'Request timed out after ' + timeoutMs + 'ms' : err.message
+      }`
+    );
+  }
 }

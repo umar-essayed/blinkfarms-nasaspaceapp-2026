@@ -54,15 +54,13 @@ function layerFor(mode: MapMode, ar: boolean) {
       return {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
         maxZoom: 19,
-        attribution: ar ? 'خريطة — Esri' : 'Map — Esri',
+        attribution: 'Esri',
       };
     default:
       return {
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         maxZoom: 19,
-        attribution: ar
-          ? 'صور أقمار صناعية — Esri · Maxar'
-          : 'Satellite imagery — Esri · Maxar',
+        attribution: 'Esri · Maxar',
       };
   }
 }
@@ -264,6 +262,18 @@ export default function FieldMap({
       });
 
       mapInstanceRef.current = map;
+      // Container may settle after dynamic import/layout; without this the
+      // tile grid can stay sized for a stale box and render grey.
+      requestAnimationFrame(() => map.invalidateSize());
+      if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+        const ro = new ResizeObserver(() => map.invalidateSize());
+        ro.observe(mapContainerRef.current);
+        map.on('unload', () => ro.disconnect());
+      }
+      baseLayerRef.current?.on?.('tileerror', () => {
+        setNotice(langRef.current === 'ar' ? 'صور الخريطة مش بتحمّل' : 'Map imagery failed to load');
+      });
+      baseLayerRef.current?.once?.('tileload', () => setNotice(null));
       drawBoundary(L, boundary, subParcels);
       if (boundary.length >= 3) {
         try {
@@ -434,31 +444,29 @@ export default function FieldMap({
     >
       <div ref={mapContainerRef} className="absolute inset-0 z-0" />
 
-      {/* Top: layer switcher (icons) + drawing / GPS actions */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-[1000] flex flex-wrap items-start justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-0.5 rounded-full bg-[#FAF7F2]/95 p-1 shadow-md">
-          {(
-            [
-              ['satellite', SatelliteIcon, ar ? 'صور أقمار صناعية' : 'Satellite imagery'],
-              ['street', LayersIcon, ar ? 'شوارع' : 'Street'],
-              ['topo', CompassIcon, ar ? 'تضاريس' : 'Topo'],
-            ] as const
-          ).map(([mode, Icon, label]) => (
+      {/* Top: one layer-cycle icon + drawing / GPS icons. Nothing else. */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-[1000] flex items-start justify-between gap-2">
+        {(() => {
+          const modes = [
+            ['satellite', SatelliteIcon, ar ? 'صور أقمار صناعية' : 'Satellite imagery'],
+            ['street', LayersIcon, ar ? 'شوارع' : 'Street'],
+            ['topo', CompassIcon, ar ? 'تضاريس' : 'Topo'],
+          ] as const;
+          const idx = modes.findIndex(([m]) => m === mapMode);
+          const [, CurrentIcon, currentLabel] = modes[idx];
+          const [nextMode, , nextLabel] = modes[(idx + 1) % modes.length];
+          return (
             <button
-              key={mode}
               type="button"
-              onClick={() => handleLayerChange(mode)}
-              aria-pressed={mapMode === mode}
-              aria-label={label}
-              title={label}
-              className={`flex min-h-11 min-w-11 items-center justify-center rounded-full transition active:scale-95 ${
-                mapMode === mode ? 'bg-[#384536] text-white' : 'text-[#576855]'
-              }`}
+              onClick={() => handleLayerChange(nextMode)}
+              aria-label={`${currentLabel} — ${ar ? 'بدّل لـ' : 'switch to'} ${nextLabel}`}
+              title={`${currentLabel} → ${nextLabel}`}
+              className={iconBtn}
             >
-              <Icon className="h-5 w-5" />
+              <CurrentIcon className="h-5 w-5" />
             </button>
-          ))}
-        </div>
+          );
+        })()}
 
         <div className="flex items-center gap-2">
           {!isDrawing ? (
@@ -467,12 +475,9 @@ export default function FieldMap({
               onClick={startDrawing}
               aria-label={boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
               title={boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
-              className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full bg-[#FAF7F2]/95 px-3.5 text-xs font-black text-[#243023] shadow-md transition active:scale-95"
+              className={iconBtn}
             >
-              <MapIcon className="h-4 w-4" />
-              <span className="hidden min-[420px]:inline">
-                {boundary.length >= 3 ? (ar ? 'تعديل الحدود' : 'Edit boundary') : ar ? 'رسم الحدود' : 'Draw boundary'}
-              </span>
+              <MapIcon className="h-5 w-5" />
             </button>
           ) : (
             <>
@@ -556,11 +561,11 @@ export default function FieldMap({
           </p>
         )}
         <div className="flex items-end justify-between gap-2">
-          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-6.5rem)] rounded-2xl bg-black/60 px-3.5 py-2 text-white sm:max-w-sm">
-            <span className="block break-words text-sm font-black leading-snug">
+          <div className="pointer-events-auto min-w-0 max-w-[calc(100%-6.5rem)] rounded-2xl bg-black/55 px-3 py-1.5 text-white sm:max-w-sm">
+            <span className="block break-words text-[13px] font-black leading-snug">
               {fieldName}
             </span>
-            <span className="mt-0.5 block text-[11px] font-bold text-white/85">
+            <span className="block text-[11px] font-bold text-white/85">
               {provenanceShort}
               {boundary.length >= 3 && (
                 <>
@@ -573,12 +578,12 @@ export default function FieldMap({
               )}
             </span>
           </div>
-          <div className="pointer-events-auto flex shrink-0 gap-1.5">
+          <div className="pointer-events-auto flex shrink-0 items-center rounded-full bg-[#FAF7F2]/95 p-0.5 shadow-md">
             <button
               type="button"
               aria-label={ar ? 'تكبير' : 'Zoom in'}
               onClick={() => mapInstanceRef.current?.zoomIn()}
-              className={`${iconBtn} text-lg font-black`}
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-lg font-black text-[#243023] transition active:scale-95"
             >
               +
             </button>
@@ -586,7 +591,7 @@ export default function FieldMap({
               type="button"
               aria-label={ar ? 'تصغير' : 'Zoom out'}
               onClick={() => mapInstanceRef.current?.zoomOut()}
-              className={`${iconBtn} text-lg font-black`}
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-lg font-black text-[#243023] transition active:scale-95"
             >
               −
             </button>

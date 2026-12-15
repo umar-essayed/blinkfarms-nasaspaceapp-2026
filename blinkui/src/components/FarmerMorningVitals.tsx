@@ -38,6 +38,8 @@ interface FarmerMorningVitalsProps {
   mode?: 'all' | 'side_decisions' | 'bottom_gauges';
   /** Today's decision headline from the dashboard (derived from vitals). */
   headline?: string;
+  /** Engine flagged the depth as likely cross-model disagreement (>100mm). */
+  depthWarning?: boolean;
   onOpenScienceModal?: (
     tab?: 'diagnostic' | 'satellites' | 'equations' | 'topsis',
     eqId?: number,
@@ -58,6 +60,8 @@ function N({ children }: { children: React.ReactNode }) {
 /** Descriptive source name — raw engine source ids never reach the UI. */
 export function descriptiveSource(raw: string | undefined, ar: boolean): string {
   const s = (raw ?? '').toUpperCase();
+  if (s.includes('OPEN_METEO') || s.includes('SOILGRIDS'))
+    return ar ? 'طقس وتربة (نموذج)' : 'Weather & soil (model)';
   if (s.includes('POWER')) return ar ? 'طقس تاريخي' : 'Historical weather';
   if (s.includes('OPEN') && s.includes('METEO')) return ar ? 'الطقس' : 'Weather';
   if (s.includes('SOIL')) return ar ? 'التربة' : 'Soil';
@@ -90,6 +94,7 @@ export default function FarmerMorningVitals({
   areaFeddan,
   lang,
   headline,
+  depthWarning,
   onOpenScienceModal,
   onRetry,
 }: FarmerMorningVitalsProps) {
@@ -124,7 +129,9 @@ export default function FarmerMorningVitals({
         : status === 'not_configured'
           ? d.notConfiguredNote
           : status === 'empty'
-            ? d.emptyNote
+            ? ar
+              ? 'المحرك رد، بس رطوبة التربة الحية ناقصة فمفيش تقدير ري. جرّب تاني بعد شوية.'
+              : 'Engine answered, but live soil moisture is missing, so no irrigation estimate. Retry shortly.'
             : d.errorNote;
     return (
       <section aria-label={d.decisionsTitle} className="w-full font-sans select-none">
@@ -242,6 +249,12 @@ export default function FarmerMorningVitals({
             )}
             <span>· {ar ? 'تقدير نموذج' : 'Model estimate'}</span>
           </p>
+          {depthWarning && (
+            <p className="mt-1 flex items-center gap-1.5 text-xs font-black text-[#B87314]">
+              <AlertTriangleIcon className="h-4 w-4 shrink-0" />
+              {ar ? 'رقم كبير — اتأكد من رطوبة الأرض قبل الري' : 'Large depth — check soil moisture before irrigating'}
+            </p>
+          )}
         </div>
         <div className="shrink-0 text-end">
           <div className="text-3xl font-black leading-none text-[#243023] sm:text-4xl">
@@ -253,13 +266,24 @@ export default function FarmerMorningVitals({
 
       {/* Icon stats row — tap any for its details. */}
       <div className="mt-4 grid grid-cols-4 divide-x divide-[#384536]/10 border-y border-[#384536]/10 rtl:divide-x-reverse">
-        {stat(
-          <GaugeIcon className="h-5 w-5" />,
-          esiPct === null ? '—' : <N>{esiPct}%</N>,
-          ar ? 'إجهاد النبات' : 'Plant stress',
-          'drought',
-          esiColor
-        )}
+        {esiPct !== null
+          ? stat(
+              <GaugeIcon className="h-5 w-5" />,
+              <N>{esiPct}%</N>,
+              ar ? 'إجهاد النبات' : 'Plant stress',
+              'drought',
+              esiColor
+            )
+          : stat(
+              <GaugeIcon className="h-5 w-5" />,
+              hydro.rootZoneMoisturePercent === null ? (
+                '—'
+              ) : (
+                <N>{fmtNum(hydro.rootZoneMoisturePercent, lang, 0)}%</N>
+              ),
+              ar ? 'ماء متاح' : 'Available water',
+              'irrigation'
+            )}
         {stat(
           <DropletsIcon className="h-5 w-5" />,
           <>
@@ -271,8 +295,10 @@ export default function FarmerMorningVitals({
         )}
         {stat(
           <ThermometerIcon className="h-5 w-5" />,
-          <N>{fmtNum(temp.canopyTempC, lang, 1)}°</N>,
-          ar ? 'حرارة الورق' : 'Canopy temp',
+          <N>{fmtNum(temp.canopyTempC ?? temp.ambientAirC, lang, 1)}°</N>,
+          temp.canopyTempC === null || temp.canopyTempC === undefined
+            ? ar ? 'حرارة الهواء' : 'Air temp'
+            : ar ? 'حرارة الورق' : 'Canopy temp',
           'temp'
         )}
         {stat(
@@ -305,14 +331,18 @@ export default function FarmerMorningVitals({
           </span>
         </summary>
         <div className="divide-y divide-[#384536]/8 pb-2">
-          {detailRow(
-            ar ? 'خضرة المحصول' : 'Crop greenness',
-            <N>{fmtNum(vitals.flashDroughtThreat.currentNDVI, lang, 2)}</N>
-          )}
-          {detailRow(
-            ar ? 'تغير الإجهاد — أسبوع' : 'Stress change — week',
-            <N>{fmtNum(hydro.deltaESI7d, lang, 2)}</N>
-          )}
+          {vitals.flashDroughtThreat.currentNDVI !== null &&
+            vitals.flashDroughtThreat.currentNDVI !== undefined &&
+            detailRow(
+              ar ? 'خضرة المحصول' : 'Crop greenness',
+              <N>{fmtNum(vitals.flashDroughtThreat.currentNDVI, lang, 2)}</N>
+            )}
+          {hydro.deltaESI7d !== null &&
+            hydro.deltaESI7d !== undefined &&
+            detailRow(
+              ar ? 'تغير الإجهاد — أسبوع' : 'Stress change — week',
+              <N>{fmtNum(hydro.deltaESI7d, lang, 2)}</N>
+            )}
           {hydro.rootZoneMoisturePercent !== null &&
             detailRow(
               ar ? 'رطوبة الجذور من السعة' : 'Root moisture of capacity',

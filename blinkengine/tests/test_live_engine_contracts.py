@@ -187,3 +187,26 @@ def test_live_endpoint_wiring(monkeypatch):
     assert body["inputs"]["et0_today_mm_day"]["source_name"] == "Open-Meteo"
     bad = client.post("/api/v1/telemetry/live", json={"lat": 999, "lon": 31.05})
     assert bad.status_code == 422
+
+
+def test_irrigation_urgency_from_declared_rew_bands():
+    # fc=0.32, wp=0.16 in the fake SoilGrids payload.
+    soon = compute_live_recommendations(
+        bundle(om=om_payload(theta=0.19)), {"z_r_m": 1.0}, now=NOW)
+    assert soon["recommendations"]["irrigation"]["urgency"] == "irrigate_soon"
+    plan = compute_live_recommendations(
+        bundle(om=om_payload(theta=0.23)), {"z_r_m": 1.0}, now=NOW)
+    assert plan["recommendations"]["irrigation"]["urgency"] == "plan_irrigation"
+    ok = compute_live_recommendations(bundle(), {"z_r_m": 1.0}, now=NOW)
+    assert ok["recommendations"]["irrigation"]["urgency"] == "on_schedule"
+    assert any("uncalibrated" in lim
+               for lim in ok["recommendations"]["irrigation"]["limitations"])
+
+
+def test_irrigation_urgency_null_without_moisture():
+    b = collect_live_inputs(30.85, 31.05, fetch_json=fake_fetch(fail=("open_meteo", "soilgrids")),
+                            nasa_fetcher=lambda lat, lon: (_ for _ in ()).throw(RuntimeError("down")),
+                            now=NOW)
+    r = compute_live_recommendations(b, {"z_r_m": 1.0}, now=NOW)
+    assert r["recommendations"]["irrigation"]["urgency"] is None
+    assert r["recommendations"]["irrigation"]["urgency_basis_rew"] is None

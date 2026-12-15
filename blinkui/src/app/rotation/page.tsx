@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { RefreshIcon } from '@/components/Icons';
 
 /**
  * Legacy route: the rotation planner lives on the dashboard tab. Preserve any
@@ -20,9 +21,9 @@ export default function RotationRedirectPage() {
 
   return (
     <main className="min-h-screen bg-[#F8F5EE] flex items-center justify-center font-sans text-[#243023] p-4">
-      <div className="flex flex-col items-center gap-3">
-        <div className="flex items-center gap-3 animate-pulse">
-          <span className="text-xl" aria-hidden="true">🔄</span>
+      <div dir="rtl" className="flex flex-col items-center gap-3">
+        <div className="flex items-center gap-2.5" role="status">
+          <RefreshIcon className="w-5 h-5 text-[#384536] animate-spin" size={20} />
           <span className="text-sm font-bold">الدورة…</span>
         </div>
         <Link
