@@ -247,7 +247,7 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   disclaimerEn: ['تنبيه المصدر', 'source note'],
 };
 
-const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', 'topicRequested', 'cropName', 'cropNameAr', 'note']);
+const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', 'topicRequested', 'cropName', 'cropNameAr', 'note', 'meta']);
 // Disclaimer is shown once, in the reply language (both keys exist in output).
 const DISCLAIMER_KEYS = new Set(['disclaimerAr', 'disclaimerEn']);
 

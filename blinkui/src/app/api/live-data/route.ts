@@ -1,37 +1,65 @@
 import { NextResponse } from 'next/server';
 import { engineBaseUrl, engineHeaders } from '@/lib/pythonBridgeClient';
-import { apiErrorBody } from '@/lib/server/proxyGuards';
+import { apiErrorBody, createRateLimiter } from '@/lib/server/proxyGuards';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/live-data?lat=<lat>&lon=<lon>[&source=<source>]
  *
- * Server-side proxy to the engine's live-data endpoints (weather model,
- * historical weather, soil map, crop-greenness scenes, soil-moisture status).
- * The engine API key stays on the server. Engine URL resolution is the
- * bridge client's single rule (engineBaseUrl) so sources cannot read
- * "not configured" while the decision works against a different engine.
+ * Server-side proxy to the engine's live-data endpoints. The engine API key
+ * stays on the server; engine URL resolution is the bridge client's single
+ * rule (engineBaseUrl). Coordinates are required, numeric and in range —
+ * impossible values are 400, never forwarded or clamped. `source` is an
+ * allowlisted identifier so it cannot traverse to another engine path; the
+ * upstream query is built with URLSearchParams from parsed numbers only.
+ * Per-IP rate limit bounds upstream quota spend; timeout is 504, distinct
+ * from unreachable (502). Errors use the unified taxonomy
+ * {success:false, error:<code>, message, errorDetail:{code,message,retryable}}.
  */
+
+const SOURCE_PATTERN = /^[a-z0-9_-]{1,48}$/;
+const isRateLimited = createRateLimiter(60);
+
+function structuredError(code: string, message: string, status: number, retryable = false) {
+  return NextResponse.json(
+    {
+      ...apiErrorBody(code, message),
+      status: 'unavailable',
+      errorDetail: { code, message, retryable },
+    },
+    { status }
+  );
+}
+
 export async function GET(request: Request) {
+  if (isRateLimited(request)) {
+    return structuredError('rate_limited', 'Too many requests — retry in a minute.', 429, true);
+  }
   const { searchParams } = new URL(request.url);
-  const lat = searchParams.get('lat');
-  const lon = searchParams.get('lon');
+  const latRaw = searchParams.get('lat');
+  const lonRaw = searchParams.get('lon');
   const source = searchParams.get('source');
-  if (!lat || !lon || Number.isNaN(Number(lat)) || Number.isNaN(Number(lon))) {
-    return NextResponse.json(
-      apiErrorBody('invalid_coordinates', 'lat and lon query parameters are required numbers.'),
-      { status: 400 }
+  const lat = latRaw === null || latRaw.trim() === '' ? NaN : Number(latRaw);
+  const lon = lonRaw === null || lonRaw.trim() === '' ? NaN : Number(lonRaw);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
+      !Number.isFinite(lon) || lon < -180 || lon > 180) {
+    return structuredError(
+      'invalid_coordinates',
+      'lat/lon are required and must be numbers in [-90,90] / [-180,180].',
+      400
     );
   }
-  const engineUrl = engineBaseUrl();
+  if (source !== null && !SOURCE_PATTERN.test(source)) {
+    return structuredError('invalid_source', 'source must be a simple identifier.', 400);
+  }
   const path = source ? `/api/v1/live-data/${encodeURIComponent(source)}` : '/api/v1/live-data';
+  const query = new URLSearchParams({ lat: String(lat), lon: String(lon) });
   try {
-    // Bounded wait: this route previously had no timeout at all, so a hung
-    // engine hung the dashboard list forever. The engine bundle fetches
-    // its sources in parallel with per-source timeouts; 25 s is headroom,
-    // and a timeout is reported as 504, distinct from unreachable (502).
-    const upstream = await fetch(`${engineUrl}${path}?lat=${lat}&lon=${lon}`, {
+    // Bounded wait: the engine bundle fetches its sources in parallel with
+    // per-source timeouts; 25 s is headroom, and a timeout is reported as
+    // 504, distinct from unreachable (502).
+    const upstream = await fetch(`${engineBaseUrl()}${path}?${query.toString()}`, {
       headers: engineHeaders(),
       cache: 'no-store',
       signal: AbortSignal.timeout(25_000),
@@ -42,15 +70,11 @@ export async function GET(request: Request) {
     });
   } catch (error: any) {
     const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
-    return NextResponse.json(
-      {
-        ...apiErrorBody(
-          timedOut ? 'engine_timeout' : 'engine_unreachable',
-          timedOut ? 'Engine timed out after 25s.' : 'Engine unreachable.'
-        ),
-        status: 'unavailable',
-      },
-      { status: timedOut ? 504 : 502 }
+    return structuredError(
+      timedOut ? 'engine_timeout' : 'engine_unreachable',
+      timedOut ? 'Engine timed out after 25s.' : 'Engine unreachable.',
+      timedOut ? 504 : 502,
+      true
     );
   }
 }

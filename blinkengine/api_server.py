@@ -18,7 +18,10 @@
 # - Simple in-memory per-IP rate limit (RATE_LIMIT_PER_MINUTE, default 120).
 # ==============================================================================
 
+import asyncio
+import hmac
 import json
+import math
 import os
 import re
 import sys
@@ -27,11 +30,12 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 
-from fastapi import FastAPI, HTTPException, Header, Depends, Request
+from fastapi import FastAPI, HTTPException, Header, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -104,7 +108,7 @@ def verify_api_authorization(x_api_key: Optional[str] = Header(None)):
             status_code=503,
             detail="Engine locked: set ENGINE_API_KEY (and send X-API-Key) or explicitly ALLOW_ANONYMOUS=true for local development.",
         )
-    if x_api_key != ENGINE_API_KEY:
+    if not x_api_key or not hmac.compare_digest(x_api_key, ENGINE_API_KEY):
         raise HTTPException(status_code=401, detail="Unauthorized: missing or invalid X-API-Key header.")
     return True
 
@@ -131,61 +135,108 @@ async def rate_limit_middleware(request: Request, call_next):
     return await call_next(request)
 
 
-# --- Error taxonomy (docs/ARCHITECTURE.md) -----------------------------------
-# Every engine error body is {success: false, error: <stable snake_case code>,
-# detail: <human-readable>}. `detail` keeps its historical meaning/shape for
-# existing callers; `error` is the machine-readable code the UI branches on.
-_ERROR_CODE_BY_STATUS = {
-    400: "invalid_request",
-    401: "unauthorized",
-    403: "forbidden",
-    404: "not_found",
-    409: "conflict",
-    422: "validation_failed",
-    429: "rate_limited",
-    503: "service_unavailable",
+# --- Unified error taxonomy (r9 boundaries + tools; docs/ARCHITECTURE.md) ---
+# Every engine error body is a superset both contracts agreed on:
+# {success: false, status: "unavailable", error: <stable snake_case code>,
+#  message: <human-readable>, detail: <legacy shape: message string, or the
+#  validation field list>, errorDetail: {code, message, retryable, details?}}.
+# Validation detail entries never echo caller input values.
+_ERROR_CODES = {
+    400: "invalid_input", 401: "unauthorized", 403: "forbidden",
+    404: "not_found", 409: "conflict", 413: "payload_too_large",
+    422: "validation_failed", 429: "rate_limited",
+    502: "upstream_unavailable", 503: "service_unavailable",
+    504: "engine_timeout",
 }
 
 
-@app.exception_handler(HTTPException)
-async def http_exception_handler(request: Request, exc: HTTPException):
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={
-            "success": False,
-            "error": _ERROR_CODE_BY_STATUS.get(exc.status_code, "engine_error"),
-            "detail": exc.detail,
-        },
-        headers=getattr(exc, "headers", None),
-    )
+def _error_response(status: int, message: str, details=None, detail=None) -> JSONResponse:
+    code = _ERROR_CODES.get(status, "engine_error")
+    error_detail = {
+        "code": code,
+        "message": str(message)[:500],
+        "retryable": status in (429, 502, 503, 504),
+    }
+    if details:
+        error_detail["details"] = details[:12]
+    return JSONResponse(status_code=status, content={
+        "success": False, "status": "unavailable", "error": code,
+        "message": error_detail["message"],
+        "detail": detail if detail is not None else error_detail["message"],
+        "errorDetail": error_detail,
+    })
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return _error_response(exc.status_code, exc.detail)
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    # Detail entries are pydantic's field errors (loc/msg/type). Strip the
-    # echoed input value: coordinates/ids a caller sent must not bounce back
-    # into logs or other clients.
-    detail = [
+async def _validation_exception_handler(request: Request, exc: RequestValidationError):
+    fields = [
         {"loc": list(e.get("loc", [])), "msg": e.get("msg", ""), "type": e.get("type", "")}
         for e in exc.errors()
     ]
-    return JSONResponse(
-        status_code=422,
-        content={"success": False, "error": "validation_failed", "detail": detail},
+    names = ", ".join(".".join(str(part) for part in f["loc"]) for f in fields)
+    return _error_response(
+        422,
+        f"Request validation failed ({names}); nothing was executed.",
+        details=[f"{'.'.join(str(part) for part in f['loc'])}: {f['msg']}" for f in fields],
+        detail=fields,
     )
 
 
 @app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception):
+async def _unhandled_exception_handler(request: Request, exc: Exception):
     # Never leak internals (paths, SQL, upstream bodies) to callers.
-    return JSONResponse(
-        status_code=500,
-        content={
-            "success": False,
-            "error": "internal_error",
-            "detail": "Internal engine error.",
-        },
-    )
+    return _error_response(500, "Internal engine error.")
+
+
+MAX_BODY_BYTES = int(os.environ.get("ENGINE_MAX_BODY_BYTES", str(256 * 1024)))
+REQUEST_TIMEOUT_SEC = float(os.environ.get("ENGINE_REQUEST_TIMEOUT_SEC", "40"))
+
+
+@app.middleware("http")
+async def body_cap_and_timeout_middleware(request: Request, call_next):
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            if int(declared) > MAX_BODY_BYTES:
+                return _error_response(413, f"Request body exceeds {MAX_BODY_BYTES} bytes.")
+        except ValueError:
+            return _error_response(400, "Invalid Content-Length header.")
+    try:
+        return await asyncio.wait_for(call_next(request), timeout=REQUEST_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        return _error_response(
+            504, f"Engine request timed out after {REQUEST_TIMEOUT_SEC:g}s; "
+                 "no result was substituted.")
+
+
+class StrictModel(BaseModel):
+    """Unknown fields are rejected, never silently ignored (weak-model /
+    invented-field safety). NaN/Infinity are not valid measurements."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+_LANG_PATTERN = r"^(ar|en)$"
+
+
+def _validate_polygon(value, kind="polygon"):
+    if value is None:
+        return value
+    if len(value) > 500:
+        raise ValueError(f"{kind} exceeds 500 points")
+    for point in value:
+        if len(point) != 2:
+            raise ValueError(f"{kind} points must be [lat, lon] pairs")
+        lat, lon = point
+        if not (math.isfinite(lat) and math.isfinite(lon)
+                and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise ValueError(f"{kind} point out of range: {point!r}")
+    return value
 
 
 def _clean_id(value: Optional[str], kind: str = "field_id") -> Optional[str]:
@@ -231,69 +282,103 @@ SPRAY_MAX_WIND_MS = 4.2
 SPRAY_MAX_TEMP_C = 34.0
 
 
-class TelemetryRequest(BaseModel):
+class TelemetryRequest(StrictModel):
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
-    crop_id: Optional[str] = None
-    soil_type: Optional[str] = None
-    field_id: Optional[str] = None
-    field_name_ar: Optional[str] = None
-    field_name_en: Optional[str] = None
-    area_feddan: Optional[float] = Field(None, gt=0)
-    area_ha: Optional[float] = Field(None, gt=0)
-    lang: Optional[str] = "ar"
+    crop_id: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    soil_type: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    field_id: Optional[str] = Field(None, max_length=256)
+    field_name_ar: Optional[str] = Field(None, max_length=120)
+    field_name_en: Optional[str] = Field(None, max_length=120)
+    area_feddan: Optional[float] = Field(None, gt=0, le=1_000_000)
+    area_ha: Optional[float] = Field(None, gt=0, le=1_000_000)
+    lang: Optional[str] = Field("ar", pattern=_LANG_PATTERN)
     # Weather overrides (caller-supplied). Missing pieces are fetched from
     # NASA POWER daily; if that fails they stay null (no synthetic weather).
-    t_air: Optional[float] = None
-    t_max: Optional[float] = None
-    t_min: Optional[float] = None
+    t_air: Optional[float] = Field(None, ge=-60.0, le=70.0)
+    t_max: Optional[float] = Field(None, ge=-60.0, le=70.0)
+    t_min: Optional[float] = Field(None, ge=-60.0, le=70.0)
     rh: Optional[float] = Field(None, ge=0.0, le=100.0)  # fraction 0-1 or percent
-    r_net: Optional[float] = None
-    pet: Optional[float] = Field(None, gt=0)
-    u_wind: Optional[float] = Field(None, ge=0)
-    precip_mm: Optional[float] = Field(None, ge=0)
+    r_net: Optional[float] = Field(None, ge=-500.0, le=1500.0)
+    pet: Optional[float] = Field(None, gt=0, le=30.0)
+    u_wind: Optional[float] = Field(None, ge=0, le=60.0)
+    precip_mm: Optional[float] = Field(None, ge=0, le=1000.0)
     # Measured/supplied biophysical inputs. Absent => null/unavailable.
     ndvi: Optional[float] = Field(None, ge=-1.0, le=1.0)
     savi: Optional[float] = Field(None, ge=-1.0, le=1.0)
     rho_nir: Optional[float] = Field(None, ge=0.0, le=1.0)
     rho_red: Optional[float] = Field(None, ge=0.0, le=1.0)
-    canopy_temp_c: Optional[float] = None
+    canopy_temp_c: Optional[float] = Field(None, ge=-60.0, le=80.0)
     theta_root_30m: Optional[float] = Field(None, ge=0.0, le=1.0)
     theta_fc: Optional[float] = Field(None, ge=0.0, le=1.0)
     theta_wp: Optional[float] = Field(None, ge=0.0, le=1.0)
-    z_r: Optional[float] = Field(None, gt=0)
-    t_opt: Optional[float] = None
+    z_r: Optional[float] = Field(None, gt=0, le=3.0)
+    t_opt: Optional[float] = Field(None, ge=-10.0, le=60.0)
     irrigation_efficiency: Optional[float] = Field(None, gt=0, le=1.0)
-    ec_e_dsm: Optional[float] = Field(None, ge=0)
+    ec_e_dsm: Optional[float] = Field(None, ge=0, le=30.0)
     # Alert inputs: prior ESI must be a real earlier observation/estimate.
     esi_prior_7d: Optional[float] = Field(None, ge=0.0, le=1.0)
-    gdd_accum: Optional[float] = Field(None, ge=0)
-    gdd_maturity: Optional[float] = Field(None, gt=0)
+    gdd_accum: Optional[float] = Field(None, ge=0, le=10000.0)
+    gdd_maturity: Optional[float] = Field(None, gt=0, le=10000.0)
     # Soil-diagnostic inputs: observed post-irrigation delta-ESI.
-    delta_esi_observed: Optional[float] = None
-    delta_esi_predicted: Optional[float] = Field(None, gt=0)
-    dissipation_rate_cm_hr: Optional[float] = Field(None, ge=0)
-    ksat_cm_hr: Optional[float] = Field(None, gt=0)
+    delta_esi_observed: Optional[float] = Field(None, ge=-1.0, le=1.0)
+    delta_esi_predicted: Optional[float] = Field(None, gt=0, le=1.0)
+    dissipation_rate_cm_hr: Optional[float] = Field(None, ge=0, le=100.0)
+    ksat_cm_hr: Optional[float] = Field(None, gt=0, le=100.0)
     # Deprecated: previously manufactured a guaranteed shock alert. Now a
     # no-op that is reported back; it changes no numbers.
     simulate_shock: bool = False
 
 
-class SimulationRequest(BaseModel):
-    lat: float = Field(30.850, ge=-90.0, le=90.0)
-    lon: float = Field(31.050, ge=-180.0, le=180.0)
-    priorities: Dict[str, float] = {
-        "profitWeight": 0.25, "waterWeight": 0.35,
-        "soilHealthWeight": 0.25, "climateRiskWeight": 0.15,
-    }
+class SimulationRequest(StrictModel):
+    # Coordinates are required: the old Tanta-area defaults silently ran the
+    # rotation for a place the caller never named.
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    priorities: Dict[str, float] = Field(
+        default={
+            "profitWeight": 0.25, "waterWeight": 0.35,
+            "soilHealthWeight": 0.25, "climateRiskWeight": 0.15,
+        }, max_length=8)
     field_memory: Optional[Dict[str, Any]] = None
-    what_if_water_cut_percent: float = 0.0
-    what_if_heatwave_c: float = 0.0
-    area_feddan: Optional[float] = 15.0
-    polygon_boundary: Optional[List[List[float]]] = None
-    sub_parcels: Optional[List[Dict[str, Any]]] = None
-    lang: Optional[str] = "ar"
-    allowed_categories: Optional[List[str]] = None
+    what_if_water_cut_percent: float = Field(0.0, ge=0.0, le=100.0)
+    what_if_heatwave_c: float = Field(0.0, ge=-5.0, le=15.0)
+    area_feddan: Optional[float] = Field(None, gt=0, le=1_000_000)
+    polygon_boundary: Optional[List[List[float]]] = Field(None, max_length=500)
+    sub_parcels: Optional[List[Dict[str, Any]]] = Field(None, max_length=64)
+    lang: Optional[str] = Field("ar", pattern=_LANG_PATTERN)
+    allowed_categories: Optional[List[str]] = Field(None, max_length=32)
+
+    @field_validator("priorities")
+    @classmethod
+    def _priorities_bounded(cls, value):
+        for key, weight in value.items():
+            if not re.match(r"^[A-Za-z]{1,40}$", key):
+                raise ValueError(f"invalid priority key: {key!r}")
+            if not math.isfinite(weight) or not (0.0 <= weight <= 1.0):
+                raise ValueError(f"priority {key} must be within [0, 1]")
+        return value
+
+    @field_validator("field_memory")
+    @classmethod
+    def _field_memory_bounded(cls, value):
+        if value is not None and len(value) > 64:
+            raise ValueError("field_memory exceeds 64 keys")
+        return value
+
+    @field_validator("polygon_boundary")
+    @classmethod
+    def _polygon_valid(cls, value):
+        return _validate_polygon(value, "polygon_boundary")
+
+    @field_validator("allowed_categories")
+    @classmethod
+    def _categories_bounded(cls, value):
+        if value is not None:
+            for item in value:
+                if not re.match(_ID_PATTERN, item):
+                    raise ValueError(f"invalid category: {item!r}")
+        return value
 
 
 @app.get("/api/v1/health")
@@ -696,21 +781,21 @@ def compute_telemetry(req: TelemetryRequest):
 
 
 
-class LiveTelemetryRequest(BaseModel):
+class LiveTelemetryRequest(StrictModel):
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
-    crop_id: Optional[str] = None
-    area_feddan: Optional[float] = Field(None, gt=0)
+    crop_id: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    area_feddan: Optional[float] = Field(None, gt=0, le=1_000_000)
     ndvi: Optional[float] = Field(None, ge=-1.0, le=1.0)
     kc: Optional[float] = Field(None, gt=0, le=2.0)
     z_r_m: Optional[float] = Field(None, gt=0, le=3.0)
     irrigation_efficiency: Optional[float] = Field(None, gt=0, le=1.0)
     esi_prior_7d: Optional[float] = Field(None, ge=0.0, le=1.0)
-    gdd_accum: Optional[float] = Field(None, ge=0)
-    gdd_maturity: Optional[float] = Field(None, gt=0)
-    t_opt_c: Optional[float] = None
-    planting_date: Optional[str] = None  # ISO date; enables Kc stage + ETc
-    days_after_planting: Optional[float] = Field(None, ge=0)
+    gdd_accum: Optional[float] = Field(None, ge=0, le=10000.0)
+    gdd_maturity: Optional[float] = Field(None, gt=0, le=10000.0)
+    t_opt_c: Optional[float] = Field(None, ge=-10.0, le=60.0)
+    planting_date: Optional[str] = Field(None, max_length=32)  # ISO date; enables Kc stage + ETc
+    days_after_planting: Optional[float] = Field(None, ge=0, le=1000.0)
     include_nasa_power: bool = True
 
 
@@ -774,8 +859,10 @@ def get_categories_endpoint():
 
 
 @app.get("/api/v1/crops")
-def get_crops_endpoint(category: Optional[str] = None, season: Optional[str] = None,
-                       max_salinity: Optional[float] = None):
+def get_crops_endpoint(
+        category: Optional[str] = Query(None, pattern=_ID_PATTERN),
+        season: Optional[str] = Query(None, pattern=_ID_PATTERN),
+        max_salinity: Optional[float] = Query(None, ge=0.0, le=30.0)):
     results = filter_crops(category=category, season=season, max_salinity_ec=max_salinity)
     return {"success": True, "total": len(results), "crops": results}
 
@@ -811,27 +898,49 @@ def get_regional_benchmarks():
     return {"success": True, "ground_truth": False, "parcels": run_regional_arid_benchmarks()}
 
 
-class FieldRegisterRequest(BaseModel):
-    field_id: str
-    polygon_coords: List[List[float]]
-    area_feddan: float = 15.0
-    soil_type: str = "alluvial_clay"
-    sand_pct: float = 65.0
-    clay_pct: float = 18.0
-    soc_g_kg: float = 7.5
-    current_ec_dsm: float = 1.8
-    srtm_slope_pct: float = 1.2
-    twi: float = 8.5
-    grace_anomaly_cm_yr: float = -0.5
-    theta_carryover_frac: float = 0.50
-    flash_drought_count_3yr: int = 1
-    gdd_seasonal_sum: float = 1600.0
-    residual_n_kg_ha: float = 40.0
+class FieldRegisterRequest(StrictModel):
+    # Soil numbers have no invented defaults at the API boundary: omitted
+    # optionals resolve inside the store to labelled assumptions, and the
+    # response declares them. Values that are supplied must be possible.
+    field_id: str = Field(..., max_length=256)
+    polygon_coords: List[List[float]] = Field(..., max_length=500)
+    area_feddan: float = Field(..., gt=0, le=1_000_000)
+    soil_type: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    sand_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
+    clay_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
+    soc_g_kg: Optional[float] = Field(None, ge=0.0, le=200.0)
+    current_ec_dsm: Optional[float] = Field(None, ge=0.0, le=30.0)
+    srtm_slope_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
+    twi: Optional[float] = Field(None, ge=-5.0, le=30.0)
+    grace_anomaly_cm_yr: Optional[float] = Field(None, ge=-20.0, le=20.0)
+    theta_carryover_frac: Optional[float] = Field(None, ge=0.0, le=1.0)
+    flash_drought_count_3yr: Optional[int] = Field(None, ge=0, le=100)
+    gdd_seasonal_sum: Optional[float] = Field(None, ge=0.0, le=10000.0)
+    residual_n_kg_ha: Optional[float] = Field(None, ge=0.0, le=1000.0)
+
+    @field_validator("polygon_coords")
+    @classmethod
+    def _polygon_valid(cls, value):
+        return _validate_polygon(value, "polygon_coords")
+
+    @model_validator(mode="after")
+    def _texture_possible(self):
+        if (self.sand_pct is not None and self.clay_pct is not None
+                and self.sand_pct + self.clay_pct > 100.0):
+            raise ValueError("sand_pct + clay_pct cannot exceed 100")
+        return self
 
 
-class AnalogueSearchRequest(BaseModel):
-    vector: List[float]
-    k: int = 3
+class AnalogueSearchRequest(StrictModel):
+    vector: List[float] = Field(..., min_length=16, max_length=16)
+    k: int = Field(3, ge=1, le=50)
+
+    @field_validator("vector")
+    @classmethod
+    def _vector_finite(cls, value):
+        if any(not math.isfinite(v) or abs(v) > 1e6 for v in value):
+            raise ValueError("vector values must be finite and bounded")
+        return value
 
 
 @app.post("/api/v1/field-memory/register", dependencies=[Depends(verify_api_authorization)])
@@ -864,22 +973,37 @@ def get_field_memory_endpoint(field_id: str):
     return {"success": True, "field_id": field_id, "record": field_data, "top_analogues": analogues}
 
 
-class FieldMemory5YrIngestRequest(BaseModel):
-    field_id: str
-    lat: float = Field(30.850, ge=-90.0, le=90.0)
-    lon: float = Field(31.050, ge=-180.0, le=180.0)
-    polygon_boundary: Optional[List[List[float]]] = None
-    area_feddan: float = 15.0
-    soil_type: str = "clay_loam"
-    irrigation_system: str = "drip"
-    crop_category_preference: str = "all"
-    primary_priority: str = "water"
+class FieldMemory5YrIngestRequest(StrictModel):
+    # No planted coordinates/area/preferences: history for a place the
+    # caller never named is fabrication. Missing pieces are a 422 from the
+    # endpoint (after auth), not a silent default field.
+    field_id: str = Field(..., max_length=256)
+    lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    lon: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    polygon_boundary: Optional[List[List[float]]] = Field(None, max_length=500)
+    area_feddan: Optional[float] = Field(None, gt=0, le=1_000_000)
+    soil_type: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    irrigation_system: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    crop_category_preference: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    primary_priority: Optional[str] = Field(None, pattern=_ID_PATTERN)
+
+    @field_validator("polygon_boundary")
+    @classmethod
+    def _polygon_valid(cls, value):
+        return _validate_polygon(value, "polygon_boundary")
 
 
 @app.post("/api/v1/field-memory/ingest-5yr-history", dependencies=[Depends(verify_api_authorization)])
 def ingest_5yr_history_endpoint(req: FieldMemory5YrIngestRequest):
     """Authorized write; history generation itself is owned by field-memory module."""
     field_id = _clean_id(req.field_id)
+    missing = [name for name in ("lat", "lon", "area_feddan")
+               if getattr(req, name) is None]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Missing required field(s): {', '.join(missing)}; "
+                   "no default field is substituted.")
     return GLOBAL_FIELD_MEMORY_STORE.ingest_5year_history(
         field_id=field_id, center_lat=req.lat, center_lon=req.lon,
         polygon_coords=req.polygon_boundary, area_feddan=req.area_feddan,
@@ -889,15 +1013,18 @@ def ingest_5yr_history_endpoint(req: FieldMemory5YrIngestRequest):
     )
 
 
-class WhatIfRequest(BaseModel):
-    lat: float = Field(30.850, ge=-90.0, le=90.0)
-    lon: float = Field(31.050, ge=-180.0, le=180.0)
-    base_crop_id: str = "wheat"
-    alternate_crop_id: Optional[str] = None
-    water_cut_percent: float = 0.0
-    heatwave_c: float = 0.0
-    area_feddan: float = Field(15.0, gt=0)
-    soil_type: str = "alluvial_clay"
+class WhatIfRequest(StrictModel):
+    # Coordinates are echoed context only (economics are per-feddan); they
+    # are never defaulted to a planted location. Area absent => per-feddan
+    # basis only, total-farm delta is null instead of assuming 15 feddan.
+    lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    lon: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    base_crop_id: str = Field(..., pattern=_ID_PATTERN)
+    alternate_crop_id: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    water_cut_percent: float = Field(0.0, ge=0.0, le=100.0)
+    heatwave_c: float = Field(0.0, ge=-5.0, le=15.0)
+    area_feddan: Optional[float] = Field(None, gt=0, le=1_000_000)
+    soil_type: Optional[str] = Field(None, pattern=_ID_PATTERN)
     base_yield_ratio: float = Field(0.95, ge=0.0, le=1.0)
 
 
@@ -916,9 +1043,11 @@ def simulate_what_if_endpoint(req: WhatIfRequest):
     if not get_crop(req.base_crop_id):
         raise HTTPException(status_code=404, detail=f"Crop '{req.base_crop_id}' not found.")
 
+    # Per-feddan basis (1.0) when the caller gave no area; declared below.
+    econ_area = req.area_feddan if req.area_feddan is not None else 1.0
     base_econ = calc_single_crop_economics(
         crop_id=req.base_crop_id, yield_ratio_ya_ym=req.base_yield_ratio,
-        area_feddan=req.area_feddan)
+        area_feddan=econ_area)
     ky = crop_info.get("ky", 1.05)
     water_cut_frac = req.water_cut_percent / 100.0
     yield_loss_water = water_cut_frac * ky
@@ -926,7 +1055,7 @@ def simulate_what_if_endpoint(req: WhatIfRequest):
     sim_yield_ratio = float(np.clip(req.base_yield_ratio - yield_loss_water - yield_loss_heat, 0.0, 1.0))
     sim_econ = calc_single_crop_economics(
         crop_id=target_crop, yield_ratio_ya_ym=sim_yield_ratio,
-        area_feddan=req.area_feddan,
+        area_feddan=econ_area,
         water_saved_m3_per_feddan=(crop_info.get("water_need_mm", 450) * 4.20083 * water_cut_frac))
     profit_diff_egp = sim_econ["net_profit_per_feddan_egp"] - base_econ["net_profit_per_feddan_egp"]
     yield_diff_ton = sim_econ["actual_yield_ya_ton_feddan"] - base_econ["actual_yield_ya_ton_feddan"]
@@ -948,24 +1077,43 @@ def simulate_what_if_endpoint(req: WhatIfRequest):
                       "net_profit_egp_feddan": sim_econ["net_profit_per_feddan_egp"]},
         "delta": {"yield_diff_ton_feddan": float(round(yield_diff_ton, 2)),
                   "profit_diff_egp_feddan": float(round(profit_diff_egp, 0)),
-                  "total_farm_profit_diff_egp": float(round(profit_diff_egp * req.area_feddan, 0))},
+                  "total_farm_profit_diff_egp": (
+                float(round(profit_diff_egp * req.area_feddan, 0))
+                if req.area_feddan is not None else None)},
+        "area_basis": ("caller_supplied" if req.area_feddan is not None
+                       else "per_feddan_only_area_not_supplied"),
+        "units": {"yield_ton_feddan": "ton/feddan",
+                  "net_profit_egp_feddan": "EGP/feddan",
+                  "total_farm_profit_diff_egp": "EGP"},
     }
 
 
-class IrrigationOptimizeRequest(BaseModel):
+class IrrigationOptimizeRequest(StrictModel):
     theta_fc: float = Field(..., ge=0.0, le=1.0)
     theta_current: float = Field(..., ge=0.0, le=1.0)
     theta_wp: float = Field(..., ge=0.0, le=1.0)
-    z_r_m: float = Field(..., gt=0)
-    area_feddan: float = Field(..., gt=0)
-    irrigation_system: str = "drip"
-    pumping_cost_egp_m3: Optional[float] = Field(None, ge=0)
-    baseline_volume_m3_feddan: Optional[float] = Field(None, gt=0)
+    z_r_m: float = Field(..., gt=0, le=3.0)
+    area_feddan: float = Field(..., gt=0, le=1_000_000)
+    # No default system: efficiency assumptions differ per system, so the
+    # caller must state it (or supply application_efficiency directly).
+    irrigation_system: Optional[str] = Field(None, max_length=40)
+    pumping_cost_egp_m3: Optional[float] = Field(None, ge=0, le=1000.0)
+    baseline_volume_m3_feddan: Optional[float] = Field(None, gt=0, le=100000.0)
     application_efficiency: Optional[float] = Field(None, gt=0, le=1.0)
     p_depletion: Optional[float] = Field(None, gt=0, lt=1.0)
-    etc_mm_day: Optional[float] = Field(None, ge=0)
-    ec_water_ds_m: Optional[float] = Field(None, ge=0)
-    ec_threshold_ds_m: Optional[float] = Field(None, gt=0)
+    etc_mm_day: Optional[float] = Field(None, ge=0, le=30.0)
+    ec_water_ds_m: Optional[float] = Field(None, ge=0, le=30.0)
+    ec_threshold_ds_m: Optional[float] = Field(None, gt=0, le=30.0)
+
+    @model_validator(mode="after")
+    def _moisture_possible(self):
+        if self.theta_wp >= self.theta_fc:
+            raise ValueError("theta_wp must be below theta_fc")
+        if self.irrigation_system is None and self.application_efficiency is None:
+            raise ValueError(
+                "irrigation_system or application_efficiency is required; "
+                "no default system is assumed")
+        return self
 
 
 @app.post("/api/v1/irrigation/optimize", dependencies=[Depends(verify_api_authorization)])
@@ -987,21 +1135,22 @@ def irrigation_optimizer_endpoint(req: IrrigationOptimizeRequest):
     return {"success": True, "prescription": res}
 
 
-class FieldIntelligenceRequest(BaseModel):
+class FieldIntelligenceRequest(StrictModel):
     # All inputs optional at the schema level; missing => score unavailable.
-    ndvi: Optional[float] = None
-    savi: Optional[float] = None
-    fc: Optional[float] = None
-    esi: Optional[float] = None
-    canopy_fever_c: Optional[float] = None
-    theta_root_m3_m3: Optional[float] = None
-    theta_fc: Optional[float] = None
-    theta_wp: Optional[float] = None
-    ec_salinity_dsm: Optional[float] = None
+    # Supplied inputs must be physically possible.
+    ndvi: Optional[float] = Field(None, ge=-1.0, le=1.0)
+    savi: Optional[float] = Field(None, ge=-1.0, le=1.0)
+    fc: Optional[float] = Field(None, ge=0.0, le=1.0)
+    esi: Optional[float] = Field(None, ge=0.0, le=1.0)
+    canopy_fever_c: Optional[float] = Field(None, ge=-30.0, le=30.0)
+    theta_root_m3_m3: Optional[float] = Field(None, ge=0.0, le=1.0)
+    theta_fc: Optional[float] = Field(None, ge=0.0, le=1.0)
+    theta_wp: Optional[float] = Field(None, ge=0.0, le=1.0)
+    ec_salinity_dsm: Optional[float] = Field(None, ge=0.0, le=30.0)
     hardpan_detected: Optional[bool] = None
-    soc_g_kg: Optional[float] = None
-    flash_drought_count_3yr: Optional[int] = None
-    mean_temp_anomaly_c: Optional[float] = None
+    soc_g_kg: Optional[float] = Field(None, ge=0.0, le=200.0)
+    flash_drought_count_3yr: Optional[int] = Field(None, ge=0, le=100)
+    mean_temp_anomaly_c: Optional[float] = Field(None, ge=-30.0, le=30.0)
 
 
 @app.post("/api/v1/field-intelligence", dependencies=[Depends(verify_api_authorization)])
@@ -1018,19 +1167,22 @@ def field_intelligence_endpoint(req: FieldIntelligenceRequest):
 
 
 @app.get("/api/v1/xai/rationale/{crop_id}", dependencies=[Depends(verify_api_authorization)])
-def get_xai_rationale_endpoint(crop_id: str, soil: str = "alluvial_clay",
-                               ec: Optional[float] = None,
-                               crop_salinity_threshold_dsm: Optional[float] = None):
+def get_xai_rationale_endpoint(
+        crop_id: str,
+        soil: Optional[str] = Query(None, pattern=_ID_PATTERN),
+        ec: Optional[float] = Query(None, ge=0.0, le=30.0),
+        crop_salinity_threshold_dsm: Optional[float] = Query(None, gt=0.0, le=30.0)):
     """Template restatement of inputs; not causal XAI, no tolerance claim without a threshold."""
     crop = get_crop(crop_id)
     if not crop:
         raise HTTPException(status_code=404, detail=f"Crop '{crop_id}' not found.")
     rationale = calc_crop_decision_rationale(
         crop_id=crop_id, crop_name_ar=crop.get("name_ar", crop_id),
-        soil_type=soil, salinity_ec_dsm=ec,
+        soil_type=soil or "unspecified", salinity_ec_dsm=ec,
         priorities={"profit": 0.35, "water": 0.40, "soil": 0.25},
         crop_salinity_threshold_dsm=crop_salinity_threshold_dsm)
     rationale["priorities_source"] = "endpoint_default_assumption"
+    rationale["soil_source"] = "caller_supplied" if soil else "not_supplied"
     return {"success": True, "rationale": rationale}
 
 
@@ -1043,33 +1195,80 @@ def search_field_analogues_endpoint(req: AnalogueSearchRequest):
             "top_analogues": GLOBAL_FIELD_MEMORY_STORE.find_top_k_analogues(query_vec, k=req.k)}
 
 
-class AuditExecuteRequest(BaseModel):
-    field_id: str
-    farm_name: str
+class AuditExecuteRequest(StrictModel):
+    field_id: str = Field(..., max_length=256)
+    farm_name: str = Field(..., min_length=1, max_length=120)
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
-    boundary_polygon: Optional[List[List[float]]] = None
-    area_feddan: Optional[float] = Field(None, gt=0)
-    soil_type: Optional[str] = None
-    irrigation_system: Optional[str] = None
-    baseline_crop: Optional[str] = None
-    candidate_crops: Optional[List[str]] = None
-    priorities: Optional[Dict[str, float]] = None
+    boundary_polygon: Optional[List[List[float]]] = Field(None, max_length=500)
+    area_feddan: Optional[float] = Field(None, gt=0, le=1_000_000)
+    soil_type: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    irrigation_system: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    baseline_crop: Optional[str] = Field(None, pattern=_ID_PATTERN)
+    candidate_crops: Optional[List[str]] = Field(None, max_length=50)
+    priorities: Optional[Dict[str, float]] = Field(None, max_length=8)
     rho_nir: Optional[float] = Field(None, ge=0.0, le=1.0)
     rho_red: Optional[float] = Field(None, ge=0.0, le=1.0)
     theta_current: Optional[float] = Field(None, ge=0.0, le=1.0)
     theta_fc: Optional[float] = Field(None, ge=0.0, le=1.0)
     theta_wp: Optional[float] = Field(None, ge=0.0, le=1.0)
-    z_r_m: Optional[float] = Field(None, gt=0)
-    canopy_temp_c: Optional[float] = None
+    z_r_m: Optional[float] = Field(None, gt=0, le=3.0)
+    canopy_temp_c: Optional[float] = Field(None, ge=-60.0, le=80.0)
+
+    @field_validator("boundary_polygon")
+    @classmethod
+    def _polygon_valid(cls, value):
+        return _validate_polygon(value, "boundary_polygon")
+
+    @field_validator("candidate_crops")
+    @classmethod
+    def _candidates_bounded(cls, value):
+        if value is not None:
+            for item in value:
+                if not re.match(_ID_PATTERN, item):
+                    raise ValueError(f"invalid candidate crop id: {item!r}")
+        return value
+
+    @field_validator("priorities")
+    @classmethod
+    def _priorities_bounded(cls, value):
+        if value is not None:
+            for key, weight in value.items():
+                if not re.match(r"^[A-Za-z]{1,40}$", key):
+                    raise ValueError(f"invalid priority key: {key!r}")
+                if not math.isfinite(weight) or not (0.0 <= weight <= 1.0):
+                    raise ValueError(f"priority {key} must be within [0, 1]")
+        return value
+
+
+_audit_idempotency_cache: Dict[str, Any] = {}
 
 
 @app.post("/api/v1/audit/execute", dependencies=[Depends(verify_api_authorization)])
-def execute_audited_field_analysis_endpoint(req: AuditExecuteRequest):
-    """Honest audit: computes from fetched weather + supplied inputs only."""
+def execute_audited_field_analysis_endpoint(
+        req: AuditExecuteRequest,
+        idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
+    """Honest audit: computes from fetched weather + supplied inputs only.
+
+    Idempotency: repeating the same Idempotency-Key for the same field
+    replays the first result instead of writing a second audit run
+    (in-process cache, bounded; a restart forgets keys). Without a key
+    each call is a new run, declared in the response.
+    """
     from audit_logger import run_audited_field_pipeline
     field_id = _clean_id(req.field_id)
-    return run_audited_field_pipeline(
+    cache_key = None
+    if idempotency_key is not None:
+        if not re.match(r"^[A-Za-z0-9_-]{8,128}$", idempotency_key):
+            raise HTTPException(
+                status_code=422,
+                detail="Idempotency-Key must match [A-Za-z0-9_-]{8,128}.")
+        cache_key = f"{field_id}:{idempotency_key}"
+        if cache_key in _audit_idempotency_cache:
+            replay = dict(_audit_idempotency_cache[cache_key])
+            replay["idempotent_replay"] = True
+            return replay
+    result = run_audited_field_pipeline(
         field_id=field_id, farm_name=req.farm_name,
         center_lat=req.lat, center_lon=req.lon,
         boundary_polygon=req.boundary_polygon,
@@ -1081,6 +1280,13 @@ def execute_audited_field_analysis_endpoint(req: AuditExecuteRequest):
         theta_current=req.theta_current, theta_fc=req.theta_fc,
         theta_wp=req.theta_wp, z_r_m=req.z_r_m,
         canopy_temp_c=req.canopy_temp_c)
+    if isinstance(result, dict):
+        result = {**result, "idempotent_replay": False}
+        if cache_key is not None:
+            if len(_audit_idempotency_cache) >= 128:
+                _audit_idempotency_cache.clear()
+            _audit_idempotency_cache[cache_key] = result
+    return result
 
 
 @app.get("/api/v1/audit/latest", dependencies=[Depends(verify_api_authorization)])
@@ -1093,9 +1299,9 @@ def get_latest_audit_endpoint():
 
 
 @app.get("/api/v1/audit/runs", dependencies=[Depends(verify_api_authorization)])
-def list_audit_runs_endpoint(limit: int = 20):
+def list_audit_runs_endpoint(limit: int = Query(20, ge=1, le=100)):
     from audit_logger import list_audit_runs
-    runs = list_audit_runs(limit=max(1, min(limit, 100)))
+    runs = list_audit_runs(limit=limit)
     return {"success": True, "count": len(runs), "runs": runs}
 
 
@@ -1133,8 +1339,14 @@ def live_data_sources_endpoint():
 
 
 @app.get("/api/v1/live-data", dependencies=[Depends(verify_api_authorization)])
-def live_data_bundle_endpoint(lat: float, lon: float, sources: Optional[str] = None):
+def live_data_bundle_endpoint(
+        lat: float = Query(..., ge=-90.0, le=90.0),
+        lon: float = Query(..., ge=-180.0, le=180.0),
+        sources: Optional[str] = Query(None, max_length=256)):
     wanted = [s.strip() for s in sources.split(",") if s.strip()] if sources else None
+    if wanted is not None and (len(wanted) > 16
+                               or any(not re.match(r"^[a-z0-9_-]{1,48}$", w) for w in wanted)):
+        raise HTTPException(status_code=422, detail="Invalid source identifier in sources list.")
     try:
         bundle = fetch_live_bundle(lat, lon, wanted)
     except ValueError as e:
@@ -1143,7 +1355,12 @@ def live_data_bundle_endpoint(lat: float, lon: float, sources: Optional[str] = N
 
 
 @app.get("/api/v1/live-data/{source}", dependencies=[Depends(verify_api_authorization)])
-def live_data_source_endpoint(source: str, lat: float, lon: float):
+def live_data_source_endpoint(
+        source: str,
+        lat: float = Query(..., ge=-90.0, le=90.0),
+        lon: float = Query(..., ge=-180.0, le=180.0)):
+    if not re.match(r"^[a-z0-9_-]{1,48}$", source):
+        raise HTTPException(status_code=422, detail="Invalid source identifier.")
     try:
         result = fetch_source(source, lat, lon)
     except ValueError as e:
