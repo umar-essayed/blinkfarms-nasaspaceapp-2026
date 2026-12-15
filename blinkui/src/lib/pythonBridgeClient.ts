@@ -17,6 +17,7 @@ import {
 import { DEFAULT_PRIORITIES } from './fieldPresets';
 import {
   DECISION_CACHE_TTL_SEC,
+  DECISION_STALE_SERVE_MAX_SEC,
   DECISION_UNAVAILABLE_CACHE_TTL_SEC,
   TtlDedupeCache,
   decisionCacheKey,
@@ -696,6 +697,10 @@ export interface LiveDecisionResponse {
   };
   unavailable?: { item: string; reason: string }[];
   error?: string;
+  /** r13 fast weather-only bundle; depth/ESI unavailable inside it. */
+  partial?: boolean;
+  /** Declared engine timing breakdown (ms), when the engine sent it. */
+  timings_ms?: { sources_bundle: number; ndvi_wait: number; total: number };
 }
 
 // One cache per realm: in the browser it survives dashboard remounts and
@@ -711,30 +716,56 @@ export function clearLiveDecisionCache(): void {
   liveDecisionCache.clear();
 }
 
-export async function fetchLiveDecisionFromPython(params: {
+export interface LiveDecisionParams {
   lat: number;
   lon: number;
-  /** User-entered current crop (engine catalog id); absent = not entered. */
   cropId?: string;
-  /** User-entered planting date (ISO); enables Kc stage + ETc. */
   plantingDate?: string;
   areaFeddan?: number;
-  /** Field boundary [lat, lon] pairs; enables polygon-mean NDVI for ESI. */
   polygonBoundary?: [number, number][];
-  /** Dated user field measurement correcting modelled moisture (R11). */
   fieldMeasurement?: FieldMeasurement | null;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  forceRefresh?: boolean;
-}): Promise<LiveDecisionResponse> {
-  // Cold call waits on the engine's parallel upstream fetches; the slowest
-  // declared source timeout is 8 s (SoilGrids foreground budget 6 s +
-  // background warm, r11), so 16 s bounds the whole call with headroom.
-  const timeoutMs = params.timeoutMs ?? 16_000;
-  const key = decisionCacheKey({
+  /** r13 weather-only partial bundle for progressive first numbers. */
+  fast?: boolean;
+}
+
+function liveDecisionKey(params: LiveDecisionParams): string {
+  return decisionCacheKey({
     ...params,
     measurementFingerprint: measurementFingerprint(params.fieldMeasurement),
   });
+}
+
+/**
+ * Instant declared-age copy for first paint (r13), or null. The caller
+ * still fetches the fresh decision; this only removes the blank wait
+ * when a recent copy of THIS field's decision already exists.
+ */
+export function peekLiveDecision(
+  params: LiveDecisionParams
+): LiveDecisionResponse | null {
+  const found = liveDecisionCache.peek(
+    liveDecisionKey(params),
+    DECISION_STALE_SERVE_MAX_SEC
+  );
+  if (!found) return null;
+  const effectiveMeta =
+    !found.meta.stale && found.value.cache?.hit ? found.value.cache : found.meta;
+  return { ...found.value, cache: effectiveMeta };
+}
+
+export async function fetchLiveDecisionFromPython(
+  params: LiveDecisionParams & {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    forceRefresh?: boolean;
+  }
+): Promise<LiveDecisionResponse> {
+  // r13 budgets (measured cold 2026-12-15): engine sources are hard-
+  // capped (weather 7 s, soil 3.5 s, delayed history 4 s, NDVI grace
+  // +2 s), so a full cold decision lands in ~4-8 s and 12 s bounds it
+  // with headroom; the fast weather-only bundle is bounded by 9 s.
+  const timeoutMs = params.timeoutMs ?? (params.fast ? 9_000 : 12_000);
+  const key = liveDecisionKey(params);
 
   const producer = async (): Promise<LiveDecisionResponse> => {
     const controller = new AbortController();
@@ -767,6 +798,8 @@ export async function fetchLiveDecisionFromPython(params: {
               ? params.polygonBoundary
               : undefined,
           field_measurement: measurementForEngine(params.fieldMeasurement),
+          fast: params.fast || undefined,
+          force_refresh: params.forceRefresh || undefined,
         }),
         signal: controller.signal,
       });
@@ -787,14 +820,22 @@ export async function fetchLiveDecisionFromPython(params: {
 
   // A caller aborting (field switch) must not kill the shared fetch other
   // callers joined; it only stops this caller from waiting on it.
+  const hasDepth = (value: LiveDecisionResponse) =>
+    value.success && value.recommendations?.irrigation?.value != null;
   const fetchPromise = liveDecisionCache.getOrFetch(
     key,
     producer,
     (value) =>
-      value.success && value.recommendations?.irrigation?.value != null
+      hasDepth(value)
         ? DECISION_CACHE_TTL_SEC
         : DECISION_UNAVAILABLE_CACHE_TTL_SEC,
-    { forceRefresh: params.forceRefresh }
+    {
+      forceRefresh: params.forceRefresh,
+      // Complete decisions may be served declared-stale while refreshing;
+      // unavailable ones never are (recovery must not be masked).
+      staleServeMaxSec: (value) =>
+        hasDepth(value) ? DECISION_STALE_SERVE_MAX_SEC : 0,
+    }
   );
   const { value, meta } = params.signal
     ? await Promise.race([

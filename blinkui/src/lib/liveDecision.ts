@@ -31,6 +31,11 @@ export interface LiveDecision {
   cacheHit: boolean;
   cacheAgeSec: number;
   cacheTtlSec: number | null;
+  /** Past fresh TTL, served declared-stale while a refresh runs (r13). */
+  cacheStale: boolean;
+  cacheRefreshing: boolean;
+  /** Fast weather-only bundle: no depth/ESI inside, by declaration. */
+  partial: boolean;
   /** A source copy was served stale past its fresh TTL (engine-declared). */
   anySourceStale: boolean;
   /** Reference evapotranspiration ET0 (mm/day), when a weather source gave it. */
@@ -353,6 +358,9 @@ export function mapLiveDecision(
     cacheHit: Boolean(res.cache?.hit),
     cacheAgeSec: res.cache?.age_sec ?? 0,
     cacheTtlSec: res.cache?.ttl_sec ?? null,
+    cacheStale: Boolean(res.cache?.stale),
+    cacheRefreshing: Boolean(res.cache?.refreshing),
+    partial: Boolean(res.partial),
     anySourceStale: Object.values(res.source_status ?? {}).some((s) => s.stale),
   };
 }

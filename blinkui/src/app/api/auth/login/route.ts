@@ -3,7 +3,8 @@ import {
   clientIp, createSession, originAllowed, publicUser, rateLimitExceeded,
   readJsonBody, recordAttempt, rowToUser, validateEmail, verifyPassword,
 } from '@/lib/server/auth';
-import { findUserByEmail } from '@/lib/server/store';
+import { findUserByEmail, listFields } from '@/lib/server/store';
+import { warmFieldDecision } from '@/lib/server/decisionWarm';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,6 +34,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, error: 'invalid_credentials' }, { status: 401 });
   }
   const user = rowToUser(row);
+  // r13 warm-up: start the cold decision fetch for the user's most
+  // recent field now, while they navigate, so the first dashboard open
+  // reads the declared-age cache instead of waiting on sources.
+  // Fire-and-forget; login never waits on it and failure is invisible.
+  void listFields(user.id)
+    .then((fields) => warmFieldDecision(fields[0]))
+    .catch(() => undefined);
   const response = NextResponse.json({ success: true, user: publicUser(user) });
   for (const cookie of await createSession(request, user.id)) {
     response.headers.append('Set-Cookie', cookie);

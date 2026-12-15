@@ -121,10 +121,19 @@ SOILGRIDS_STALE_MAX_SEC = 30 * 86400.0
 # hanging, and a background warm retry with a 30 s budget fills the 24 h
 # cache so the next request for the point is fast. The warm copy's age
 # is declared from its stored time like any other cache hit.
-OPEN_METEO_TIMEOUT_SEC = 8.0
-SOILGRIDS_TIMEOUT_SEC = 6.0
+# r13 measured cold (2026-12-15 evening, Tanta area, 3 fresh points):
+# Open-Meteo 1.1-1.8 s, NASA POWER 1.5-2.6 s, SoilGrids direct
+# 8.7-12.5 s when it answers at all (and all-null values that night).
+# A 6 s SoilGrids foreground budget therefore almost never succeeds
+# cold — it is pure waiting before the same honest "unavailable".
+# Budgets tightened to what the measurements support: the decision
+# degrades sooner and declared, the 30 s background warm + prefetch
+# fill the 24 h cache, and the UI auto-retries once. A timeout is
+# always "unavailable", never a substituted number.
+OPEN_METEO_TIMEOUT_SEC = 7.0  # core source; tonight it degraded to 5.7-8.1s elapsed
+SOILGRIDS_TIMEOUT_SEC = 3.5
 SOILGRIDS_WARM_TIMEOUT_SEC = 30.0
-NASA_POWER_TIMEOUT_SEC = 8.0
+NASA_POWER_TIMEOUT_SEC = 4.0
 
 _WARM_INFLIGHT: set = set()
 _WARM_LOCK = threading.Lock()
@@ -843,6 +852,7 @@ def collect_live_inputs(
     lon: float,
     *,
     include_nasa_power: bool = True,
+    sources: Optional[Tuple[str, ...]] = None,
     fetch_json: Optional[FetchJson] = None,
     nasa_fetcher=None,
     now: Optional[datetime] = None,
@@ -938,18 +948,63 @@ def collect_live_inputs(
             lambda: fetch_nasa_power_inputs(lat, lon, nasa_fetcher=nasa_fetcher, now=now),
             merge_nasa,
         ))
+    # r13 fast path: `sources` restricts the bundle (e.g. weather only)
+    # so first useful numbers do not wait on the slowest source. Excluded
+    # sources are declared not_requested with null inputs — a partial
+    # bundle can never masquerade as a complete one.
+    if sources is not None:
+        wanted = set(sources)
+        excluded = [key for key, _fn, _m in jobs if key not in wanted]
+        jobs = [job for job in jobs if job[0] in wanted]
+    else:
+        excluded = []
     # Parallel: total time is the slowest source, not the sum. Measured
     # before this change: 13.9 s cold when SoilGrids answered (~10 s) and
     # 27-28.6 s when it hung to its old 25 s timeout, sequentially.
-    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+    # r13 hard deadline per source: urllib's timeout is per socket
+    # operation, not total — measured Open-Meteo elapsed 8.1 s under a
+    # 6 s timeout (slow drip). Each future gets its declared budget
+    # (+0.5 s slack) from submission; past it the source is declared
+    # unavailable for this call while its thread finishes into the
+    # cache for the next one. Injected test fetchers are instant, so
+    # contract tests are unaffected.
+    from concurrent.futures import TimeoutError as _FuturesTimeout
+    budgets = {
+        "open_meteo": OPEN_METEO_TIMEOUT_SEC,
+        "soilgrids": SOILGRIDS_TIMEOUT_SEC,
+        "nasa_power": NASA_POWER_TIMEOUT_SEC,
+    }
+    pool = ThreadPoolExecutor(max_workers=max(1, len(jobs)))
+    try:
+        submitted_at = time.monotonic()
         futures = [pool.submit(run, key, fn) for key, fn, _ in jobs]
-        outcomes = [f.result() for f in futures]
+        outcomes = []
+        for (key, _fn, _m), future in zip(jobs, futures):
+            budget = budgets.get(key, OPEN_METEO_TIMEOUT_SEC) + 0.5
+            remaining = submitted_at + budget - time.monotonic()
+            try:
+                outcomes.append(future.result(timeout=max(0.0, remaining)))
+            except _FuturesTimeout:
+                outcomes.append((
+                    key, None,
+                    TimeoutError(
+                        f"{key} exceeded its {budgets.get(key)}s budget; "
+                        "declared unavailable this call (fetch continues "
+                        "into cache)"),
+                    round(budget * 1000),
+                ))
+    finally:
+        pool.shutdown(wait=False, cancel_futures=False)
     for (key, _fn, merge), (_k, result, error, elapsed_ms) in zip(jobs, outcomes):
         apply(key, result, error, elapsed_ms, merge)
     if not include_nasa_power:
+        excluded.append("nasa_power")
+    for key in excluded:
+        if key in bundle["source_status"]:
+            continue
         bundle["inputs"].update(_unavailable_inputs(
-            "nasa_power", "NASA POWER not requested (include_nasa_power=false)", retrieved))
-        bundle["source_status"]["nasa_power"] = {
+            key, f"{key} not requested (fast/partial bundle)", retrieved))
+        bundle["source_status"][key] = {
             "status": "not_requested", "error": None, "from_cache": False,
             "cache_age_sec": None, "cache_ttl_sec": None, "stale": False,
             "elapsed_ms": 0,

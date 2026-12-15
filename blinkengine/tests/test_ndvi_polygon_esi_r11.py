@@ -309,7 +309,7 @@ def _client(monkeypatch):
     import api_server
     from fastapi.testclient import TestClient
     monkeypatch.setattr(api_server, "collect_live_inputs",
-                        lambda lat, lon, include_nasa_power=True: bundle())
+                        lambda lat, lon, include_nasa_power=True, sources=None: bundle())
     return api_server, TestClient(api_server.app, raise_server_exceptions=False)
 
 

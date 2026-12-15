@@ -27,7 +27,8 @@
     "test:first-run": "tsc src/lib/fieldDraft.ts src/lib/geocode.ts src/lib/flow.ts --outDir .test-dist --rootDir src/lib --module commonjs --target es2022 --skipLibCheck && node --test tests/field-draft.test.mjs tests/geocode.test.mjs tests/flow.test.mjs",
     "test:states": "node --test tests/states-session.test.mjs",
     "test:password-reset": "tsc src/lib/server/mailer.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --types node && node --test tests/password-reset-mailer.test.mjs",
-    "test:e2e-password-reset": "node scripts/e2e-password-reset.mjs"
+    "test:e2e-password-reset": "node scripts/e2e-password-reset.mjs",
+    "test:perf-r13": "tsc src/lib/decisionCache.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/decision-perf-r13.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

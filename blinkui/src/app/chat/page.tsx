@@ -36,6 +36,7 @@ import {
 } from '@/lib/flow';
 import { PageLoading } from '@/components/AppNav';
 import { accountApi, csrfHeaders, type AccountField } from '@/lib/accountClient';
+import { fetchLiveDecisionFromPython } from '@/lib/pythonBridgeClient';
 import { bootFieldSelection, deviceSlotIsOthers } from '@/lib/fieldSync';
 import {
   CHAT_LEGACY_KEYS,
@@ -531,6 +532,32 @@ export default function DedicatedChatPage() {
                   })()
                 : { snapshot: NO_FIELD, polygon: null };
       setField(initial.snapshot);
+
+      // r13 warm-up: opening the chat quietly starts this field's cold
+      // decision fetch in idle time, so the dashboard (or a field-status
+      // question here) reads the declared-age cache instead of waiting
+      // on slow sources. Fire-and-forget, nothing shown, failure silent.
+      const snap = initial.snapshot;
+      if (
+        typeof snap.lat === 'number' && Number.isFinite(snap.lat) &&
+        typeof snap.lon === 'number' && Number.isFinite(snap.lon)
+      ) {
+        const warm = () => {
+          void fetchLiveDecisionFromPython({
+            lat: snap.lat as number,
+            lon: snap.lon as number,
+            areaFeddan: snap.areaFeddan ?? undefined,
+            cropId: snap.cropId ?? undefined,
+            plantingDate: snap.plantingDate ?? undefined,
+            polygonBoundary: initial.polygon ?? undefined,
+          }).catch(() => undefined);
+        };
+        if ('requestIdleCallback' in window) {
+          window.requestIdleCallback(warm, { timeout: 3000 });
+        } else {
+          setTimeout(warm, 800);
+        }
+      }
 
       // Switcher options: every account field, plus the device/sample
       // field when it is not already one of them.

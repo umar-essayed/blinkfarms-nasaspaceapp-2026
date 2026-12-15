@@ -26,6 +26,7 @@ import {
   clearLiveDecisionCache,
   fetchLiveDecisionFromPython,
   fetchSimulationFromPython,
+  peekLiveDecision,
   type LiveUrgency,
 } from '@/lib/pythonBridgeClient';
 import { mapLiveDecision } from '@/lib/liveDecision';
@@ -187,6 +188,8 @@ export default function BlinkFarmsApp() {
     generatedAtUtc: string | null;
     cacheHit: boolean;
     cacheAgeSec: number;
+    cacheStale: boolean;
+    cacheRefreshing: boolean;
     anySourceStale: boolean;
     depthMm: number | null;
     et0MmDay: number | null;
@@ -226,6 +229,19 @@ export default function BlinkFarmsApp() {
   // so a corrected field never flashes the uncalibrated decision first.
   const [measurementLoadedFor, setMeasurementLoadedFor] =
     useState<string | null>(null);
+  // r13 progressive: fast weather-only numbers shown while the full
+  // decision fetches; sequence guard so a late answer for a previous
+  // field can never overwrite the current field's screen.
+  const [fastMetrics, setFastMetrics] = useState<{
+    tempC: number | null;
+    et0MmDay: number | null;
+    rhPct: number | null;
+    windKmH: number | null;
+    rain24hMm: number | null;
+  } | null>(null);
+  const [soilAutoRetryPending, setSoilAutoRetryPending] = useState(false);
+  const decisionSeqRef = useRef(0);
+  const soilAutoRetriedRef = useRef<Set<string>>(new Set());
 
   /** Changing field wipes every trace of the previous field's data. */
   const clearFieldData = useCallback(() => {
@@ -563,93 +579,188 @@ export default function BlinkFarmsApp() {
   // Live irrigation decision for the current field only. The engine's live
   // endpoint feeds on keyless weather/soil inputs; the old telemetry call
   // needed caller-supplied NDVI/soil moisture and always returned nulls.
+  // r13 progressive: (1) a recent declared-age copy of THIS field's
+  // decision paints instantly while the fresh fetch runs; (2) a fast
+  // weather-only bundle races the full decision so first useful numbers
+  // do not wait on the slowest source; (3) field switches abort this
+  // caller and a sequence guard drops late answers; (4) a depth blocked
+  // only by the slow soil source auto-retries once, declared, after the
+  // background warm has had time to fill the soil cache.
   useEffect(() => {
     if (!bootReady) return;
     // Wait for this field's measurement load (account lookup is fast;
     // a corrected field must not flash the uncalibrated decision).
     if (measurementLoadedFor !== measurementFieldKey) return;
-    let cancelled = false;
-    setTelemetryStatus('loading');
+    const seq = ++decisionSeqRef.current;
+    const controller = new AbortController();
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const params = {
+      lat: currentLat,
+      lon: currentLon,
+      areaFeddan: currentAreaFeddan,
+      // Custom field: only the crop/date the user entered. Sample:
+      // its declared assumed crop (labelled sample), no date.
+      cropId:
+        selectedPresetId === 'custom'
+          ? customCrop.cropId ?? undefined
+          : activePreset?.assumedCropId,
+      plantingDate:
+        selectedPresetId === 'custom'
+          ? customCrop.plantingDate ?? undefined
+          : undefined,
+      polygonBoundary: activePolygonBoundary,
+      fieldMeasurement,
+    };
+    const apply = (res: Awaited<ReturnType<typeof fetchLiveDecisionFromPython>>) => {
+      const mapped = mapLiveDecision(res, {
+        lat: currentLat,
+        lon: currentLon,
+        areaFeddan: currentAreaFeddan,
+        fieldName: currentFieldName,
+      });
+      if (!mapped) return 'error' as const;
+      if (!mapped.hasAnyMetric) return 'empty' as const;
+      setLiveTelemetry(mapped.telemetry);
+      setServerVitals(mapped.vitals);
+      setDecisionMeta({
+        urgency: mapped.urgency,
+        depthWarning: mapped.depthWarning,
+        netOnly: mapped.netOnly,
+        rootDepthM: mapped.rootDepthM,
+        generatedAtUtc: mapped.generatedAtUtc,
+        cacheHit: mapped.cacheHit,
+        cacheAgeSec: mapped.cacheAgeSec,
+        cacheStale: mapped.cacheStale,
+        cacheRefreshing: mapped.cacheRefreshing,
+        anySourceStale: mapped.anySourceStale,
+        depthMm: mapped.vitals.irrigationPrescription.depthMm,
+        et0MmDay: mapped.et0MmDay,
+        etcMmDay: mapped.etcMmDay,
+        kc: mapped.kc,
+        depthUnavailable: mapped.depthUnavailable,
+        ndvi: mapped.ndvi,
+        esiUnavailable: mapped.esiUnavailable,
+        urgencyEscalatedByEsi: mapped.urgencyEscalatedByEsi,
+        depthRangeMm: mapped.depthRangeMm,
+        volumeRangePerFeddanM3: mapped.volumeRangePerFeddanM3,
+        splitRemainderMm: mapped.splitRemainderMm,
+        saturationWarning: mapped.saturationWarning,
+        calibration: mapped.calibration,
+        measurementAgeDays: mapped.measurementAgeDays,
+      });
+      setTelemetryStatus('ready');
+      return mapped;
+    };
+
+    // One declared auto-retry per field when sources hiccup (soil slow,
+    // weather timeout, empty bundle): background warms fill the caches,
+    // so the retry usually lands a complete decision without the
+    // farmer having to tap anything.
+    const scheduleAutoRetry = () => {
+      if (soilAutoRetriedRef.current.has(measurementFieldKey)) return;
+      soilAutoRetriedRef.current.add(measurementFieldKey);
+      setSoilAutoRetryPending(true);
+      timers.push(setTimeout(() => {
+        if (decisionSeqRef.current !== seq) return;
+        void fetchLiveDecisionFromPython({
+          ...params,
+          forceRefresh: true,
+          signal: controller.signal,
+        })
+          .then((fresh) => {
+            if (decisionSeqRef.current !== seq) return;
+            setSoilAutoRetryPending(false);
+            const mapped = apply(fresh);
+            if (typeof mapped === 'string') setTelemetryStatus(mapped);
+          })
+          .catch(() => {
+            if (decisionSeqRef.current === seq) setSoilAutoRetryPending(false);
+          });
+      }, 12000));
+    };
+
+    setFastMetrics(null);
+    setSoilAutoRetryPending(false);
+    // Instant paint from a recent copy of this exact decision, age
+    // declared by the age line; the fresh fetch below replaces it.
+    const peeked = peekLiveDecision(params);
+    const peekApplied = peeked ? apply(peeked) : null;
+    if (!peekApplied || typeof peekApplied === 'string') {
+      setTelemetryStatus('loading');
+      // Fast weather-only numbers in parallel with the full decision.
+      void fetchLiveDecisionFromPython({ ...params, fast: true, signal: controller.signal })
+        .then((res) => {
+          if (decisionSeqRef.current !== seq) return;
+          const mapped = mapLiveDecision(res, {
+            lat: currentLat,
+            lon: currentLon,
+            areaFeddan: currentAreaFeddan,
+            fieldName: currentFieldName,
+          });
+          if (!mapped || !mapped.hasAnyMetric) return;
+          setFastMetrics({
+            tempC: mapped.vitals.temperature.ambientAirC,
+            et0MmDay: mapped.et0MmDay,
+            rhPct: mapped.vitals.sprayWindow.relativeHumidityPct,
+            windKmH: mapped.vitals.sprayWindow.windSpeedKmH,
+            rain24hMm: mapped.vitals.sprayWindow.rainMm,
+          });
+        })
+        .catch(() => undefined);
+    }
+
     (async () => {
       try {
         const res = await fetchLiveDecisionFromPython({
-          lat: currentLat,
-          lon: currentLon,
-          areaFeddan: currentAreaFeddan,
-          // Custom field: only the crop/date the user entered. Sample:
-          // its declared assumed crop (labelled sample), no date.
-          cropId:
-            selectedPresetId === 'custom'
-              ? customCrop.cropId ?? undefined
-              : activePreset?.assumedCropId,
-          plantingDate:
-            selectedPresetId === 'custom'
-              ? customCrop.plantingDate ?? undefined
-              : undefined,
-          polygonBoundary: activePolygonBoundary,
-          fieldMeasurement,
+          ...params,
+          signal: controller.signal,
         });
-        if (cancelled) return;
-        const mapped = mapLiveDecision(res, {
-          lat: currentLat,
-          lon: currentLon,
-          areaFeddan: currentAreaFeddan,
-          fieldName: currentFieldName,
-        });
-        if (!mapped) {
+        if (decisionSeqRef.current !== seq) return;
+        const mapped = apply(res);
+        if (typeof mapped === 'string') {
+          setLiveTelemetry(null);
+          setServerVitals(null);
+          setDecisionMeta(null);
+          setTelemetryStatus(mapped);
+          scheduleAutoRetry();
+          return;
+        }
+        setFastMetrics(null);
+        if (mapped.cacheRefreshing) {
+          // Declared-stale copy served; one quiet refetch picks up the
+          // background refresh when it lands.
+          timers.push(setTimeout(() => {
+            if (decisionSeqRef.current !== seq) return;
+            void fetchLiveDecisionFromPython({ ...params, signal: controller.signal })
+              .then((fresh) => {
+                if (decisionSeqRef.current === seq) apply(fresh);
+              })
+              .catch(() => undefined);
+          }, 6000));
+        }
+        const depthMm = mapped.vitals.irrigationPrescription.depthMm;
+        if (depthMm === null && mapped.depthUnavailable === 'soil_source') {
+          // Soil map is slow (measured 8.7-12.5 s) and warms in the
+          // background; retry once, declared on screen, instead of
+          // leaving "unavailable" as the first impression.
+          scheduleAutoRetry();
+        }
+      } catch {
+        if (decisionSeqRef.current !== seq) return;
+        // Keep an instantly-painted copy on screen if the refresh
+        // failed; its declared age already says how old it is.
+        if (!peekApplied || typeof peekApplied === 'string') {
           setLiveTelemetry(null);
           setServerVitals(null);
           setDecisionMeta(null);
           setTelemetryStatus('error');
-          return;
+          scheduleAutoRetry();
         }
-        if (!mapped.hasAnyMetric) {
-          // Engine answered with literally no honest metric: empty state.
-          // A missing irrigation depth alone must NOT wipe the numbers
-          // that do exist (temperature, humidity, ET0, spray, REW).
-          setLiveTelemetry(null);
-          setServerVitals(null);
-          setDecisionMeta(null);
-          setTelemetryStatus('empty');
-          return;
-        }
-        setLiveTelemetry(mapped.telemetry);
-        setServerVitals(mapped.vitals);
-        setDecisionMeta({
-          urgency: mapped.urgency,
-          depthWarning: mapped.depthWarning,
-          netOnly: mapped.netOnly,
-          rootDepthM: mapped.rootDepthM,
-          generatedAtUtc: mapped.generatedAtUtc,
-          cacheHit: mapped.cacheHit,
-          cacheAgeSec: mapped.cacheAgeSec,
-          anySourceStale: mapped.anySourceStale,
-          depthMm: mapped.vitals.irrigationPrescription.depthMm,
-          et0MmDay: mapped.et0MmDay,
-          etcMmDay: mapped.etcMmDay,
-          kc: mapped.kc,
-          depthUnavailable: mapped.depthUnavailable,
-          ndvi: mapped.ndvi,
-          esiUnavailable: mapped.esiUnavailable,
-          urgencyEscalatedByEsi: mapped.urgencyEscalatedByEsi,
-          depthRangeMm: mapped.depthRangeMm,
-          volumeRangePerFeddanM3: mapped.volumeRangePerFeddanM3,
-          splitRemainderMm: mapped.splitRemainderMm,
-          saturationWarning: mapped.saturationWarning,
-          calibration: mapped.calibration,
-          measurementAgeDays: mapped.measurementAgeDays,
-        });
-        setTelemetryStatus('ready');
-      } catch {
-        if (cancelled) return;
-        setLiveTelemetry(null);
-        setServerVitals(null);
-        setDecisionMeta(null);
-        setTelemetryStatus('error');
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
+      timers.forEach(clearTimeout);
     };
     // fieldMeasurement identity: a saved/cleared reading recomputes the
     // decision (cache key carries its fingerprint, so no stale copy).
@@ -1361,6 +1472,62 @@ export default function BlinkFarmsApp() {
                 </p>
               )}
 
+              {/* r13 progressive: real fast weather numbers while the
+                  full decision is still fetching — labelled partial,
+                  no invented decision numbers among them. */}
+              {telemetryStatus === 'loading' && fastMetrics && (
+                <p
+                  className="rounded-2xl border border-[#384536]/10 bg-white/60 px-4 py-3 text-xs font-bold text-[#576855]"
+                  dir={ar ? 'rtl' : 'ltr'}
+                  aria-live="polite"
+                >
+                  {[
+                    fastMetrics.tempC !== null
+                      ? ar
+                        ? `الحرارة ${Math.round(fastMetrics.tempC)}°`
+                        : `${Math.round(fastMetrics.tempC)}°C`
+                      : null,
+                    fastMetrics.et0MmDay !== null
+                      ? ar
+                        ? `بخر النهارده ${fastMetrics.et0MmDay.toFixed(1)} مم`
+                        : `ET0 today ${fastMetrics.et0MmDay.toFixed(1)} mm`
+                      : null,
+                    fastMetrics.rhPct !== null
+                      ? ar
+                        ? `رطوبة ${Math.round(fastMetrics.rhPct)}٪`
+                        : `humidity ${Math.round(fastMetrics.rhPct)}%`
+                      : null,
+                    fastMetrics.windKmH !== null
+                      ? ar
+                        ? `هوا ${Math.round(fastMetrics.windKmH)} كم/س`
+                        : `wind ${Math.round(fastMetrics.windKmH)} km/h`
+                      : null,
+                    fastMetrics.rain24hMm !== null
+                      ? ar
+                        ? `مطر متوقع ${fastMetrics.rain24hMm.toFixed(1)} مم`
+                        : `rain forecast ${fastMetrics.rain24hMm.toFixed(1)} mm`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  {' — '}
+                  {ar
+                    ? 'أرقام طقس سريعة، قرار الري لسه بيتحسب…'
+                    : 'quick weather numbers — irrigation decision still computing…'}
+                </p>
+              )}
+              {soilAutoRetryPending && telemetryStatus !== 'loading' && (
+                <p
+                  className="text-xs font-bold text-[#576855]"
+                  dir={ar ? 'rtl' : 'ltr'}
+                  aria-live="polite"
+                >
+                  {ar
+                    ? 'لسه بنكمّل قراءة المصادر البطيئة — القرار هيتحدّث لوحده خلال ثواني.'
+                    : 'Still reading the slow sources — the decision will update itself in a few seconds.'}
+                </p>
+              )}
+
               <FarmerMorningVitals
                 telemetry={liveTelemetry}
                 vitals={unifiedVitals}
@@ -1436,7 +1603,13 @@ export default function BlinkFarmsApp() {
                     const parts = [
                       ar ? `القرار اتحسب ${ageText}` : `Decision computed ${ageText}`,
                     ];
-                    if (decisionMeta.cacheHit)
+                    if (decisionMeta.cacheStale)
+                      parts.push(
+                        ar
+                          ? 'نسخة أقدم شوية وبنحدّثها دلوقتي'
+                          : 'slightly older copy, refreshing now'
+                      );
+                    else if (decisionMeta.cacheHit)
                       parts.push(ar ? 'نسخة محفوظة معلنة' : 'declared cached copy');
                     if (decisionMeta.anySourceStale)
                       parts.push(

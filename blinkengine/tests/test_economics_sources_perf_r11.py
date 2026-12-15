@@ -188,7 +188,7 @@ def test_no_catalog_money_paths_in_engine_or_ui_source():
 def test_declared_source_budgets():
     import live_data
     import live_inputs
-    assert live_inputs.SOILGRIDS_TIMEOUT_SEC == 6.0
+    assert live_inputs.SOILGRIDS_TIMEOUT_SEC == 3.5  # r13 tightened, bg warm unchanged
     assert live_inputs.SOILGRIDS_WARM_TIMEOUT_SEC == 30.0
     assert live_data.SOILGRIDS_TIMEOUT_SEC == 8.0
     assert live_data.MODIS_TIMEOUT_SEC == 12.0

@@ -219,8 +219,8 @@ export default function FarmerMorningVitals({
             <p className="text-xs font-bold text-[#7E907C]">
               {loading
                 ? ar
-                  ? 'بنقرأ الطقس والتربة وصورة القمر — أول مرة ممكن تاخد لحد 15 ثانية'
-                  : 'Reading weather, soil and satellite — first load can take up to 15s'
+                  ? 'بنقرأ الطقس والتربة وصورة القمر — أول مرة ممكن تاخد لحد 8 ثواني'
+                  : 'Reading weather, soil and satellite — first load can take up to 8s'
                 : reason}
             </p>
           </div>
