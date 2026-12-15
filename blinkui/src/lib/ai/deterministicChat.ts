@@ -255,6 +255,16 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   rootZoneMoistureMm: ['رطوبة منطقة الجذور (مم)', 'root-zone moisture (mm)'],
   prescribedIrrigationMmToday: ['جرعة ري اليوم المحسوبة (مم)', 'computed irrigation dose today (mm)'],
   irrigationDepthDegraded: ['عمق الري تقدير متدهور (>100 مم)', 'irrigation depth is a degraded estimate (>100 mm)'],
+  irrigationDepthRangeLowMm: ['أدنى مجال حساسية العمق المعلن (مم)', 'declared depth sensitivity range, low (mm)'],
+  irrigationDepthRangeHighMm: ['أعلى مجال حساسية العمق المعلن (مم)', 'declared depth sensitivity range, high (mm)'],
+  irrigationCalibration: ['معايرة جرعة الري', 'irrigation dose calibration'],
+  measurementAgeDays: ['عمر القياس الميداني (أيام)', 'field measurement age (days)'],
+  splitRemainderMm: ['باقي الجرعة بعد الحد الأقصى — قسّم بعد إعادة فحص (مم)', 'remainder above single-dose bound — split after re-check (mm)'],
+  saturationWarning: ['تحذير تشبع التربة', 'soil saturation warning'],
+  esiUnavailableReason: ['سبب غياب مؤشر العطش', 'why the stress index is unavailable'],
+  ndviBasis: ['أساس قيمة NDVI', 'NDVI value basis'],
+  ndviCoveragePercent: ['تغطية عينات NDVI داخل الحدود (%)', 'NDVI sample coverage inside boundary (%)'],
+  ndviAgeDays: ['عمر مشهد NDVI (أيام)', 'NDVI scene age (days)'],
   salinityLevel: ['مستوى الملوحة المفترض', 'assumed salinity level'],
   assumedEcDsM: ['EC مفترضة (dS/m) — ليست قياسًا', 'assumed EC (dS/m) — not measured'],
   waterAvailabilityPercent: ['الماء المتاح المفترض', 'assumed water availability'],
@@ -269,6 +279,20 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   overall_score: ['الدرجة الكلية (من 100)', 'overall score (of 100)'],
   disclaimerAr: ['تنبيه المصدر', 'source note'],
   disclaimerEn: ['تنبيه المصدر', 'source note'],
+};
+
+// Enum tool values shown in the reply language, never as raw codes.
+const ENUM_VALUE_LABEL: Record<string, [string, string]> = {
+  uncalibrated_model: ['نموذج غير معاير ميدانيًا', 'uncalibrated model'],
+  field_measurement_applied: ['مصححة بقياس ميداني مؤرخ', 'corrected by a dated field measurement'],
+  field_measurement_stale: ['قياس ميداني قديم — لم يُطبق', 'stale field measurement — not applied'],
+  polygon_mean: ['متوسط عينات داخل حدود الحقل', 'sample mean inside the field boundary'],
+  point: ['بكسل نقطة المركز', 'centre-point pixel'],
+  point_fallback: ['بكسل نقطة المركز (بديل معلن)', 'centre-point pixel (declared fallback)'],
+  caller_supplied: ['قيمة مرسلة من المستدعي', 'caller-supplied value'],
+  night: ['ليل — لا إشعاع شمسي للقياس', 'night — no solar radiation to measure'],
+  stale_ndvi: ['مشهد NDVI قديم', 'stale NDVI scene'],
+  no_ndvi: ['لا NDVI متاح', 'no NDVI available'],
 };
 
 const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', 'topicRequested', 'cropName', 'cropNameAr', 'note', 'meta']);
@@ -371,9 +395,10 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: Are
         if (k === 'fertilizationScheduleAr' || k === 'fertilizationScheduleEn') {
           prosePerFeddan = true;
         }
+        const enumText = ENUM_VALUE_LABEL[v.trim()]?.[ar ? 0 : 1];
         const text = k === 'expectedYieldPerFeddan'
           ? convertYieldString(v.trim(), unit, ar)
-          : v.trim();
+          : enumText ?? v.trim();
         rows.push(`• ${labelFor(k)}: ${cleanVisible(text, lang)}`);
       } else if (v && typeof v === 'object' && !Array.isArray(v) && depth < 1) {
         walk(v, depth + 1);

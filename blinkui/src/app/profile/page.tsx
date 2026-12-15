@@ -54,7 +54,6 @@ import {
 } from '@/lib/units';
 import { SETTINGS_EVENT, updateSetting } from '@/lib/settingsClient';
 import { calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
-import { readTtsAutoplay } from '@/lib/voice';
 import {
   clearDeviceFieldAndWizard,
   clearWizardAnswersForField,

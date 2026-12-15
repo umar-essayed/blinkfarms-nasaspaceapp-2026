@@ -11,6 +11,7 @@ import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
 import { deriveChatTitle } from '@/lib/chatTitle';
 import { getSettings } from '@/lib/server/settingsStore';
 import { isAreaUnit } from '@/lib/units';
+import { latestMeasurement } from '@/lib/fieldMeasurement';
 
 // Server-only key. Never expose to the client. Read per request so setting
 // GROQ_API_KEY in the server environment enables Groq/Whisper without a
@@ -259,6 +260,25 @@ export async function POST(request: Request) {
     if (typeof context.fieldId === 'string') {
       const ownedField = session ? await getField(session.user.id, context.fieldId) : null;
       if (!ownedField) delete context.fieldId;
+      else {
+        // Server-side enrichment from the OWNED record (r11 integration):
+        // the boundary drives polygon-mean NDVI/ESI and the latest dated
+        // measurement corrects modelled moisture, so chat answers carry
+        // the same range/calibration labels as the dashboard. Client
+        // copies of these are never trusted over the account record;
+        // sanitizeToolContext re-validates both before any tool runs.
+        if (Array.isArray(ownedField.polygon) && ownedField.polygon.length >= 3) {
+          context.polygonBoundary = ownedField.polygon;
+        }
+        const wizard = (ownedField.wizard ?? {}) as Record<string, unknown>;
+        const measurement = latestMeasurement(wizard.fieldMeasurements);
+        if (measurement) context.fieldMeasurement = measurement;
+        if (typeof context.lat !== 'number') context.lat = ownedField.latitude;
+        if (typeof context.lon !== 'number') context.lon = ownedField.longitude;
+        if (typeof context.areaFeddan !== 'number' && ownedField.areaFeddan) {
+          context.areaFeddan = ownedField.areaFeddan;
+        }
+      }
     }
     if (session) {
       const accountSettings = await getSettings(session.user.id).catch(() => null);

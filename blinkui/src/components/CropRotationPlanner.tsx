@@ -13,6 +13,10 @@ import {
 } from '@/lib/units';
 import { useAreaUnit } from '@/lib/useAreaUnit';
 import {
+  computeUserEconomics,
+  parseUserEconomicsInputs,
+} from '@/lib/userEconomics';
+import {
   CompassIcon,
   DropletsIcon,
   GaugeIcon,
@@ -60,6 +64,11 @@ export default function CropRotationPlanner({
   const areaUnit = useAreaUnit();
   const ar = lang === 'ar';
   const [selectedSeasonIdx, setSelectedSeasonIdx] = useState<number>(0);
+  // User-entered economics (r11): session-only, never prefilled from the
+  // catalog. Empty = profit stays unavailable.
+  const [econPrice, setEconPrice] = useState('');
+  const [econCost, setEconCost] = useState('');
+  const [econYield, setEconYield] = useState('');
 
   const activeStrategy =
     strategies.find((s) => s.id === selectedStrategyId) || strategies[0];
@@ -136,6 +145,10 @@ export default function CropRotationPlanner({
   const profitAssumptionNote = lang === 'ar'
     ? 'الربح يحتاج سعرك وتكلفتك ومحصولك — لا يُحسب من الكتالوج'
     : 'Profit needs your price/cost/yield — never from the catalog';
+  const userEconInputs = parseUserEconomicsInputs(econPrice, econCost, econYield);
+  const userEcon = userEconInputs
+    ? computeUserEconomics(userEconInputs, areaFeddan > 0 ? areaFeddan : null)
+    : null;
   const waterSavedPct = finiteOrNull(activeStrategy?.totalWaterSavedPercent);
   const soilHealthRaw = finiteOrNull(activeStrategy?.soilHealthIndexScore);
   const soilHealthScore =
@@ -377,15 +390,84 @@ export default function CropRotationPlanner({
               {lang === 'ar' ? 'الربح' : 'Profit'}
             </span>
             <div className="text-2xl sm:text-3xl lg:text-4xl font-bold text-[#384536]">
-              {lang === 'ar' ? 'غير متاح' : 'Unavailable'}
+              {userEcon ? (
+                <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                  {formatQuantity(convertPerArea(userEcon.profitEgpPerFeddan, 'feddan', areaUnit))}
+                </span>
+              ) : (
+                lang === 'ar' ? 'غير متاح' : 'Unavailable'
+              )}
             </div>
             <p className="text-[11px] lg:text-xs text-[#576855] font-medium [unicode-bidi:isolate]">
-              {profitAssumptionNote}
-              {economicsMeta?.excludedCosts?.length
-                ? (lang === 'ar' ? ' · تكاليف مستبعدة غير محسوبة أصلًا' : ' · excluded costs not counted at all')
-                : ''}
+              {userEcon ? (
+                <>
+                  {perAreaLabel('جنيه', 'EGP', areaUnit, ar)}
+                  {' · '}
+                  {ar ? 'من مدخلاتك فقط' : 'from your inputs only'}
+                  {': '}
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                    {formatQuantity(userEcon.inputs.expectedYieldTonPerFeddan)}
+                  </span>{' '}
+                  {ar ? 'طن/فدان ×' : 't/feddan ×'}{' '}
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                    {formatQuantity(userEcon.inputs.priceEgpPerTon)}
+                  </span>{' '}
+                  {ar ? 'جنيه/طن − تكلفة' : 'EGP/t − cost'}{' '}
+                  <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                    {formatQuantity(userEcon.inputs.costEgpPerFeddan)}
+                  </span>{' '}
+                  {ar ? 'جنيه/فدان' : 'EGP/feddan'}
+                  {userEcon.profitTotalEgp !== null ? (
+                    <>
+                      {' · '}
+                      {ar ? 'إجمالي الحقل' : 'field total'}{' '}
+                      <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
+                        {formatQuantity(userEcon.profitTotalEgp)}
+                      </span>{' '}
+                      {ar ? 'جنيه' : 'EGP'}
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {profitAssumptionNote}
+                  {economicsMeta?.excludedCosts?.length
+                    ? (lang === 'ar' ? ' · تكاليف مستبعدة غير محسوبة أصلًا' : ' · excluded costs not counted at all')
+                    : ''}
+                </>
+              )}
               {lang === 'ar' ? ' · الترتيب بمياه/تربة/مخاطر فقط' : ' · ranked on water/soil/risk only'}
             </p>
+            <details className="pt-1">
+              <summary className="cursor-pointer text-[11px] lg:text-xs font-bold text-[#2F6E3E]">
+                {ar ? 'احسب من سعرك وتكلفتك ومحصولك' : 'Compute from your price, cost, yield'}
+              </summary>
+              <div className="grid grid-cols-1 gap-2 pt-2">
+                {([
+                  [econPrice, setEconPrice, ar ? 'السعر (جنيه/طن)' : 'Price (EGP/ton)'],
+                  [econCost, setEconCost, ar ? 'التكلفة (جنيه/فدان)' : 'Cost (EGP/feddan)'],
+                  [econYield, setEconYield, ar ? 'المحصول المتوقع (طن/فدان)' : 'Expected yield (ton/feddan)'],
+                ] as const).map(([value, setter, label]) => (
+                  <label key={label} className="block text-[11px] font-bold text-[#576855]">
+                    {label}
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      value={value}
+                      onChange={(e) => setter(e.target.value)}
+                      className="mt-0.5 w-full min-w-0 rounded-xl border border-[#384536]/15 bg-white px-2.5 py-1.5 text-sm font-bold text-[#243023]"
+                      dir="ltr"
+                    />
+                  </label>
+                ))}
+                <p className="text-[10px] text-[#576855]">
+                  {ar
+                    ? 'الثلاثة لازمين؛ الناقص أو المستحيل = غير متاح. لا يُحفظ ولا يدخل الترتيب.'
+                    : 'All three required; missing or impossible = unavailable. Not saved, not ranked.'}
+                </p>
+              </div>
+            </details>
           </div>
 
           <div className="rounded-2xl lg:rounded-3xl bg-[#FAF7F2] p-4 lg:p-6 border border-[#384536]/8 space-y-1 lg:space-y-2">

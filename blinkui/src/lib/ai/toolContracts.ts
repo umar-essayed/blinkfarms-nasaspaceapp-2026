@@ -105,7 +105,7 @@ export const TOOL_CONTRACTS: Record<string, ToolContract> = {
     },
   },
   fetch_nasa_drought_telemetry: {
-    name: 'fetch_nasa_drought_telemetry', kind: 'engine', mutating: false, idempotent: true, timeoutMs: 12_000,
+    name: 'fetch_nasa_drought_telemetry', kind: 'engine', mutating: false, idempotent: true, timeoutMs: 15_000,
     args: { include_14day_forecast: { type: 'boolean' } },
   },
   query_ithmar_knowledge_base: {
@@ -323,6 +323,58 @@ export function sanitizeToolContext(raw: unknown): {
     } else {
       dropped.push('areaUnit');
     }
+  }
+  // Field boundary [lat, lon] pairs (r11 integration): enables polygon-mean
+  // NDVI for ESI in the telemetry tool. Strictly validated, never repaired:
+  // a malformed ring is dropped whole (named), not silently point-sampled
+  // as if it were the boundary. The chat route fills this from the owned
+  // account field server-side; a client copy is unverified like the rest.
+  if (src.polygonBoundary !== undefined && src.polygonBoundary !== null) {
+    const ring = src.polygonBoundary;
+    const ok = Array.isArray(ring) && ring.length >= 3 && ring.length <= 500 &&
+      ring.every((pt) => Array.isArray(pt) && pt.length === 2 &&
+        typeof pt[0] === 'number' && Number.isFinite(pt[0]) && Math.abs(pt[0]) <= 90 &&
+        typeof pt[1] === 'number' && Number.isFinite(pt[1]) && Math.abs(pt[1]) <= 180);
+    if (ok) context.polygonBoundary = (ring as number[][]).map((pt) => [pt[0], pt[1]]);
+    else dropped.push('polygonBoundary');
+  }
+  // Dated field measurement (r11): bounds mirror lib/fieldMeasurement and
+  // the engine — impossible/future/undated readings are dropped, never
+  // clipped into a plausible correction. Kept inline: this module is pure.
+  if (src.fieldMeasurement !== undefined && src.fieldMeasurement !== null) {
+    const m = src.fieldMeasurement as Record<string, unknown>;
+    const iso = (v: unknown): v is string =>
+      typeof v === 'string' && v.length >= 10 && v.length <= 40 &&
+      !Number.isNaN(Date.parse(v)) && Date.parse(v) <= Date.now();
+    const clean: Record<string, unknown> = {
+      enteredAt: iso(m?.enteredAt) ? m.enteredAt : new Date().toISOString(),
+    };
+    let valid = !!m && typeof m === 'object' && !Array.isArray(m);
+    if (valid && m.thetaM3m3 !== undefined && m.thetaM3m3 !== null) {
+      if (typeof m.thetaM3m3 === 'number' && m.thetaM3m3 > 0 && m.thetaM3m3 <= 0.65 &&
+          iso(m.thetaMeasuredAt)) {
+        clean.thetaM3m3 = m.thetaM3m3; clean.thetaMeasuredAt = m.thetaMeasuredAt;
+      } else valid = false;
+    }
+    if (valid && m.irrigationDepthMm !== undefined && m.irrigationDepthMm !== null) {
+      if (typeof m.irrigationDepthMm === 'number' && m.irrigationDepthMm > 0 &&
+          m.irrigationDepthMm <= 300 && iso(m.irrigationAt)) {
+        clean.irrigationDepthMm = m.irrigationDepthMm; clean.irrigationAt = m.irrigationAt;
+      } else valid = false;
+    }
+    if (valid && (clean.thetaM3m3 !== undefined || clean.irrigationDepthMm !== undefined)) {
+      context.fieldMeasurement = clean;
+    } else dropped.push('fieldMeasurement');
+  }
+  // Planting date (ISO, not future): enables Kc stage in the live decision.
+  if (src.plantingDate !== undefined && src.plantingDate !== null) {
+    const v = src.plantingDate;
+    const today = new Date().toISOString().slice(0, 10);
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+        v >= '1990-01-01' && v <= today &&
+        new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v) {
+      context.plantingDate = v;
+    } else dropped.push('plantingDate');
   }
   if (src.hardpanDetected !== undefined && src.hardpanDetected !== null) {
     if (typeof src.hardpanDetected === 'boolean') context.hardpanDetected = src.hardpanDetected;

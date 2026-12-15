@@ -713,3 +713,31 @@ test('r11 system prompt: area fact + unit rule in chosen unit', () => {
   assert.ok(prompt.includes('وحدة المساحة المختارة: هكتار'), prompt);
   assert.ok(!prompt.includes('المساحة (فدان)'), prompt);
 });
+
+test('formatToolResult r11: depth range + calibration + NDVI basis labelled ar/en', () => {
+  const tool = {
+    name: 'fetch_nasa_drought_telemetry', labelAr: 'x', labelEn: 'x',
+    status: 'success', input: {},
+    output: {
+      provenance: 'python_engine',
+      prescribedIrrigationMmToday: 42,
+      irrigationDepthRangeLowMm: 30,
+      irrigationDepthRangeHighMm: 55,
+      irrigationCalibration: 'uncalibrated_model',
+      currentNDVI: 0.62,
+      ndviBasis: 'polygon_mean',
+      ndviCoveragePercent: 87,
+    },
+    summaryAr: 'جرعة اليوم المحسوبة 42 مم، ومجال حساسية معلن 30–55 مم.',
+    summaryEn: 'Computed dose today 42 mm, declared sensitivity range 30–55 mm.',
+  };
+  const ar = formatToolResult(tool, 'ar');
+  assert.match(ar, /مجال حساسية/);
+  assert.match(ar, /نموذج غير معاير ميدانيًا/);
+  assert.match(ar, /متوسط عينات داخل حدود الحقل/);
+  assert.doesNotMatch(ar, /uncalibrated_model|polygon_mean/);
+  const en = formatToolResult(tool, 'en');
+  assert.match(en, /sensitivity range/);
+  assert.match(en, /uncalibrated model/);
+  assert.match(en, /sample mean inside the field boundary/);
+});

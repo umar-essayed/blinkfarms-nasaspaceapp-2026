@@ -119,6 +119,8 @@ export async function POST(request: Request) {
       }
       polygonBoundary.push([plat, plon]);
     }
+  }
+
   // Optional dated field measurement (R11). Validated with the same
   // bounds as the engine; impossible/future/undated readings are 400,
   // never clipped into a plausible correction.

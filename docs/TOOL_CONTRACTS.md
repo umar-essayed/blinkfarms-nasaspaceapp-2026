@@ -60,7 +60,7 @@ surface, with the contract each one enforces. Code sources of truth:
 |---|---|---|---|---|---|
 | `simulate_crop_scenario` | local | 2 s | `crop_name` req ≤60; `salinity_level` enum; `water_availability_percent` 0–100 | salinity if not in args | `local_model_estimate` |
 | `run_topsis_rotation_optimizer` | engine | 15 s | `primary_goal` req enum; `water_cut_percent` 0–100; `heatwave_c` −5–15 | coords, area, field memory | `python_engine_estimate` |
-| `fetch_nasa_drought_telemetry` | engine | 12 s | `include_14day_forecast` bool | coords | engine-reported |
+| `fetch_nasa_drought_telemetry` | engine | 15 s | `include_14day_forecast` bool | coords; owned-field polygon + dated measurement enriched server-side by chat route | live decision: depth + declared sensitivity range + calibration label, polygon-mean/point-labelled NDVI + ESI |
 | `query_ithmar_knowledge_base` | local | 2 s | `crop_name` req ≤60; `topic` req enum | — | `internal_estimate_not_official` |
 | `update_field_parameters` | proposal (never saves) | 2 s | `area_feddan` 0.01–1e6; `irrigation_type` enum; `previous_crop`/`soil_type` ≤60 | — | `none`, `saved:false` |
 | `explain_crop_decision_xai` | engine | 8 s | `crop_name` req ≤60 | soil id, EC 0–30 | `python_engine` |

@@ -145,3 +145,36 @@ test('meta envelope carries status/provenance/date/units', () => {
   assert.equal(meta.observationDate, null);
   assert.ok(!Number.isNaN(Date.parse(meta.generatedAt)));
 });
+
+test('context r11: polygon/measurement/plantingDate validated, malformed dropped whole', () => {
+  const ring = [[30.0, 31.0], [30.01, 31.0], [30.01, 31.01], [30.0, 31.01]];
+  const ok = sanitizeToolContext({
+    polygonBoundary: ring,
+    fieldMeasurement: {
+      thetaM3m3: 0.3, thetaMeasuredAt: '2026-12-14',
+      enteredAt: '2026-12-14T10:00:00Z',
+    },
+    plantingDate: '2026-11-01',
+  });
+  assert.deepEqual(ok.context.polygonBoundary, ring);
+  assert.equal(ok.context.fieldMeasurement.thetaM3m3, 0.3);
+  assert.equal(ok.context.plantingDate, '2026-11-01');
+  assert.deepEqual(ok.dropped, []);
+
+  const bad = sanitizeToolContext({
+    polygonBoundary: [[30, 31], [999, 31], [30, 31]],
+    fieldMeasurement: { thetaM3m3: 0.9, thetaMeasuredAt: '2026-12-14' },
+    plantingDate: '2999-01-01',
+  });
+  assert.equal(bad.context.polygonBoundary, undefined);
+  assert.equal(bad.context.fieldMeasurement, undefined);
+  assert.equal(bad.context.plantingDate, undefined);
+  for (const f of ['polygonBoundary', 'fieldMeasurement', 'plantingDate']) {
+    assert.ok(bad.dropped.includes(f), f);
+  }
+  // Undated/future measurement never becomes a correction.
+  const undated = sanitizeToolContext({
+    fieldMeasurement: { irrigationDepthMm: 40 },
+  });
+  assert.equal(undated.context.fieldMeasurement, undefined);
+});

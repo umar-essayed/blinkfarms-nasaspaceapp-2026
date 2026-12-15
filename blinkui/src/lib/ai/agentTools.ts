@@ -6,6 +6,7 @@ import {
   type AreaUnit,
 } from '@/lib/units';
 import { DEFAULT_PRIORITIES } from '@/lib/fieldPresets';
+import { mapLiveDecision } from '@/lib/liveDecision';
 import {
   errorBodyFromThrown,
   sanitizeToolContext,
@@ -16,7 +17,7 @@ import {
 } from './toolContracts';
 import {
   fetchSimulationFromPython,
-  fetchTelemetryFromPython,
+  fetchLiveDecisionFromPython,
   fetchWhatIfSimulationFromPython,
   fetchSmartIrrigationFromPython,
   fetchFieldIntelligenceFromPython,
@@ -511,8 +512,10 @@ function toolUnits(unit: AreaUnit): Record<string, Record<string, string>> {
     ureaBagsSavedPerFeddan: `bags/${per}`, fertilizerSavingsEgp: 'EGP', topsisScore: 'ratio',
   },
   fetch_nasa_drought_telemetry: {
-    canopyTempAnomalyC: 'degC', rootZoneMoistureMm: 'mm',
-    prescribedIrrigationMmToday: 'mm', evaporativeStressIndex: 'ratio', currentNDVI: 'ratio',
+    rootZoneMoistureMm: 'mm', prescribedIrrigationMmToday: 'mm',
+    irrigationDepthRangeLowMm: 'mm', irrigationDepthRangeHighMm: 'mm',
+    evaporativeStressIndex: 'ratio', currentNDVI: 'ratio',
+    ndviCoveragePercent: '%', ndviAgeDays: 'days',
   },
   query_ithmar_knowledge_base: {},
   update_field_parameters: { areaFeddan: per },
@@ -729,36 +732,82 @@ async function executeValidatedTool(
             'No real field coordinates were provided, so telemetry cannot be fetched (no default location is substituted).');
         }
         try {
-          const tRes = await fetchTelemetryFromPython({
+          // Live decision (r11 integration), not the legacy telemetry
+          // endpoint: the same engine path as the dashboard, so chat
+          // carries the declared depth sensitivity range, the calibration
+          // label, and polygon-mean NDVI/ESI when the owned field boundary
+          // is in context. A point NDVI stays labelled point/point_fallback.
+          const res = await fetchLiveDecisionFromPython({
             lat: ctx.lat, lon: ctx.lon,
-            fieldNameAr: ctx.fieldName || undefined,
-            fieldNameEn: ctx.fieldName || undefined,
+            cropId: typeof ctx.currentCropId === 'string' ? ctx.currentCropId : undefined,
+            plantingDate: typeof ctx.plantingDate === 'string' ? ctx.plantingDate : undefined,
             areaFeddan: num(ctx.areaFeddan) ?? undefined,
-          } as any);
-          const t: any = tRes.telemetry;
-          if (!t) throw new Error('Python engine returned no telemetry');
+            polygonBoundary: Array.isArray(ctx.polygonBoundary) ? ctx.polygonBoundary : undefined,
+            fieldMeasurement: ctx.fieldMeasurement ?? undefined,
+            // Inside the 15 s tool contract cap.
+            timeoutMs: 14_000,
+          });
+          const mapped = mapLiveDecision(res, {
+            lat: ctx.lat, lon: ctx.lon,
+            areaFeddan: num(ctx.areaFeddan) ?? 0,
+            fieldName: ctx.fieldName || '',
+          });
+          if (!mapped) throw new Error('Python engine returned no live decision');
+          const depth = mapped.telemetry.prescribedIrrigationMm;
+          const range = mapped.depthRangeMm;
+          const calibAr =
+            mapped.calibration === 'field_measurement_applied'
+              ? 'مصححة بقياسك الميداني المؤرخ'
+              : mapped.calibration === 'field_measurement_stale'
+                ? 'قياسك الميداني قديم فلم يُطبق — النموذج غير معاير ميدانيًا'
+                : 'نموذج غير معاير ميدانيًا (من غير قياس رطوبة من الأرض)';
+          const calibEn =
+            mapped.calibration === 'field_measurement_applied'
+              ? 'corrected by your dated field measurement'
+              : mapped.calibration === 'field_measurement_stale'
+                ? 'your field measurement is stale and was not applied — uncalibrated model'
+                : 'uncalibrated model (no ground moisture measurement)';
+          const rangeAr = depth !== null && range
+            ? ` جرعة اليوم المحسوبة ${fmtDisplayNum(depth)} مم، ومجال حساسية معلن ${fmtDisplayNum(range.low)}–${fmtDisplayNum(range.high)} مم (مش فترة ثقة).`
+            : depth !== null
+              ? ` جرعة اليوم المحسوبة ${fmtDisplayNum(depth)} مم من غير مجال معلن.`
+              : ' جرعة الري غير متاحة من المحرك دلوقتي.';
+          const rangeEn = depth !== null && range
+            ? ` Computed dose today ${fmtDisplayNum(depth)} mm, declared sensitivity range ${fmtDisplayNum(range.low)}–${fmtDisplayNum(range.high)} mm (not a confidence interval).`
+            : depth !== null
+              ? ` Computed dose today ${fmtDisplayNum(depth)} mm with no declared range.`
+              : ' Irrigation dose is unavailable from the engine right now.';
           return {
             name: toolName, labelAr, labelEn, status: 'success', input: a,
             output: {
-              provenance: t.provenance || t.source || 'python_engine',
-              observationDate: t.observationDate || t.currentDate || null,
-              canopyTempAnomalyC: num(t.canopyTempAnomalyC),
-              isFlashDroughtAlert: typeof t.isFlashDroughtAlert === 'boolean' ? t.isFlashDroughtAlert : null,
-              rootZoneMoistureMm: num(t.rootZoneMoistureMm),
-              prescribedIrrigationMmToday: num(t.prescribedIrrigationMm),
-              irrigationDepthDegraded:
-                num(t.prescribedIrrigationMm) !== null && t.prescribedIrrigationMm > 100,
-              evaporativeStressIndex: num(t.currentESI),
-              currentNDVI: num(t.currentNDVI),
+              provenance: 'python_engine',
+              observationDate: mapped.telemetry.currentDate || null,
+              rootZoneMoistureMm: num(mapped.telemetry.rootZoneMoistureMm),
+              prescribedIrrigationMmToday: depth,
+              irrigationDepthRangeLowMm: range ? range.low : null,
+              irrigationDepthRangeHighMm: range ? range.high : null,
+              irrigationCalibration: mapped.calibration,
+              measurementAgeDays: mapped.measurementAgeDays,
+              splitRemainderMm: mapped.splitRemainderMm,
+              saturationWarning: mapped.saturationWarning,
+              irrigationDepthDegraded: mapped.depthWarning,
+              evaporativeStressIndex: num(mapped.telemetry.currentESI),
+              esiUnavailableReason: mapped.esiUnavailable,
+              currentNDVI: mapped.ndvi ? mapped.ndvi.value : null,
+              ndviBasis: mapped.ndvi ? mapped.ndvi.basis : null,
+              ndviCoveragePercent: mapped.ndvi ? mapped.ndvi.coveragePct : null,
+              ndviAgeDays: mapped.ndvi ? mapped.ndvi.ageDays : null,
             },
             summaryAr:
-              num(t.prescribedIrrigationMm) !== null && t.prescribedIrrigationMm > 100
-                ? 'وصلت بيانات الحقل من محرك Python؛ عمق الري تقدير متدهور (أكبر من 100 مم، غالبًا اختلاف بين النماذج) — اتأكد من رطوبة الأرض قبل الري، وأي قيمة غائبة تعني غير متاح.'
-                : 'وصلت بيانات الحقل من محرك Python؛ تُعرض القيم مع مصدرها وتاريخها كما رجعت، وأي قيمة غائبة تعني غير متاح.',
+              (mapped.depthWarning
+                ? 'وصلت بيانات الحقل من محرك Python؛ عمق الري تقدير متدهور (أكبر من 100 مم، غالبًا اختلاف بين النماذج) — اتأكد من رطوبة الأرض قبل الري.'
+                : 'وصلت بيانات الحقل من محرك Python.') +
+              rangeAr + ` المعايرة: ${calibAr}. أي قيمة غائبة تعني غير متاح.`,
             summaryEn:
-              num(t.prescribedIrrigationMm) !== null && t.prescribedIrrigationMm > 100
-                ? 'Telemetry returned by the Python engine; the irrigation depth is a degraded estimate (>100 mm, likely cross-model disagreement) — check soil moisture before irrigating. Missing values mean unavailable.'
-                : 'Telemetry returned by the Python engine; values are shown with their source/date, missing values mean unavailable.',
+              (mapped.depthWarning
+                ? 'Field data returned by the Python engine; the irrigation depth is a degraded estimate (>100 mm, likely cross-model disagreement) — check soil moisture before irrigating.'
+                : 'Field data returned by the Python engine.') +
+              rangeEn + ` Calibration: ${calibEn}. Missing values mean unavailable.`,
           };
         } catch (err) {
           return toolError(toolName, a, labelAr, labelEn, err);

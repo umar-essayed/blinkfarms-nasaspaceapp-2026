@@ -37,54 +37,7 @@ const ALLOWED_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 // Process-local cache; entries expire per-source (declared in TILE_SOURCES),
 // bounded by entry count and total bytes, LRU-evicted (lib/tileCache).
 const cache = new TileCache();
-const MAX_CACHE_ENTRIES = 600;
-// 600 entries × 2 MB cap would be 1.2 GB worst-case; bytes are the real bound.
-const MAX_CACHE_BYTES = 64 * 1024 * 1024;
 const isMissRateLimited = createRateLimiter(300);
-const ALLOWED_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-
-interface CachedTile {
-  body: ArrayBuffer;
-  contentType: string;
-  expiresAt: number;
-}
-
-// Process-local cache; entries expire per-source (declared in TILE_SOURCES).
-const cache = new Map<string, CachedTile>();
-let cacheBytes = 0;
-
-function cacheDelete(key: string): void {
-  const hit = cache.get(key);
-  if (hit) cacheBytes -= hit.body.byteLength;
-  cache.delete(key);
-}
-
-function cacheGet(key: string): CachedTile | null {
-  const hit = cache.get(key);
-  if (!hit) return null;
-  if (hit.expiresAt <= Date.now()) {
-    cacheDelete(key);
-    return null;
-  }
-  // Refresh recency for the bounded eviction below.
-  cache.delete(key);
-  cache.set(key, hit);
-  return hit;
-}
-
-function cacheSet(key: string, tile: CachedTile): void {
-  cacheDelete(key);
-  while (
-    cache.size >= MAX_CACHE_ENTRIES ||
-    (cache.size > 0 && cacheBytes + tile.body.byteLength > MAX_CACHE_BYTES)
-  ) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cacheDelete(oldest);
-  }
-  cache.set(key, tile);
-  cacheBytes += tile.body.byteLength;
-}
 
 function tileResponse(
   body: ArrayBuffer,

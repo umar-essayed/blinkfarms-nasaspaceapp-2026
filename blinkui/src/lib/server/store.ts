@@ -3,7 +3,6 @@
 import { createHash } from 'crypto';
 import { getDb, isUniqueViolation, type Db, type Row } from './db';
 import { newId, nowIso, rowToUser, type AuthUser } from './auth';
-import { calculatePolygonAreaFeddan, type LatLon } from '../fieldPresets';
 import {
   MAX_STORED_MEASUREMENTS,
   validateFieldMeasurement,
@@ -17,7 +16,7 @@ import {
 // --- idempotent creation -----------------------------------------------------
 // A client-generated Idempotency-Key makes double-submit / network retry
 // return the row the first attempt created instead of a duplicate. Claims
-// live in the database (migration 2), owner-scoped by PRIMARY KEY
+// live in the database (migration 3; v4 heal, see db.ts), owner-scoped by PRIMARY KEY
 // (owner_id, scope, key_hash): the same key under another account or another
 // scope is a different claim and can never collide or leak. Claims expire
 // after 24 h — long enough for any retry storm, short enough that a key is
@@ -207,19 +206,6 @@ export function parseFieldInput(body: Record<string, unknown> | null, partial: b
       return { ok: false, error: 'invalid_field_measurements' };
     }
   }
-  if (Array.isArray(out.polygon)) {
-    const valid = out.polygon.length <= 500 && out.polygon.every(
-      (pt) => Array.isArray(pt) && pt.length >= 2 &&
-        Number.isFinite(pt[0]) && Math.abs(pt[0]) <= 90 &&
-        Number.isFinite(pt[1]) && Math.abs(pt[1]) <= 180);
-    if (!valid) return { ok: false, error: 'invalid_polygon' };
-    // Area is derived from the boundary, never trusted from the client:
-    // a polygon with a lying areaFeddan (r8 E2E: 9999 feddan stored for a
-    // ~5 feddan ring) would poison every per-feddan number downstream.
-    if (out.polygon.length >= 3) {
-      const computed = calculatePolygonAreaFeddan(out.polygon as LatLon[]);
-      if (!(computed > 0)) return { ok: false, error: 'invalid_polygon' };
-      out.areaFeddan = Number(computed.toFixed(2));
   if (out.polygon !== undefined && out.polygon !== null) {
     if (!Array.isArray(out.polygon) || out.polygon.length > 500) {
       return { ok: false, error: 'invalid_polygon' };

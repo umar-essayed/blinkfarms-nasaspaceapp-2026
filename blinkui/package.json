@@ -22,7 +22,8 @@
     "test:fields": "tsc src/lib/fieldSync.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --strict && node --test tests/field-sync.test.mjs",
     "test:e2e-fields-r11": "node scripts/e2e-fields-r11.mjs",
     "test:safety": "tsc src/lib/decisionCache.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/idempotency-proxy.test.mjs",
-    "test:e2e-idempotency": "node scripts/e2e-idempotency-proxy.mjs"
+    "test:e2e-idempotency": "node scripts/e2e-idempotency-proxy.mjs",
+    "test:user-economics": "tsc src/lib/userEconomics.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/user-economics.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
