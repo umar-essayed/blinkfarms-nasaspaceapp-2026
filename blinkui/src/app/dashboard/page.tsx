@@ -55,6 +55,7 @@ import {
   type FieldMeasurement,
 } from '@/lib/fieldMeasurement';
 import FieldMeasurementEntry from '@/components/FieldMeasurementEntry';
+import { ScoutingPinsPanel, useScoutingPins } from '@/components/ScoutingPins';
 import { SETTINGS_EVENT, syncAccountSettings } from '@/lib/settingsClient';
 import {
   accountPolygon,
@@ -140,6 +141,11 @@ export default function BlinkFarmsApp() {
   // Wizard sync, boundary edits and deletes address the record by this
   // id — never by name+polygon matching.
   const [accountFieldId, setAccountFieldId] = useState<string | null>(null);
+  // Scouting pins (r14) belong to the account field only — the sample
+  // field and device-only fields have nowhere honest to save them.
+  const scout = useScoutingPins(
+    selectedPresetId === 'custom' ? accountFieldId : null
+  );
   const [accountFields, setAccountFields] = useState<AccountField[]>([]);
   const [fieldNotice, setFieldNotice] = useState<{
     text: string; kind: 'error' | 'ok';
@@ -1420,6 +1426,11 @@ export default function BlinkFarmsApp() {
                   ? undefined
                   : activePreset?.internalSubParcels
               }
+              scoutingPins={scout.pins}
+              scoutingAddMode={scout.addMode}
+              onScoutingTap={scout.handleMapTap}
+              onScoutingPinSelect={scout.select}
+              selectedScoutingPinId={scout.selectedId}
             />
 
             <div className="mx-auto w-full max-w-5xl space-y-5 px-4 pb-16 pt-5 sm:px-6">
@@ -1553,6 +1564,14 @@ export default function BlinkFarmsApp() {
                 onSave={saveFieldMeasurement}
                 onClear={clearFieldMeasurement}
               />
+
+              {selectedPresetId === 'custom' && accountFieldId && (
+                <ScoutingPinsPanel
+                  lang={lang}
+                  fieldId={accountFieldId}
+                  scout={scout}
+                />
+              )}
 
               {selectedPresetId === 'custom' && !customCrop.cropId && telemetryStatus === 'ready' && (
                 <p className="text-xs font-bold text-[#576855]">

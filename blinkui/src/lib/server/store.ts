@@ -47,7 +47,9 @@ function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
 }
 
-async function idempotentCreate<T>(args: {
+/** Exported for scoutingStore.ts (r14): one claim mechanism for every
+ *  owner-scoped creation, never a second copy that can drift. */
+export async function idempotentCreate<T>(args: {
   ownerId: string;
   scope: string;
   key: string;

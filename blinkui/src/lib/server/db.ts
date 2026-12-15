@@ -333,6 +333,56 @@ const MIGRATIONS: Array<{ version: number; name: string; statements: (kind: DbKi
       'CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id)',
     ],
   },
+  {
+    // Scouting pins (r14): the farmer's dated observations inside their
+    // own field, with one optional photo each. owner_id is denormalised
+    // on both tables (same discipline as chat_messages) so every read
+    // filters on it and a guessed id can never cross accounts. The photo
+    // bytes live in the database as base64 TEXT: one portable schema for
+    // SQLite and Neon, no filesystem path to traverse, no external bucket
+    // to configure — at the cost of ~33% size, bounded by the 1.5 MB cap
+    // and client-side downscaling (see lib/scoutingPins.ts). Deleting a
+    // field or account cascades its pins and photos away with it.
+    version: 6,
+    name: 'scouting_pins',
+    statements: (kind) => [
+      createTableSql(
+        kind,
+        'scouting_pins',
+        [
+          { name: 'id', type: 'text', constraints: 'PRIMARY KEY' },
+          { name: 'owner_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'field_id', type: 'text', constraints: 'NOT NULL' },
+          { name: 'latitude', type: 'real', constraints: 'NOT NULL' },
+          { name: 'longitude', type: 'real', constraints: 'NOT NULL' },
+          { name: 'note', type: 'text', constraints: "NOT NULL DEFAULT ''" },
+          { name: 'observed_at', type: 'text', constraints: 'NOT NULL' },
+          { name: 'created_at', type: 'text', constraints: 'NOT NULL' },
+          { name: 'updated_at', type: 'text', constraints: 'NOT NULL' },
+        ],
+        [
+          'FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE',
+          'FOREIGN KEY (field_id) REFERENCES fields(id) ON DELETE CASCADE',
+        ]
+      ),
+      'CREATE INDEX IF NOT EXISTS idx_scouting_pins_field ON scouting_pins(field_id, owner_id, observed_at)',
+      createTableSql(
+        kind,
+        'scouting_pin_photos',
+        [
+          { name: 'pin_id', type: 'text', constraints: 'PRIMARY KEY' },
+          { name: 'owner_id', type: 'text', constraints: 'NOT NULL' },
+          // Sniffed server-side from magic bytes, never the declared type.
+          { name: 'mime', type: 'text', constraints: 'NOT NULL' },
+          { name: 'byte_size', type: 'int', constraints: 'NOT NULL' },
+          { name: 'data_b64', type: 'text', constraints: 'NOT NULL' },
+          { name: 'created_at', type: 'text', constraints: 'NOT NULL' },
+          { name: 'updated_at', type: 'text', constraints: 'NOT NULL' },
+        ],
+        ['FOREIGN KEY (pin_id) REFERENCES scouting_pins(id) ON DELETE CASCADE']
+      ),
+    ],
+  },
 ];
 
 async function runMigrations(db: Db): Promise<void> {
