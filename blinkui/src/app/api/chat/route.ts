@@ -3,8 +3,9 @@ import { buildSystemPrompt } from '@/lib/ai/systemPromptBuilder';
 import { AGENT_TOOL_DEFINITIONS, executeAgentTool, ToolInvocationResult } from '@/lib/ai/agentTools';
 import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
 import {
-  appendMessage, appendUserTurnIdempotent, createConversation,
-  createConversationIdempotent, getConversation, getField,
+  appendAssistantTurnIdempotent, appendMessage, appendUserTurnIdempotent,
+  createConversation, createConversationIdempotent, getAssistantTurnReplay,
+  getConversation, getField,
 } from '@/lib/server/store';
 import { createSlidingWindowLimiter, parseIdempotencyKey } from '@/lib/server/proxyGuards';
 import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
@@ -193,6 +194,12 @@ export async function POST(request: Request) {
     // the conversation survives even when the model is unavailable. A
     // conversationId owned by someone else is a 404, never a leak or a fork.
     let conversationId: string | null = null;
+    // Turn key (r12/r13): minted per send attempt, reused verbatim on
+    // retry. It claims BOTH halves of the turn, so a response lost in the
+    // network stores exactly one question and one reply, and the retry
+    // returns that stored reply instead of recomputing a second one.
+    const rawTurnKey = request.headers.get('x-chat-turn-key') || '';
+    const turnKey = /^[A-Za-z0-9_-]{8,128}$/.test(rawTurnKey) ? rawTurnKey : '';
     if (session) {
       const requestedId = typeof body.conversationId === 'string' ? body.conversationId : null;
       if (requestedId) {
@@ -215,10 +222,8 @@ export async function POST(request: Request) {
         };
         // Idempotency-Key (client mints one per local session's first turn
         // and reuses it on retry): a retried first turn replays the same
-        // conversation instead of forking a duplicate. This dedupes the
-        // conversation creation only — the turn itself is not replayed, so
-        // a retry after a lost response can still append the user message
-        // twice (declared in docs/ARCHITECTURE.md).
+        // conversation instead of forking a duplicate. The turn itself is
+        // claimed by the x-chat-turn-key below (question + reply, r13).
         const idem = parseIdempotencyKey(request);
         if (!idem.ok) {
           return NextResponse.json(
@@ -249,16 +254,28 @@ export async function POST(request: Request) {
         }
       }
       if (conversationId) {
-        // Turn key (r12): minted per send attempt, reused on retry, so a
-        // lost response cannot store the question twice. The reply itself
-        // is recomputed on retry (declared limit: no stored response).
-        const turnKey = request.headers.get('x-chat-turn-key') || '';
-        if (/^[A-Za-z0-9_-]{8,128}$/.test(turnKey)) {
+        if (turnKey) {
           const outcome = await appendUserTurnIdempotent(
             session.user.id, conversationId, message, turnKey);
           if (outcome === 'conflict') {
             return NextResponse.json(
               { success: false, error: 'idempotency_conflict' }, { status: 409 });
+          }
+          // First attempt already completed and its response was lost:
+          // return the stored reply verbatim — no recompute, no second
+          // stored reply (r13). Tool badges/memory harvests from the lost
+          // response are not replayed; the reply text is the turn.
+          const replay = await getAssistantTurnReplay(
+            session.user.id, conversationId, turnKey);
+          if (replay?.outcome === 'conflict') {
+            return NextResponse.json(
+              { success: false, error: 'idempotency_conflict' }, { status: 409 });
+          }
+          if (replay?.outcome === 'replayed') {
+            return NextResponse.json({
+              success: true, reply: replay.content, conversationId,
+              invokedTools: [], idempotentReplay: true,
+            });
           }
         } else {
           await appendMessage(session.user.id, conversationId, 'user', message);
@@ -313,7 +330,20 @@ export async function POST(request: Request) {
       { message, lang, context, centralMemory, history: body.history }
     );
     if (session && conversationId && typeof (responseBody as any)?.reply === 'string') {
-      await appendMessage(session.user.id, conversationId, 'assistant', (responseBody as any).reply).catch(() => undefined);
+      if (turnKey) {
+        // Claim the reply under the same turn key (r13). A concurrent
+        // retry that lost the race gets the winner's stored text back, so
+        // every client shows exactly the one reply the thread holds.
+        const stored = await appendAssistantTurnIdempotent(
+          session.user.id, conversationId, (responseBody as any).reply, turnKey)
+          .catch(() => null);
+        if (stored && (stored.outcome === 'created' || stored.outcome === 'replayed')) {
+          (responseBody as any).reply = stored.content;
+          if (stored.outcome === 'replayed') (responseBody as any).idempotentReplay = true;
+        }
+      } else {
+        await appendMessage(session.user.id, conversationId, 'assistant', (responseBody as any).reply).catch(() => undefined);
+      }
     }
     const clientBody: any = { ...responseBody, conversationId };
     if (Array.isArray(clientBody.invokedTools)) {

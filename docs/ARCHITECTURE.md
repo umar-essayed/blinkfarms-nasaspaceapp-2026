@@ -131,10 +131,16 @@ first message) — and reuses it on double-click/retry.
 - No header = legacy behaviour (each call creates), declared. Malformed
   header = `400 invalid_idempotency_key`, never silently ignored.
 - Chat scope is `chat.conversation.create`, separate from
-  `conversation.create`. It dedupes conversation creation only: the turn
-  itself is **not** replayed, so a retry after a lost response can still
-  append the user message twice. Turn-level replay (stored response) is a
-  known remaining gap, not claimed solved.
+  `conversation.create`. It dedupes conversation creation; the turn itself
+  is claimed by the client's `x-chat-turn-key` in two scopes —
+  `chat.turn.user` (question, payload pins conversation + text) and
+  `chat.turn.assistant` (reply, payload pins the conversation only, so a
+  recomputed text can never conflict). A retry after a lost response
+  therefore stores exactly one question and one reply, and returns the
+  stored reply verbatim instead of recomputing (r13; proof:
+  `blinkui/scripts/e2e-chat-lost-response.mjs`). Tool badges and memory
+  harvests from the lost response are not replayed — the reply text is
+  the turn. Without a turn key, chat appends legacy-style, declared.
 - Account registration needs no key: the unique email already makes a
   double-submit fail safe. The engine audit endpoint's idempotency cache
   stays in-process (below) — a replay landing on another engine instance

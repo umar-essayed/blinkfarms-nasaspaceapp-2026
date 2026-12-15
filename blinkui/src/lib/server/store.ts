@@ -551,9 +551,11 @@ export async function appendMessage(ownerId: string, conversationId: string,
 }
 /**
  * Append a user turn once per client turn key (r12): a retry after a lost
- * response reuses the key, so the question is stored once even though the
- * reply is recomputed. Same key + different text/conversation = conflict
- * (caller mints a fresh key). Without a key, plain appendMessage.
+ * response reuses the key, so the question is stored once; the assistant
+ * half is claimed the same way (appendAssistantTurnIdempotent, r13), so
+ * the whole turn — question and reply — exists exactly once. Same key +
+ * different text/conversation = conflict (caller mints a fresh key).
+ * Without a key, plain appendMessage.
  */
 export async function appendUserTurnIdempotent(
   ownerId: string, conversationId: string, content: string, key: string
@@ -587,6 +589,85 @@ export async function appendUserTurnIdempotent(
     },
   });
   return result.outcome === 'field_not_found' ? 'not_owned' : result.outcome;
+}
+/**
+ * Assistant half of a turn (r13): the reply is stored once per client turn
+ * key, in its own scope, so a retry after a lost response can never store
+ * a second reply. The payload pins only the conversation — a recomputed
+ * reply may legitimately differ (live data moved), so content is NOT part
+ * of the claim; on replay the STORED content wins and is returned, keeping
+ * what the user sees identical to what the thread holds. Same key under a
+ * different conversation = conflict. Without a key, plain appendMessage.
+ */
+export async function appendAssistantTurnIdempotent(
+  ownerId: string, conversationId: string, content: string, key: string
+): Promise<
+  | { outcome: 'created' | 'replayed'; content: string }
+  | { outcome: 'conflict' | 'gone' | 'not_owned' }
+> {
+  const db = await getDb();
+  const owned = await db.query(
+    'SELECT id FROM chat_conversations WHERE id = $1 AND owner_id = $2',
+    [conversationId, ownerId]);
+  if (!owned.length) return { outcome: 'not_owned' };
+  const result = await idempotentCreate<{ id: string; content: string }>({
+    ownerId,
+    scope: 'chat.turn.assistant',
+    key,
+    payload: { conversationId },
+    insert: async (query) => {
+      const id = newId();
+      const now = nowIso();
+      const stored = content.slice(0, 20000);
+      await query(
+        `INSERT INTO chat_messages (id, conversation_id, owner_id, role, content, created_at)
+         VALUES ($1, $2, $3, 'assistant', $4, $5)`,
+        [id, conversationId, ownerId, stored, now]);
+      await query(
+        'UPDATE chat_conversations SET updated_at = $1 WHERE id = $2 AND owner_id = $3',
+        [now, conversationId, ownerId]);
+      return { id, value: { id, content: stored } };
+    },
+    load: async (id) => {
+      const rows = await db.query(
+        `SELECT id, content FROM chat_messages
+         WHERE id = $1 AND owner_id = $2 AND conversation_id = $3 AND role = 'assistant'`,
+        [id, ownerId, conversationId]);
+      return rows.length ? { id, content: String(rows[0].content) } : null;
+    },
+  });
+  if (result.outcome === 'created' || result.outcome === 'replayed') {
+    return { outcome: result.outcome, content: result.value.content };
+  }
+  return { outcome: result.outcome === 'field_not_found' ? 'not_owned' : result.outcome };
+}
+/**
+ * Stored reply for a turn key, if the first attempt already completed:
+ * the chat route returns it verbatim instead of recomputing (and never
+ * appends a second reply). 'conflict' = the key belongs to another
+ * conversation. Expired/absent claim = null (compute normally).
+ */
+export async function getAssistantTurnReplay(
+  ownerId: string, conversationId: string, key: string
+): Promise<{ outcome: 'replayed'; content: string } | { outcome: 'conflict' } | null> {
+  const db = await getDb();
+  const scope = 'chat.turn.assistant';
+  const rows = await db.query(
+    `SELECT request_hash, resource_id, expires_at FROM idempotency_keys
+     WHERE owner_id = $1 AND scope = $2 AND key_hash = $3`,
+    [ownerId, scope, sha256Hex(`${scope}:${key}`)]);
+  if (!rows[0]) return null;
+  if (new Date(String(rows[0].expires_at)).getTime() <= Date.now()) return null;
+  if (String(rows[0].request_hash) !== sha256Hex(canonicalJson({ conversationId }))) {
+    return { outcome: 'conflict' };
+  }
+  const msgs = await db.query(
+    `SELECT content FROM chat_messages
+     WHERE id = $1 AND owner_id = $2 AND conversation_id = $3 AND role = 'assistant'`,
+    [String(rows[0].resource_id), ownerId, conversationId]);
+  return msgs.length
+    ? { outcome: 'replayed', content: String(msgs[0].content) }
+    : null;
 }
 /** Rename only the owner's own conversation; foreign id is a no-op false. */
 export async function renameConversation(
