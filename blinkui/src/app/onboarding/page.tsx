@@ -20,6 +20,7 @@ import {
 } from '@/lib/flow';
 import { PageLoading, useAppGate } from '@/components/AppNav';
 import { accountApi } from '@/lib/accountClient';
+import { updateSetting } from '@/lib/settingsClient';
 import {
   CheckIcon,
   CompassIcon,
@@ -73,7 +74,10 @@ export default function OnboardingPage() {
 
   if (!ready || !state) return <PageLoading lang={lang} />;
 
-  const persist = (next: OnboardingState) => setState(writeOnboarding(next));
+  const persist = (next: OnboardingState) => {
+    setState(writeOnboarding(next));
+    if (next.goal && next.goal !== state.goal) updateSetting({ goal: next.goal });
+  };
   const step = state.step;
   const isLast = step === ONBOARDING_STEP_COUNT - 1;
   const hasField = readCustomField().kind === 'ok';

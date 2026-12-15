@@ -11,6 +11,13 @@ import {
   type BoundaryProvenance,
   type LatLon,
 } from '@/lib/fieldPresets';
+import {
+  areaInputValue,
+  areaUnitLabel,
+  convertAreaToFeddan,
+  formatAreaValue,
+} from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 
 export interface WizardAnswers {
   cropCategory: string;
@@ -79,6 +86,7 @@ export default function AgronomicWizard({
   initialAreaFeddan,
 }: AgronomicWizardProps) {
   const ar = lang === 'ar';
+  const areaUnit = useAreaUnit();
   const [currentStep, setCurrentStep] = useState(1);
 
   // Nothing is pre-answered: a default the user never chose would silently
@@ -97,17 +105,32 @@ export default function AgronomicWizard({
     [boundary],
   );
 
-  const [areaInput, setAreaInput] = useState<string>(() => {
-    const initial = initialAnswers?.areaFeddan ?? initialAreaFeddan ?? polygonAreaFeddan;
-    return initial && Number.isFinite(initial) && initial > 0 ? String(Number(initial.toFixed(2))) : '';
-  });
+  const initialAreaFeddanValue =
+    initialAnswers?.areaFeddan ?? initialAreaFeddan ?? polygonAreaFeddan;
+  const [areaInput, setAreaInput] = useState<string>('');
+  const areaTouchedRef = React.useRef(false);
+  // Seed in the display unit (hook reads the device copy on mount, so
+  // the unit can change right after first render); re-seed while the
+  // user has not typed. An untouched seed submits the exact original
+  // feddan, no round-trip drift.
+  React.useEffect(() => {
+    if (!areaTouchedRef.current) {
+      setAreaInput(areaInputValue(initialAreaFeddanValue, areaUnit));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [areaUnit]);
+  const areaSeed = areaInputValue(initialAreaFeddanValue, areaUnit);
   const [areaMismatchAcknowledged, setAreaMismatchAcknowledged] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<SubmitState>('idle');
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const coordsValid = lat !== undefined && lon !== undefined && isValidCoordinate(lat, lon);
-  const parsedArea = areaInput.trim() === '' ? NaN : Number(areaInput);
+  const parsedAreaInput = areaInput.trim() === '' ? NaN : Number(areaInput);
+  const parsedArea =
+    areaInput === areaSeed && initialAreaFeddanValue
+      ? initialAreaFeddanValue
+      : (convertAreaToFeddan(parsedAreaInput, areaUnit) ?? NaN);
   const areaValidation = validateAreaFeddan(parsedArea);
   const areaMismatchRatio =
     polygonAreaFeddan && areaValidation.valid
@@ -309,8 +332,8 @@ export default function AgronomicWizard({
             <span className="inline-flex items-center gap-1 font-semibold">
               <LayersIcon className="w-3.5 h-3.5 shrink-0" size={14} />
               <span className="inline-flex items-baseline gap-1">
-                <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>
-                <span>{ar ? 'فدان' : 'feddan'}</span>
+                <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{formatAreaValue(polygonAreaFeddan, areaUnit)}</span>
+                <span>{areaUnitLabel(areaUnit, ar)}</span>
               </span>
             </span>
           )}
@@ -486,7 +509,7 @@ export default function AgronomicWizard({
 
           <div className="rounded-[24px] border border-[#384536]/10 bg-white/80 p-5 shadow-[0_8px_30px_rgba(56,69,54,0.06)] backdrop-blur">
             <label htmlFor="wizard-area" className="mb-1.5 block text-xs font-bold text-[#576855]">
-              {ar ? 'فدان *' : 'Feddan *'}
+              {areaUnitLabel(areaUnit, ar)} *
             </label>
             <input
               id="wizard-area"
@@ -496,6 +519,7 @@ export default function AgronomicWizard({
               min="0.01"
               value={areaInput}
               onChange={(e) => {
+                areaTouchedRef.current = true;
                 setAreaInput(e.target.value);
                 setAreaMismatchAcknowledged(false);
               }}
@@ -508,14 +532,15 @@ export default function AgronomicWizard({
                 <p className="text-xs leading-relaxed text-[#576855]">
                   {ar ? 'المضلع: ' : 'Polygon: '}
                   <span className="inline-flex items-baseline gap-1">
-                    <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>
-                    <span>{ar ? 'فدان' : 'feddan'}</span>
+                    <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{formatAreaValue(polygonAreaFeddan, areaUnit)}</span>
+                    <span>{areaUnitLabel(areaUnit, ar)}</span>
                   </span>
                 </p>
                 <button
                   type="button"
                   onClick={() => {
-                    setAreaInput(String(Number(polygonAreaFeddan.toFixed(2))));
+                    areaTouchedRef.current = true;
+                    setAreaInput(areaInputValue(polygonAreaFeddan, areaUnit));
                     setAreaMismatchAcknowledged(false);
                   }}
                   className="min-h-11 rounded-full bg-[#EFDFC8]/70 px-4 text-xs font-bold text-[#384536] transition active:scale-95"
@@ -533,10 +558,10 @@ export default function AgronomicWizard({
                     <span>
                       {ar ? 'المكتوبة (' : 'Entered ('}
                       <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">
-                        {areaValidation.valid ? areaValidation.areaFeddan : '—'}
+                        {areaValidation.valid ? formatAreaValue(areaValidation.areaFeddan, areaUnit) : '—'}
                       </span>
                       {ar ? ') مقصودة، مش المضلع (' : ') intended, not polygon ('}
-                      <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{polygonAreaFeddan.toFixed(2)}</span>
+                      <span dir="ltr" className="tabular-nums [unicode-bidi:isolate]">{formatAreaValue(polygonAreaFeddan, areaUnit)}</span>
                       {').'}
                     </span>
                   </label>

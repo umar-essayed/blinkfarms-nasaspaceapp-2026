@@ -9,6 +9,7 @@
 import { getDb, type Row } from './db';
 import { hashPassword, nowIso, verifyPassword } from './auth';
 import { listFields } from './store';
+import { getSettings } from './settingsStore';
 
 const count = (rows: Row[]) => Number(rows[0]?.n || 0);
 const parseJson = (v: unknown) => {
@@ -206,6 +207,7 @@ export async function deleteAccount(
     await tx.query('DELETE FROM chat_conversations WHERE owner_id = $1', [ownerId]);
     await tx.query('DELETE FROM rotation_plans WHERE owner_id = $1', [ownerId]);
     await tx.query('DELETE FROM fields WHERE owner_id = $1', [ownerId]);
+    await tx.query('DELETE FROM user_settings WHERE owner_id = $1', [ownerId]);
     await tx.query('DELETE FROM sessions WHERE user_id = $1', [ownerId]);
     await tx.query('DELETE FROM users WHERE id = $1', [ownerId]);
   });
@@ -241,6 +243,7 @@ export async function exportAccountData(ownerId: string) {
   if (!userRows.length) return null;
   const u = userRows[0];
   const fields = await listFields(ownerId);
+  const settings = await getSettings(ownerId);
   const planRows = await db.query(
     `SELECT id, field_id, title, strategy, plan_json, created_at, updated_at
      FROM rotation_plans WHERE owner_id = $1 ORDER BY updated_at DESC`,
@@ -285,6 +288,7 @@ export async function exportAccountData(ownerId: string) {
       createdAt: String(u.created_at),
       updatedAt: String(u.updated_at),
     },
+    settings,
     fields,
     rotationPlans: planRows.map((r) => ({
       id: String(r.id),
@@ -306,6 +310,6 @@ export async function exportAccountData(ownerId: string) {
     messagesExported: msgRows.length,
     messagesTotal: totalMessages,
     messagesTruncated: totalMessages > msgRows.length,
-    note: 'Device-only data (language, area unit, local notes, drawn field copy) is not on the server and is not in this file.',
+    note: 'Account settings (language, area unit, read-aloud, goal) are included above. Device-only data (local notes, drawn field copy) is not on the server and is not in this file.',
   };
 }

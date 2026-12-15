@@ -10,6 +10,7 @@ import {
   requireSession,
 } from '@/lib/server/auth';
 import { listFields } from '@/lib/server/store';
+import { getSettings } from '@/lib/server/settingsStore';
 import {
   conversationCountsByField,
   deleteAccount,
@@ -26,16 +27,18 @@ export async function GET(request: Request) {
   const guard = await requireSession(request, false);
   if (!guard.ok) return guard.response;
   const { user } = guard.session;
-  const [usage, fields, convCounts, passwordSet] = await Promise.all([
+  const [usage, fields, convCounts, passwordSet, settings] = await Promise.all([
     getUsage(user.id),
     listFields(user.id),
     conversationCountsByField(user.id),
     hasPassword(user.id),
+    getSettings(user.id),
   ]);
   return NextResponse.json({
     success: true,
     user: { ...publicUser(user), createdAt: user.createdAt, hasPassword: passwordSet },
     usage,
+    settings,
     fields: fields.map((f) => ({ ...f, conversationCount: convCounts[f.id] || 0 })),
   });
 }

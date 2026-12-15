@@ -52,11 +52,11 @@ import {
   areaUnitLabel,
   formatAreaValue,
   readAreaUnit,
-  writeAreaUnit,
   type AreaUnit,
 } from '@/lib/units';
+import { SETTINGS_EVENT, updateSetting } from '@/lib/settingsClient';
 import { calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
-import { readTtsAutoplay, writeTtsAutoplay } from '@/lib/voice';
+import { readTtsAutoplay } from '@/lib/voice';
 import {
   CheckIcon,
   DownloadIcon,
@@ -213,6 +213,10 @@ export default function ProfilePage() {
     if (!ready) return;
     refreshLocal();
     void loadProfile();
+    // Account sync may land after first paint: reflect restored values.
+    const onSettings = () => refreshLocal();
+    window.addEventListener(SETTINGS_EVENT, onSettings);
+    return () => window.removeEventListener(SETTINGS_EVENT, onSettings);
   }, [ready, refreshLocal, loadProfile]);
 
   // Permissions: query only, never request. Unsupported names (Safari
@@ -871,7 +875,7 @@ export default function ProfilePage() {
                         key={u}
                         type="button"
                         aria-pressed={unit === u}
-                        onClick={() => setUnit(writeAreaUnit(u))}
+                        onClick={() => { setUnit(u); updateSetting({ areaUnit: u }); }}
                         className={`inline-flex items-center min-h-[44px] px-3 rounded-xl transition-all ${unit === u ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
                       >
                         {areaUnitLabel(u, ar)}
@@ -889,7 +893,7 @@ export default function ProfilePage() {
                           type="button"
                           role="radio"
                           aria-checked={onboarding.goal === g}
-                          onClick={() => setOnboarding(writeOnboarding({ ...onboarding, goal: g }))}
+                          onClick={() => { setOnboarding(writeOnboarding({ ...onboarding, goal: g })); updateSetting({ goal: g }); }}
                           className={`inline-flex items-center min-h-[44px] px-3 rounded-xl transition-all ${onboarding.goal === g ? 'bg-[#384536] text-[#FAF7F2] shadow-sm font-extrabold' : 'text-[#576855] hover:text-[#243023]'}`}
                         >
                           {ar ? GOAL_LABELS[g][0] : GOAL_LABELS[g][1]}
@@ -907,7 +911,7 @@ export default function ProfilePage() {
                     type="button"
                     role="switch"
                     aria-checked={ttsAutoplay}
-                    onClick={() => { const next = !ttsAutoplay; writeTtsAutoplay(window.localStorage, next); setTtsAutoplay(next); }}
+                    onClick={() => { const next = !ttsAutoplay; setTtsAutoplay(next); updateSetting({ ttsAutoplay: next }); }}
                     className={`min-h-[44px] px-4 rounded-2xl text-xs font-bold border shadow-sm transition-all ${ttsAutoplay ? 'bg-[#384536] text-[#FAF7F2] border-[#384536]' : 'bg-[#EDE6D9] text-[#576855] border-[#384536]/10'}`}
                   >
                     {ttsAutoplay ? (ar ? 'شغال' : 'On') : (ar ? 'مقفول' : 'Off')}
@@ -915,8 +919,8 @@ export default function ProfilePage() {
                 </div>
                 <p className="text-[11px] leading-relaxed text-[#576855]">
                   {ar
-                    ? 'اللغة والوحدة والهدف وقراءة الردود على الجهاز ده بس. الوحدة بتظهر هنا وفي «حقولي»، وقراءة الردود بصوت الجهاز.'
-                    : 'Language, unit, goal and read-aloud live on this device only. The unit shows here and in Fields; read-aloud uses the device voice.'}
+                    ? 'اللغة والوحدة والهدف وقراءة الردود محفوظة على حسابك وترجع على أي جهاز بعد الدخول. الوحدة بتظهر في كل الصفحات والشات، وقراءة الردود بصوت الجهاز.'
+                    : 'Language, unit, goal and read-aloud are saved on your account and restored on any device after sign-in. The unit applies everywhere, chat included; read-aloud uses the device voice.'}
                 </p>
               </div>
             )}

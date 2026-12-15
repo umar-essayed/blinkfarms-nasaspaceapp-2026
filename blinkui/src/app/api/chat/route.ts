@@ -5,6 +5,8 @@ import { csrfValid, getSession, originAllowed } from '@/lib/server/auth';
 import { appendMessage, createConversation, getConversation, getField } from '@/lib/server/store';
 import { runChat, sanitizeCentralMemory } from '@/lib/ai/chatOrchestrator';
 import { deriveChatTitle } from '@/lib/chatTitle';
+import { getSettings } from '@/lib/server/settingsStore';
+import { isAreaUnit } from '@/lib/units';
 
 // Server-only key. Never expose to the client. Read per request so setting
 // GROQ_API_KEY in the server environment enables Groq/Whisper without a
@@ -115,6 +117,11 @@ function sanitizeContext(raw: unknown): Record<string, any> {
   if (typeof ctx.lat === 'number' && Math.abs(ctx.lat) > 90) delete ctx.lat;
   if (typeof ctx.lon === 'number' && Math.abs(ctx.lon) > 180) delete ctx.lon;
   if (typeof src.hardpanDetected === 'boolean') ctx.hardpanDetected = src.hardpanDetected;
+  // Display area unit: enum only. The account setting (below) overrides
+  // this client copy for signed-in users — account wins, per the
+  // settings conflict rule — so chat answers in the restored unit even
+  // on a device whose local copy was wiped.
+  if (isAreaUnit(src.areaUnit)) ctx.areaUnit = src.areaUnit;
   const fm = src.fieldMemory;
   if (fm && typeof fm === 'object') {
     const cleanFm: Record<string, any> = {};
@@ -241,6 +248,11 @@ export async function POST(request: Request) {
       const ownedField = session ? await getField(session.user.id, context.fieldId) : null;
       if (!ownedField) delete context.fieldId;
     }
+    if (session) {
+      const accountSettings = await getSettings(session.user.id).catch(() => null);
+      if (accountSettings?.areaUnit) context.areaUnit = accountSettings.areaUnit;
+    }
+    if (!context.areaUnit) context.areaUnit = 'feddan';
     const centralMemory = sanitizeCentralMemory(body.centralMemory);
 
     // Groq when GROQ_API_KEY is set; deterministic rules+tools otherwise

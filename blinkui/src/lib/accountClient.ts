@@ -1,6 +1,7 @@
 // Browser client for the first-party account API (email/password + DB
 // session cookie). The session cookie is httpOnly; mutations send the
 // double-submit CSRF token from the readable blinkfarms_csrf cookie.
+import type { AccountSettings, SettingsPatch } from './settings';
 export interface AccountUser {
   id: string; email: string; name: string; role: 'farmer';
   authProvider: string; onboardingCompleted: boolean;
@@ -82,6 +83,14 @@ export const accountApi = {
     api<{ success: boolean; user?: ProfileUser; error?: string }>('/api/profile', {
       method: 'PATCH', body: JSON.stringify({ name }),
     }),
+  getSettings: () =>
+    api<{ success: boolean; settings?: AccountSettings; error?: string }>(
+      '/api/profile/settings'),
+  updateSettings: (patch: SettingsPatch) =>
+    api<{ success: boolean; settings?: AccountSettings; error?: string }>(
+      '/api/profile/settings', {
+        method: 'PATCH', body: JSON.stringify(patch),
+      }),
   changePassword: (currentPassword: string, newPassword: string) =>
     api<{ success: boolean; revokedSessions?: number; error?: string }>(
       '/api/profile/password', {

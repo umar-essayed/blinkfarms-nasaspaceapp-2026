@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { Language } from '@/lib/types';
 import { readAuthProfile, readLang, writeLang } from '@/lib/flow';
+import { syncAccountSettings, updateSetting } from '@/lib/settingsClient';
 import {
   AlertTriangleIcon,
   DropletsIcon,
@@ -31,12 +32,22 @@ export default function LandingPage() {
     document.documentElement.lang = l;
     document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
     setAuthed(Boolean(readAuthProfile()));
+    if (readAuthProfile()) {
+      void syncAccountSettings().then((resolved) => {
+        if (resolved?.lang) {
+          setLang(resolved.lang);
+          document.documentElement.lang = resolved.lang;
+          document.documentElement.dir = resolved.lang === 'ar' ? 'rtl' : 'ltr';
+        }
+      });
+    }
   }, []);
 
   const toggleLang = () => {
     const next: Language = ar ? 'en' : 'ar';
     setLang(next);
     writeLang(next);
+    updateSetting({ lang: next });
   };
 
   const sources = ar

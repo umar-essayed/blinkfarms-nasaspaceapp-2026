@@ -11,7 +11,24 @@
 // and the route injects the real executeAgentTool.
 // ==============================================================================
 
+import {
+  areaUnitLabel,
+  convertAreaFeddan,
+  convertAreaToFeddan,
+  convertPerArea,
+  formatArea,
+  formatQuantity,
+  isAreaUnit,
+  perAreaLabel,
+  type AreaUnit,
+} from '../units';
+
 export type ChatLang = 'ar' | 'en';
+
+/** Display unit from context; anything unrecognised is feddan. */
+export function contextAreaUnit(ctx: Record<string, any> | null | undefined): AreaUnit {
+  return isAreaUnit(ctx?.areaUnit) ? ctx.areaUnit : 'feddan';
+}
 
 export interface ToolResultLike {
   id?: string;
@@ -222,12 +239,12 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   totalYieldPenaltyPercent: ['إجمالي خصم العائد', 'total yield penalty'],
   salinityPenaltyPercent: ['خصم الملوحة', 'salinity penalty'],
   waterDeficitPenaltyPercent: ['خصم نقص المياه', 'water-deficit penalty'],
-  waterDemandM3Feddan: ['الاحتياج المائي التقديري (م³/فدان)', 'estimated water demand (m³/feddan)'],
+  waterDemandM3Feddan: ['الاحتياج المائي التقديري', 'estimated water demand'],
   salinityThresholdDsM: ['عتبة تحمل الملوحة (dS/m)', 'salinity threshold (dS/m)'],
   isSalinityCompatible: ['متوافق مع الملوحة المفترضة', 'compatible with assumed salinity'],
   totalWaterSavedPercent: ['توفير مياه تقديري', 'estimated water saved'],
-  totalWaterSavedM3Feddan: ['توفير مياه تقديري (م³/فدان)', 'estimated water saved (m³/feddan)'],
-  ureaBagsSavedPerFeddan: ['يوريا موفرة تقديريًا (شيكارة/فدان)', 'estimated urea saved (bags/feddan)'],
+  totalWaterSavedM3Feddan: ['توفير مياه تقديري', 'estimated water saved'],
+  ureaBagsSavedPerFeddan: ['يوريا موفرة تقديريًا', 'estimated urea saved'],
   fertilizerSavingsEgp: ['توفير سماد تقديري (جنيه)', 'estimated fertilizer savings (EGP)'],
   sixSeasonSequenceAr: ['تسلسل المواسم', 'season sequence'],
   strategyTitleAr: ['الاستراتيجية', 'strategy'],
@@ -258,34 +275,106 @@ const SKIP_KEYS = new Set(['provenance', 'status', 'reason', 'error', 'saved', '
 // Disclaimer is shown once, in the reply language (both keys exist in output).
 const DISCLAIMER_KEYS = new Set(['disclaimerAr', 'disclaimerEn']);
 
+// Per-area tool fields: source basis is in the key name. Values are
+// converted to the display unit and the label carries that unit, so a
+// hectare user never reads a per-feddan number labelled hectare (or
+// vice versa). Numerator per known key; unknown per-area keys still
+// convert by key pattern with a generic label.
+const PER_AREA_NUMERATOR: Record<string, [string, string]> = {
+  waterDemandM3Feddan: ['م³', 'm³'],
+  totalWaterSavedM3Feddan: ['م³', 'm³'],
+  ureaBagsSavedPerFeddan: ['شيكارة', 'bags'],
+  avgCostPerFeddanEgp: ['جنيه', 'EGP'],
+  expectedRevenuePerFeddanEgp: ['جنيه', 'EGP'],
+  netProfitPerFeddanEgp: ['جنيه', 'EGP'],
+};
+
+function perAreaBasis(key: string): AreaUnit | null {
+  if (/PerFeddan|M3Feddan|FeddanEgp|_feddan|EgpFeddan/.test(key)) return 'feddan';
+  if (/KgHa|M3Ha|PerHa|_ha$/.test(key)) return 'hectare';
+  return null;
+}
+
+/**
+ * Catalog yield strings carry an explicit per-feddan range
+ * («18 - 22 إردب / فدان»); scale that range (and a parenthetical
+ * per-feddan range after it) to the display unit. Ranges without an
+ * explicit area basis (e.g. number of cuts) are never scaled.
+ */
+export function convertYieldString(text: string, unit: AreaUnit, ar: boolean): string {
+  if (unit === 'feddan') return text;
+  let matched = false;
+  const scaled = text.replace(
+    /(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)([^()]*?)\/\s*فدان/g,
+    (_m, a: string, b: string, mid: string) => {
+      matched = true;
+      const lo = formatQuantity(convertPerArea(Number(a), 'feddan', unit));
+      const hi = formatQuantity(convertPerArea(Number(b), 'feddan', unit));
+      return `${lo} - ${hi}${mid}/ ${areaUnitLabel(unit, ar)}`;
+    }
+  );
+  if (!matched) return text;
+  return scaled.replace(
+    /\((\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)([^)]*)\)/g,
+    (_m, a: string, b: string, rest: string) => {
+      const lo = formatQuantity(convertPerArea(Number(a), 'feddan', unit));
+      const hi = formatQuantity(convertPerArea(Number(b), 'feddan', unit));
+      return `(${lo} - ${hi}${rest}/${areaUnitLabel(unit, ar)})`;
+    }
+  );
+}
+
 /** Format a tool result: summary first, then its actual numbers/fields + source. */
-export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
+export function formatToolResult(tool: ToolResultLike, lang: ChatLang, unit: AreaUnit = 'feddan'): string {
   const ar = lang === 'ar';
   const lines: string[] = [cleanVisible(ar ? tool.summaryAr : tool.summaryEn, lang)];
   const out = tool.output && typeof tool.output === 'object' ? tool.output : {};
   const unavailableKeys: string[] = [];
   const rows: string[] = [];
+  let prosePerFeddan = false;
+  const labelFor = (k: string): string => {
+    const base = FIELD_LABEL[k]?.[ar ? 0 : 1] || k;
+    // Yield string carries its own converted basis; no label suffix.
+    if (k === 'expectedYieldPerFeddan') return base;
+    const basis = perAreaBasis(k);
+    if (!basis) return base;
+    const numerator = PER_AREA_NUMERATOR[k];
+    return numerator
+      ? `${base} (${perAreaLabel(numerator[0], numerator[1], unit, ar)})`
+      : `${base} (${ar ? 'لكل' : 'per'} ${areaUnitLabel(unit, ar)})`;
+  };
 
   const walk = (obj: Record<string, any>, depth: number) => {
     for (const [k, v] of Object.entries(obj)) {
       if (rows.length >= 14 || SKIP_KEYS.has(k)) continue;
       if (DISCLAIMER_KEYS.has(k) && k !== (ar ? 'disclaimerAr' : 'disclaimerEn')) continue;
       if (v === null || v === undefined) {
-        if (depth === 0) unavailableKeys.push(FIELD_LABEL[k]?.[ar ? 0 : 1] || k);
+        if (depth === 0) unavailableKeys.push(labelFor(k));
         continue;
       }
       if (typeof v === 'number' && !Number.isFinite(v)) {
-        if (depth === 0) unavailableKeys.push(FIELD_LABEL[k]?.[ar ? 0 : 1] || k);
+        if (depth === 0) unavailableKeys.push(labelFor(k));
       } else if (typeof v === 'number') {
+        const basis = perAreaBasis(k);
         const shown =
           k === 'expectedYieldRatio'
             ? `${fmtDisplayNum(Math.round(v * 100))}%`
-            : `${fmtDisplayNum(v)}${/Percent$/.test(k) ? '%' : ''}`;
-        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${shown}**`);
+            : k === 'areaFeddan'
+              ? (formatArea(v, unit, ar) ?? fmtDisplayNum(v))
+              : basis
+                ? (formatQuantity(convertPerArea(v, basis, unit)) ?? fmtDisplayNum(v))
+                : `${fmtDisplayNum(v)}${/Percent$/.test(k) ? '%' : ''}`;
+        rows.push(`• ${labelFor(k)}: **${shown}**`);
       } else if (typeof v === 'boolean') {
-        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: **${v ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no'}**`);
+        rows.push(`• ${labelFor(k)}: **${v ? (ar ? 'نعم' : 'yes') : ar ? 'لا' : 'no'}**`);
       } else if (typeof v === 'string' && v.trim() && v.length <= 600) {
-        rows.push(`• ${FIELD_LABEL[k]?.[ar ? 0 : 1] || k}: ${cleanVisible(v.trim(), lang)}`);
+        if (k === 'fertilizationScheduleAr' || k === 'fertilizationScheduleEn') {
+          prosePerFeddan = true;
+        }
+        const text = k === 'expectedYieldPerFeddan'
+          ? convertYieldString(v.trim(), unit, ar)
+          : v.trim();
+        rows.push(`• ${labelFor(k)}: ${cleanVisible(text, lang)}`);
       } else if (v && typeof v === 'object' && !Array.isArray(v) && depth < 1) {
         walk(v, depth + 1);
       }
@@ -293,6 +382,20 @@ export function formatToolResult(tool: ToolResultLike, lang: ChatLang): string {
   };
   if (tool.status === 'success') walk(out, 0);
   if (rows.length) lines.push(rows.join('\n'));
+  // Catalog prose doses are written per feddan and contain percentages
+  // and counts that must NOT scale, so they stay verbatim and labelled
+  // with the exact factor instead of a blind rewrite.
+  if (prosePerFeddan && unit !== 'feddan') {
+    lines.push(
+      unit === 'hectare'
+        ? ar
+          ? 'ملحوظة وحدة: أرقام نص التسميد للفدان؛ للهكتار اضرب في 2.38. الأرقام المنظمة أعلاه بالهكتار.'
+          : 'Unit note: fertilization text amounts are per feddan; multiply by 2.38 for per hectare. Structured numbers above are per hectare.'
+        : ar
+          ? 'ملحوظة وحدة: أرقام نص التسميد للفدان؛ للمتر المربع اقسم على 4,200.83. الأرقام المنظمة أعلاه بالمتر المربع.'
+          : 'Unit note: fertilization text amounts are per feddan; divide by 4,200.83 for per m². Structured numbers above are per m².'
+    );
+  }
   if (unavailableKeys.length) {
     lines.push(ar ? `• غير متاح من الأداة: ${unavailableKeys.join('، ')}` : `• Unavailable from the tool: ${unavailableKeys.join(', ')}`);
   }
@@ -332,7 +435,7 @@ export function fieldFacts(
   add(0, 'الاسم', 'Name', str(ctx.fieldName));
   add(0, 'المساحة', 'Area',
     num(ctx.areaFeddan) !== null && ctx.areaFeddan > 0
-      ? `${fmtDisplayNum(ctx.areaFeddan)} ${ar ? 'فدان' : 'feddans'}`
+      ? formatArea(ctx.areaFeddan, contextAreaUnit(ctx), ar)
       : null);
   add(0, 'الإحداثيات', 'Coordinates',
     lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
@@ -541,8 +644,11 @@ const CONCEPTS: Array<[string, RegExp, string, string]> = [
     'رطوبة التربة (θ) يعني نسبة المياه الموجودة في التربة دلوقتي. جرعة ري صادقة محتاجة قياس رطوبة فعلي، ومن غيره الرقم غير متاح.',
     'Soil moisture (θ) is how much water the soil holds right now. An honest irrigation dose needs a real moisture measurement; without one it is unavailable.'],
   ['feddan', /فدان|feddan/i,
-    'الفدان وحدة مساحة مصرية معروفة في التعامل الزراعي اليومي، وكل حسابات الحقل هنا بالفدان عشان تقارن بسهولة.',
-    'The feddan is the everyday Egyptian land-area unit; field calculations here use it so comparisons stay familiar.'],
+    'الفدان وحدة مساحة مصرية: 1 فدان = 4,200.83 م² = 0.42 هكتار تقريبًا. العرض هنا بوحدتك المختارة من البروفايل، والتخزين والحساب بالفدان.',
+    'The feddan is an Egyptian area unit: 1 feddan = 4,200.83 m² ≈ 0.42 hectare. Display here uses your profile unit; storage and calculation stay in feddan.'],
+  ['hectare', /هكتار|hectare/i,
+    'الهكتار وحدة مساحة: 1 هكتار = 10,000 م² = 2.38 فدان تقريبًا. العرض هنا بوحدتك المختارة من البروفايل، والتخزين والحساب بالفدان.',
+    'A hectare is an area unit: 1 hectare = 10,000 m² ≈ 2.38 feddan. Display here uses your profile unit; storage and calculation stay in feddan.'],
   ['drip', /تنقيط|drip/i,
     'الري بالتنقيط بيوصل المياه نقطة نقطة جنب النبات بدل غمر الأرض كلها، فبيقلل الهدر غالبًا لكنه محتاج شبكة وصيانة.',
     'Drip irrigation delivers water drop by drop beside the plant instead of flooding the whole field, usually wasting less but needing a network and upkeep.'],
@@ -551,11 +657,24 @@ const CONCEPTS: Array<[string, RegExp, string, string]> = [
     'A crop rotation sequences crops across seasons to balance soil, water, and risk; profit is unavailable without your price, cost, and yield. The app ordering is a model estimate from your inputs, not a promised outcome.'],
 ];
 
-/** Parse a proposed field update out of a message (or our confirm prompt). */
+/** Parse a proposed field update out of a message (or our confirm prompt).
+ *  Area may be stated in any unit; it is stored as feddan. */
 export function parseFieldUpdate(q: string): Record<string, any> {
   const args: Record<string, any> = {};
-  const areaMatch = q.match(/(\d+(?:\.\d+)?)\s*(?:فدان|feddan)/);
-  if (areaMatch) args.area_feddan = Number(areaMatch[1]);
+  const areaMatch = q.match(
+    /(\d+(?:\.\d+)?)\s*(فدان|feddan|هكتار|hectare|م²|م2|m²|m2|sqm)/
+  );
+  if (areaMatch) {
+    const word = areaMatch[2];
+    const stated: AreaUnit =
+      word === 'هكتار' || word === 'hectare' ? 'hectare'
+      : word === 'فدان' || word === 'feddan' ? 'feddan'
+      : 'sqm';
+    const feddan = convertAreaToFeddan(Number(areaMatch[1]), stated);
+    if (feddan !== null && feddan > 0) {
+      args.area_feddan = Number(feddan.toFixed(4));
+    }
+  }
   const irr = q.match(/(تنقيط|غمر|رش|بيفوت|drip|flood|sprinkler|center pivot)/);
   if (irr) args.irrigation_type = irr[1];
   const crop = extractCrop(q);
@@ -565,10 +684,15 @@ export function parseFieldUpdate(q: string): Record<string, any> {
   return args;
 }
 
-function describeUpdate(args: Record<string, any>, lang: ChatLang): string {
+function describeUpdate(args: Record<string, any>, lang: ChatLang, unit: AreaUnit = 'feddan'): string {
   const ar = lang === 'ar';
   const parts: string[] = [];
-  if (args.area_feddan !== undefined) parts.push(ar ? `مساحة ${args.area_feddan} فدان` : `area ${args.area_feddan} feddans`);
+  if (args.area_feddan !== undefined) {
+    // Full precision: this line is re-parsed on confirmation, so the
+    // shown value must convert back to the same feddan.
+    const shown = `${formatQuantity(convertAreaFeddan(args.area_feddan, unit))} ${areaUnitLabel(unit, ar)}`;
+    parts.push(ar ? `مساحة ${shown}` : `area ${shown}`);
+  }
   if (args.irrigation_type) parts.push(ar ? `ري ${args.irrigation_type}` : `irrigation ${args.irrigation_type}`);
   if (args.previous_crop) parts.push(ar ? `محصول سابق ${args.previous_crop}` : `previous crop ${args.previous_crop}`);
   if (args.soil_type) parts.push(ar ? `تربة ${args.soil_type}` : `soil ${args.soil_type}`);
@@ -801,6 +925,7 @@ export async function deterministicReply(opts: {
 }): Promise<DeterministicReply> {
   const { lang, context: ctx, executeTool, disclosure } = opts;
   const ar = lang === 'ar';
+  const unit = contextAreaUnit(ctx);
   const history = normalizeHistory(opts.history);
   const plan = classifyIntents(opts.message || '', history, ctx);
   const invokedTools: ToolResultLike[] = [];
@@ -815,7 +940,7 @@ export async function deterministicReply(opts: {
     seenToolCalls.add(key);
     const tool = await executeTool(intent.tool!, intent.args || {}, ctx);
     invokedTools.push(tool);
-    return formatToolResult(tool, lang);
+    return formatToolResult(tool, lang, unit);
   };
 
   for (const intent of plan) {
@@ -839,13 +964,14 @@ export async function deterministicReply(opts: {
       case 'update_confirm_request': {
         const args = intent.args || {};
         if (!Object.keys(args).length) {
+          const example = formatArea(20, unit, ar);
           sections.push(ar
-            ? 'غير متاح: مش واضح ايه اللي يتغير وقيمته كام. مثال: «غير المساحة إلى 20 فدان».'
-            : 'Unavailable: what changes, and to what value, is unclear. E.g. "change area to 20 feddans".');
+            ? `غير متاح: مش واضح ايه اللي يتغير وقيمته كام. مثال: «غير المساحة إلى ${example}».`
+            : `Unavailable: what changes, and to what value, is unclear. E.g. "change area to ${example}".`);
         } else {
           sections.push(ar
-            ? `قبل ما أنفذ: المقترح ${describeUpdate(args, lang)}. لسه ما اتحفظش حاجة.\nللتأكيد اكتب «أكد» — المقترح: ${describeUpdate(args, lang)}\nللإلغاء اكتب «بلاش».`
-            : `Before anything runs: proposed ${describeUpdate(args, lang)}. Nothing is saved yet.\nReply "confirm" — proposed: ${describeUpdate(args, lang)}\nReply "cancel" to drop it.`);
+            ? `قبل ما أنفذ: المقترح ${describeUpdate(args, lang, unit)}. لسه ما اتحفظش حاجة.\nللتأكيد اكتب «أكد» — المقترح: ${describeUpdate(args, lang, unit)}\nللإلغاء اكتب «بلاش».`
+            : `Before anything runs: proposed ${describeUpdate(args, lang, unit)}. Nothing is saved yet.\nReply "confirm" — proposed: ${describeUpdate(args, lang, unit)}\nReply "cancel" to drop it.`);
         }
         break;
       }

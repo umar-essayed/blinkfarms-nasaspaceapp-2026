@@ -13,6 +13,8 @@ import { calculatePolygonAreaFeddan, polygonCentroid, type LatLon } from '@/lib/
 import { FIELD_CROPS, goalRoute, parsePlantingDate, readOnboarding, saveCustomField } from '@/lib/flow';
 import { accountApi } from '@/lib/accountClient';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
+import { areaUnitLabel, formatAreaValue } from '@/lib/units';
+import { useAreaUnit } from '@/lib/useAreaUnit';
 import { CheckIcon, MapIcon, MapPinIcon } from '@/components/Icons';
 
 const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
@@ -31,6 +33,7 @@ const START: LatLon = [30.85, 31.05];
 export default function NewFieldPage() {
   const router = useRouter();
   const { ready, lang } = useAppGate('/fields/new');
+  const areaUnit = useAreaUnit();
   const ar = lang === 'ar';
   const [center, setCenter] = useState<LatLon>(START);
   const [polygon, setPolygon] = useState<LatLon[] | null>(null);
@@ -142,8 +145,8 @@ export default function NewFieldPage() {
               {area && polygon ? (
                 <>
                   <p className="font-black text-[#243023]">
-                    <span dir="ltr" className="bf-num text-4xl text-[#2F6E3E] [unicode-bidi:isolate]">{area.toFixed(2)}</span>{' '}
-                    {ar ? 'فدان' : 'feddan'}
+                    <span dir="ltr" className="bf-num text-4xl text-[#2F6E3E] [unicode-bidi:isolate]">{formatAreaValue(area, areaUnit)}</span>{' '}
+                    {areaUnitLabel(areaUnit, ar)}
                   </p>
                   <p className="mt-1 text-[11px] font-bold text-[var(--bf-text-2)]">
                     <span dir="ltr" className="bf-num [unicode-bidi:isolate]">{polygon.length}</span>{' '}
@@ -245,8 +248,8 @@ export default function NewFieldPage() {
         <p className="min-w-0 flex-1 text-sm font-black text-[#243023]" role="status">
           {area && polygon ? (
             <>
-              <span dir="ltr" className="bf-num text-xl text-[#2F6E3E] [unicode-bidi:isolate]">{area.toFixed(2)}</span>{' '}
-              {ar ? 'فدان' : 'feddan'}
+              <span dir="ltr" className="bf-num text-xl text-[#2F6E3E] [unicode-bidi:isolate]">{formatAreaValue(area, areaUnit)}</span>{' '}
+              {areaUnitLabel(areaUnit, ar)}
             </>
           ) : (
             <span className="flex items-center gap-1.5 text-[var(--bf-text-2)]">
