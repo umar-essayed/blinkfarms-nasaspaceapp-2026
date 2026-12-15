@@ -93,6 +93,28 @@ export async function POST(request: Request) {
     plantingDate = parsed;
   }
 
+  // Field boundary [lat, lon] pairs (optional): strictly validated, never
+  // repaired — a malformed polygon is 400, not a silent point fallback.
+  let polygonBoundary: [number, number][] | undefined;
+  const polyRaw = body.polygon_boundary ?? body.polygonBoundary;
+  if (polyRaw !== undefined && polyRaw !== null) {
+    if (!Array.isArray(polyRaw) || polyRaw.length < 3 || polyRaw.length > 500) {
+      return badRequest('invalid_polygon', 'polygon_boundary must be 3-500 [lat, lon] pairs.');
+    }
+    polygonBoundary = [];
+    for (const pair of polyRaw) {
+      if (!Array.isArray(pair) || pair.length !== 2) {
+        return badRequest('invalid_polygon', 'polygon_boundary points must be [lat, lon] pairs.');
+      }
+      const plat = finiteNumberInRange(pair[0], -90, 90);
+      const plon = finiteNumberInRange(pair[1], -180, 180);
+      if (plat === null || plon === null) {
+        return badRequest('invalid_polygon', 'polygon_boundary point out of range.');
+      }
+      polygonBoundary.push([plat, plon]);
+    }
+  }
+
   try {
     const data = await fetchLiveDecisionFromPython({
       lat,
@@ -100,6 +122,7 @@ export async function POST(request: Request) {
       cropId,
       plantingDate,
       areaFeddan,
+      polygonBoundary,
       timeoutMs: ENGINE_TIMEOUT_MS,
       signal: request.signal,
     });

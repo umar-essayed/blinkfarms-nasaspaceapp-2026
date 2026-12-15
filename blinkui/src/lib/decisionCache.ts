@@ -41,6 +41,7 @@ export function decisionCacheKey(params: {
   cropId?: string;
   plantingDate?: string;
   areaFeddan?: number;
+  polygonBoundary?: [number, number][];
 }): string {
   const lat = params.lat.toFixed(3);
   const lon = params.lon.toFixed(3);
@@ -52,7 +53,15 @@ export function decisionCacheKey(params: {
     params.areaFeddan !== undefined && Number.isFinite(params.areaFeddan)
       ? params.areaFeddan.toFixed(2)
       : 'none';
-  return `decision:${lat}:${lon}:${crop}:${planted}:${area}`;
+  // Same centre, different boundary = different polygon NDVI/ESI: the
+  // boundary (rounded ~1 m) is part of the key, never served across fields.
+  const poly =
+    params.polygonBoundary && params.polygonBoundary.length >= 3
+      ? params.polygonBoundary
+          .map(([a, b]) => `${a.toFixed(5)},${b.toFixed(5)}`)
+          .join(';')
+      : 'no-poly';
+  return `decision:${lat}:${lon}:${crop}:${planted}:${area}:${poly}`;
 }
 
 export class TtlDedupeCache<T> {

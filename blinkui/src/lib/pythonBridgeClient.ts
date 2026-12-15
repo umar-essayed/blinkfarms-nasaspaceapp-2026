@@ -634,7 +634,17 @@ export interface LiveDecisionResponse {
       precip_forecast_next_24h_mm: number | null;
       assumptions: { name: string; value: unknown; source: string }[];
     };
-    esi: LiveRecommendation & { eta_mm_day: number | null };
+    esi: LiveRecommendation & {
+      eta_mm_day: number | null;
+      ndvi_used?: number | null;
+      ndvi_basis?: string | null;
+      ndvi_scene_datetime?: string | null;
+      ndvi_age_days?: number | null;
+      ndvi_coverage_pct?: number | null;
+      ndvi_samples_valid?: number | null;
+      interpretation?: string | null;
+      decision_effect?: string | null;
+    };
     spray: LiveRecommendation & { windows_next_48h: unknown[] };
     [key: string]: LiveRecommendation;
   };
@@ -663,6 +673,8 @@ export async function fetchLiveDecisionFromPython(params: {
   /** User-entered planting date (ISO); enables Kc stage + ETc. */
   plantingDate?: string;
   areaFeddan?: number;
+  /** Field boundary [lat, lon] pairs; enables polygon-mean NDVI for ESI. */
+  polygonBoundary?: [number, number][];
   timeoutMs?: number;
   signal?: AbortSignal;
   forceRefresh?: boolean;
@@ -700,6 +712,10 @@ export async function fetchLiveDecisionFromPython(params: {
           crop_id: params.cropId || undefined,
           planting_date: params.plantingDate || undefined,
           area_feddan: params.areaFeddan,
+          polygon_boundary:
+            params.polygonBoundary && params.polygonBoundary.length >= 3
+              ? params.polygonBoundary
+              : undefined,
         }),
         signal: controller.signal,
       });

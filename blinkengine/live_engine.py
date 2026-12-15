@@ -29,6 +29,18 @@ SOIL_REW_DROP_7D_ALERT = -0.15   # relative-extractable-water drop, NOT ESI
 # modelled fraction, so these bands schedule attention, not a diagnosis.
 REW_IRRIGATE_SOON_BELOW = 0.30
 REW_PLAN_BELOW = 0.50
+# ESI/NDVI declared bounds (uncalibrated): satellite NDVI older than
+# NDVI_MAX_AGE_DAYS must not drive today's ESI; 11..20 d is degraded.
+# ESI bands follow models.calc_esi docstring (<0.40 severe, >=0.75 low
+# stress) and are interpretation only. Bounded decision effect: a severe
+# ESI from fresh (<=10 d), well-covered (>=50%) polygon NDVI may escalate
+# urgency ONE step on_schedule -> plan_irrigation. It never escalates to
+# irrigate_soon, never de-escalates, and never changes the depth in mm.
+NDVI_MAX_AGE_DAYS = 20
+NDVI_FRESH_AGE_DAYS = 10
+ESI_SEVERE_BELOW = 0.40
+ESI_LOW_STRESS_AT = 0.75
+ESI_ESCALATION_MIN_COVERAGE_PCT = 50.0
 HEAT_ALERT_TMAX_C = 38.0
 HEAVY_RAIN_24H_MM = 10.0
 ALBEDO = 0.23
@@ -247,6 +259,7 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                    volume_total_m3=round(depth * FEDDAN_M3_PER_MM * float(area), 1)
                    if (depth is not None and area) else None,
                    urgency=urgency, urgency_basis_rew=round(rew, 3) if rew is not None else None,
+                   urgency_escalated_by_esi=False,
                    days_of_etc_in_depth=(round(depth / etc_val, 1)
                                          if depth is not None and etc_val else None),
                    precip_forecast_next_24h_mm=precip24)
@@ -262,34 +275,68 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                    capped_by_raw=False, conflict_level=None, decision=None,
                    alt_soil_limits=None,
                    volume_per_feddan_m3=None,
-                   volume_total_m3=None, urgency=urgency,
+                   volume_total_m3=None, urgency=urgency, urgency_escalated_by_esi=False,
                    urgency_basis_rew=round(rew, 3) if rew is not None else None,
                    precip_forecast_next_24h_mm=precip24)
 
-    # --- ESI via PT-JPL: only with caller NDVI + daytime radiation
+    # --- ESI via PT-JPL: satellite polygon/point NDVI (live_data, with
+    # scene provenance in params.ndvi_meta) or caller NDVI + daytime
+    # radiation. Stale/extreme NDVI never drives ESI; see bounds above.
     ndvi = p.get("ndvi")
+    ndvi_meta = p.get("ndvi_meta") or {}
+    ndvi_basis = ndvi_meta.get("basis") or ("caller_supplied" if ndvi is not None else None)
+    ndvi_age = ndvi_meta.get("age_days")
+    ndvi_coverage = ndvi_meta.get("coverage_pct")
     esi_val = eta_val = None
+    esi_extra = {
+        "eta_mm_day": None,
+        "ndvi_used": round(float(ndvi), 4) if isinstance(ndvi, (int, float)) else None,
+        "ndvi_basis": ndvi_basis,
+        "ndvi_scene_datetime": ndvi_meta.get("scene_datetime"),
+        "ndvi_age_days": ndvi_age,
+        "ndvi_coverage_pct": ndvi_coverage,
+        "ndvi_samples_valid": ndvi_meta.get("samples_valid"),
+        "interpretation": None,
+        "decision_effect": "none",
+    }
+
+    def _esi_unavailable(limitations, missing_reason):
+        return _rec(None, "ratio ETa/PET (0-1)", "unavailable", [],
+                    limitations, missing_reason=missing_reason, **esi_extra)
+
     if ndvi is None:
-        esi = _rec(None, "ratio ETa/PET (0-1)", "unavailable", [],
-                   ["No keyless NDVI source is connected (HLS/Sentinel needs Earthdata "
-                    "token + processing). Soil REW above is not a substitute ESI."],
-                   missing_reason="ndvi not supplied and no satellite NDVI ingestion connected",
-                   eta_mm_day=None)
+        esi = _esi_unavailable(
+            ["No NDVI value reached the engine (no usable satellite scene or "
+             "caller NDVI). Soil REW above is not a substitute ESI."],
+            p.get("ndvi_unavailable_reason")
+            or "ndvi not supplied and satellite NDVI unavailable")
+    elif not isinstance(ndvi, (int, float)) or not math.isfinite(float(ndvi)) \
+            or float(ndvi) > 0.95:
+        esi = _esi_unavailable(
+            ["NDVI outside the plausible vegetation range (0, 0.95] is not "
+             "fed to PT-JPL; it indicates a bad pixel/scene, not a super crop."],
+            f"ndvi {ndvi!r} outside (0, 0.95]")
+    elif float(ndvi) <= 0:
+        esi = _esi_unavailable(
+            ["PT-JPL vegetation constraints need NDVI > 0 (bare soil/water "
+             "has no canopy stress to estimate)."],
+            "ndvi <= 0")
+    elif isinstance(ndvi_age, (int, float)) and ndvi_age > NDVI_MAX_AGE_DAYS:
+        esi = _esi_unavailable(
+            [f"Satellite NDVI is {ndvi_age} days old (scene "
+             f"{ndvi_meta.get('scene_datetime')}); canopy state that old must "
+             "not drive today's ESI."],
+            f"ndvi scene age {ndvi_age}d exceeds {NDVI_MAX_AGE_DAYS}d bound")
     elif None in (t_air, rh, theta, theta_fc, theta_wp) or et0_val is None or sw is None:
-        esi = _rec(None, "ratio ETa/PET (0-1)", "unavailable", [],
-                   ["PT-JPL needs live t_air/rh/theta, SoilGrids fc/wp, ET0 and radiation."],
-                   missing_reason="one or more live PT-JPL inputs unavailable (see inputs)",
-                   eta_mm_day=None)
+        esi = _esi_unavailable(
+            ["PT-JPL needs live t_air/rh/theta, SoilGrids fc/wp, ET0 and radiation."],
+            "one or more live PT-JPL inputs unavailable (see inputs)")
     elif sw <= 20.0:
         esi = _rec(None, "ratio ETa/PET (0-1)", "unavailable",
                    ["shortwave_radiation_wm2"],
                    ["Instantaneous PT-JPL ESI at night/low radiation is not meaningful."],
                    missing_reason=f"shortwave radiation {sw} W/m2 <= 20 (night/low sun); retry in daytime",
-                   eta_mm_day=None)
-    elif ndvi <= 0:
-        esi = _rec(None, "ratio ETa/PET (0-1)", "unavailable", [],
-                   ["PT-JPL vegetation constraints need NDVI > 0."],
-                   missing_reason="ndvi <= 0", eta_mm_day=None)
+                   **esi_extra)
     else:
         r_net = (1.0 - ALBEDO) * sw
         cons = calc_pt_jpl_constraints(
@@ -299,16 +346,71 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
         fluxes = calc_pt_jpl_fluxes(r_net=r_net, fc=calc_fc(ndvi=float(ndvi)), constraints=cons)
         _, eta_val = calc_actual_eta(fluxes["le_c"], le_soil=fluxes["le_s"])
         esi_val = calc_esi(eta_val, et0_val)
+        interpretation = ("severe_stress" if esi_val < ESI_SEVERE_BELOW
+                          else "low_stress" if esi_val >= ESI_LOW_STRESS_AT
+                          else "moderate_stress")
+        esi_limitations = [
+            "PT-JPL-inspired estimate, not a satellite ESI product. R_net "
+            "approximated as (1-albedo)x shortwave (longwave omitted); "
+            "instantaneous ETa rate divided by daily ET0.",
+            f"Interpretation band '{interpretation}' uses declared "
+            f"uncalibrated thresholds (<{ESI_SEVERE_BELOW} severe, "
+            f">={ESI_LOW_STRESS_AT} low stress); it schedules attention, "
+            "it is not a stress diagnosis.",
+        ]
+        if ndvi_basis == "caller_supplied":
+            esi_limitations.append(
+                "NDVI is caller-supplied with caller provenance; its age and "
+                "spatial basis are unknown to the engine.")
+        elif ndvi_basis == "point_fallback":
+            esi_limitations.append(
+                "NDVI is the centre-point pixel only (polygon sampling had "
+                "too few valid samples), not a field mean.")
+        elif ndvi_basis == "point":
+            esi_limitations.append(
+                "NDVI is a single centre-point pixel, not a field mean.")
+        if isinstance(ndvi_age, (int, float)) and ndvi_age > NDVI_FRESH_AGE_DAYS:
+            esi_limitations.append(
+                f"NDVI scene is {ndvi_age} days old; canopy may have changed since.")
+        if isinstance(ndvi_coverage, (int, float)) and ndvi_coverage < 50.0:
+            esi_limitations.append(
+                f"Polygon NDVI coverage is {ndvi_coverage}% of samples; the "
+                "mean may not represent the whole field.")
+        if interpretation == "severe_stress" and rew is not None and rew >= REW_PLAN_BELOW:
+            esi_limitations.append(
+                "ESI reads severe while modelled soil REW reads adequate: "
+                "cross-source disagreement, verify moisture/canopy in the field.")
+        esi_extra.update({"eta_mm_day": round(eta_val, 2),
+                          "interpretation": interpretation})
         esi = _rec(round(esi_val, 3), "ratio ETa/PET (0-1)", "degraded",
                    ["t_air_c", "rh_pct", "theta_root_0_81_m3m3", "theta_fc_soilgrids_m3m3",
                     "theta_wp_soilgrids_m3m3", "shortwave_radiation_wm2"] + et0["inputs_used"],
-                   ["PT-JPL-inspired estimate, not ECOSTRESS ESI. R_net approximated as "
-                    "(1-albedo)x shortwave (longwave omitted); instantaneous ETa rate divided "
-                    "by daily ET0; NDVI is caller-supplied with caller provenance."],
-                   assumptions=[{"name": "ndvi", "value": ndvi, "source": "caller_supplied"},
+                   esi_limitations,
+                   assumptions=[{"name": "ndvi", "value": ndvi,
+                                 "source": ndvi_meta.get("source") or "caller_supplied"},
+                                {"name": "ndvi_basis", "value": ndvi_basis,
+                                 "source": "live_data" if ndvi_meta else "caller_supplied"},
                                 {"name": "albedo", "value": ALBEDO, "source": "declared_assumption"},
                                 {"name": "f_apar_equals_ndvi", "value": True, "source": "declared_approximation"}],
-                   eta_mm_day=round(eta_val, 2))
+                   **esi_extra)
+
+    # Bounded ESI decision effect (see bounds at top): one-step urgency
+    # escalation only, from fresh well-covered polygon NDVI. Depth in mm
+    # is never touched by ESI.
+    if (esi_val is not None and esi_val < ESI_SEVERE_BELOW
+            and irr.get("urgency") == "on_schedule"
+            and ndvi_basis == "polygon_mean"
+            and isinstance(ndvi_age, (int, float)) and ndvi_age <= NDVI_FRESH_AGE_DAYS
+            and isinstance(ndvi_coverage, (int, float))
+            and ndvi_coverage >= ESI_ESCALATION_MIN_COVERAGE_PCT):
+        irr["urgency"] = "plan_irrigation"
+        irr["urgency_escalated_by_esi"] = True
+        irr["limitations"] = list(irr["limitations"]) + [
+            f"Urgency escalated one step (on_schedule -> plan_irrigation) by "
+            f"severe ESI {round(esi_val, 3)} from fresh polygon NDVI "
+            f"(scene age {ndvi_age}d, coverage {ndvi_coverage}%); declared "
+            "uncalibrated rule, depth unchanged."]
+        esi["decision_effect"] = "urgency_escalated_on_schedule_to_plan_irrigation"
 
     # --- Alerts
     alerts: List[Dict[str, Any]] = []
@@ -443,7 +545,8 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
         "global_limitations": [
             "All live values are gridded model/map estimates (Open-Meteo, SoilGrids) or "
             "delayed assimilation (NASA POWER); none is measured in this field.",
-            "No NDVI/canopy/SMAP/ECOSTRESS ingestion is connected; ESI needs caller NDVI.",
+            "NDVI is a satellite sample mean/point pixel (basis and scene age in "
+            "recommendations.esi); no SMAP/ECOSTRESS canopy ingestion is connected.",
             "Thresholds (spray, heat, rain, REW drop, delta-ESI) are declared and uncalibrated.",
             "Verify soil moisture and crop stage in the field before acting on irrigation/ESI.",
         ],

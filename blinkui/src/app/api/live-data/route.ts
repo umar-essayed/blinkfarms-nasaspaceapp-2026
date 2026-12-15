@@ -78,3 +78,69 @@ export async function GET(request: Request) {
     );
   }
 }
+
+/**
+ * POST /api/live-data {lat, lon, polygon_boundary?}
+ * Same bundle, but sentinel2/landsat NDVI becomes the zonal sample mean
+ * inside the field polygon (basis/coverage declared in ndvi_detail).
+ * Polygon is strictly validated; malformed is 400, never point fallback.
+ */
+export async function POST(request: Request) {
+  if (isRateLimited(request)) {
+    return structuredError('rate_limited', 'Too many requests — retry in a minute.', 429, true);
+  }
+  let body: Record<string, unknown>;
+  try {
+    const parsed = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return structuredError('invalid_body', 'Request body must be a JSON object.', 400);
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return structuredError('invalid_json', 'Request body must be valid JSON.', 400);
+  }
+  const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : NaN;
+  const lon = typeof body.lon === 'number' && Number.isFinite(body.lon) ? body.lon : NaN;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180 || Number.isNaN(lat) || Number.isNaN(lon)) {
+    return structuredError('invalid_coordinates', 'lat/lon are required and must be in range.', 400);
+  }
+  let polygon: [number, number][] | undefined;
+  const polyRaw = body.polygon_boundary ?? body.polygonBoundary;
+  if (polyRaw !== undefined && polyRaw !== null) {
+    if (!Array.isArray(polyRaw) || polyRaw.length < 3 || polyRaw.length > 500) {
+      return structuredError('invalid_polygon', 'polygon_boundary must be 3-500 [lat, lon] pairs.', 400);
+    }
+    polygon = [];
+    for (const pair of polyRaw) {
+      if (!Array.isArray(pair) || pair.length !== 2 ||
+          typeof pair[0] !== 'number' || typeof pair[1] !== 'number' ||
+          !Number.isFinite(pair[0]) || !Number.isFinite(pair[1]) ||
+          pair[0] < -90 || pair[0] > 90 || pair[1] < -180 || pair[1] > 180) {
+        return structuredError('invalid_polygon', 'polygon_boundary point out of range.', 400);
+      }
+      polygon.push([pair[0], pair[1]]);
+    }
+  }
+  try {
+    const upstream = await fetch(`${engineBaseUrl()}/api/v1/live-data`, {
+      method: 'POST',
+      headers: { ...engineHeaders(), 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({ lat, lon, polygon_boundary: polygon }),
+      signal: AbortSignal.timeout(40_000),
+    });
+    const upstreamBody = await upstream.json().catch(() => null);
+    return NextResponse.json(
+      upstreamBody ?? apiErrorBody('engine_error', 'Engine returned no readable body.'),
+      { status: upstream.status }
+    );
+  } catch (error: any) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    return structuredError(
+      timedOut ? 'engine_timeout' : 'engine_unreachable',
+      timedOut ? 'Engine timed out after 40s.' : 'Engine unreachable.',
+      timedOut ? 504 : 502,
+      true
+    );
+  }
+}

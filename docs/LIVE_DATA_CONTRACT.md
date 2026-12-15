@@ -11,7 +11,12 @@
 | ISRIC SoilGrids 2.0 | قوام/كربون عضوي/pH/كثافة + wv0033≈سعة حقلية وwv1500≈نقطة ذبول (0–60cm مرجّح بالعمق) | `ESTIMATED`، `observation_time=null` | خريطة تربة ثابتة 250m، ليست تحليل معمل للحقل |
 | NASA POWER daily | طقس يومي + ET0/إشعاع صافٍ محسوب FAO-56 | `DELAYED` أو `DEGRADED` عند استبدال قيم | متأخر أيامًا؛ يُعرض عمر الرصد دائمًا |
 
-لا يوجد إدخال NDVI/كانوبي/SMAP/ECOSTRESS/HLS. ESI يتطلب NDVI من المستدعي.
+NDVI قمري حقيقي (جولة 11): `live_data.fetch_stac_scene(..., polygon=)` —
+مع مضلع حقل `[lat, lon]` متوسط عينات شبكية ≤25 داخل المضلع محجوبة SCL مع
+`samples_valid/requested` و`coverage_pct` وmean/median/std وتاريخ المشهد
+وغيومه في `data.ndvi_detail{basis, point_ndvi, polygon{...}}`؛
+`basis ∈ polygon_mean | point | point_fallback | none` والـfallback موسوم
+دائمًا لا يُسمى متوسط حقل. لا كانوبي/SMAP/ECOSTRESS/HLS.
 
 ## وحدة العقد: سجل المدخل (input record)
 
@@ -58,9 +63,12 @@ et0_mm_day, wind_max_ms}`.
 ## التوصيات — `live_engine.compute_live_recommendations(bundle, params)`
 
 `POST /api/v1/telemetry/live` (مصادقة المحرك نفسها) يلفّ الاثنين.
-params اختيارية: `ndvi, kc, z_r_m, irrigation_efficiency, area_feddan,
-esi_prior_7d, gdd_accum, gdd_maturity, t_opt_c` (+ `crop_id` لعمق جذر
-افتراضي معلن). كل توصية: `{value|null, unit, status: ok|degraded|unavailable,
+params اختيارية: `ndvi, ndvi_meta{basis, scene_datetime, age_days,
+coverage_pct, samples_valid, source}, ndvi_unavailable_reason, kc, z_r_m,
+irrigation_efficiency, area_feddan, esi_prior_7d, gdd_accum, gdd_maturity,
+t_opt_c` (+ `crop_id` لعمق جذر افتراضي معلن). `POST /api/v1/telemetry/live`
+يقبل `polygon_boundary` ويجلب NDVI القمري بنفسه بالتوازي (مهلة 14 ثانية)
+ما لم يرسل المستدعي `ndvi`؛ الرد يحمل `ndvi_source`. كل توصية: `{value|null, unit, status: ok|degraded|unavailable,
 inputs_used[], assumptions[], limitations[], missing_reason, ...}`
 
 | التوصية | المعادلة/المصدر | متى null |
@@ -69,10 +77,14 @@ inputs_used[], assumptions[], limitations[], missing_reason, ...}`
 | `etc` | `kc × et0` | بلا Kc مرحلة حالية من المستدعي |
 | `soil_water_status_rew` | `(θ−θwp)/(θfc−θwp)` — θ نموذجية وحدود SoilGrids؛ **ليس ESI** | غياب أيٍّ منها |
 | `irrigation` | عمق صافٍ لملء الجذور للسعة الحقلية؛ إجمالي فقط بكفاءة مُدخلة؛ مطر التوقع يُعرض ولا يُخصم | بلا θ/θfc/عمق جذر |
-| `esi` | PT-JPL بـ NDVI المستدعي + مداخل حية؛ Rnet≈(1−albedo)·SW معلن | بلا NDVI، أو ليل/إشعاع ≤20 W/m² |
+| `esi` | PT-JPL بـ NDVI قمري (مضلع/نقطة موسومة) أو مستدعي + مداخل حية؛ Rnet≈(1−albedo)·SW معلن؛ حقول `ndvi_used/basis/age/coverage/interpretation/decision_effect` | بلا NDVI، عمر مشهد >20 يومًا، NDVI خارج (0,0.95]، أو ليل/إشعاع ≤20 W/m² |
 | `spray` | نوافذ 48 ساعة من التوقع الساعي (رياح≤4.2، حرارة≤34، مطر≤0.1مم/س) | بلا توقع ساعي |
 | `vpd` | من حرارة/رطوبة النموذج الحالية | غيابهما |
 
+تأثير ESI الوحيد على القرار (معلن غير معاير): ESI<0.40 من NDVI مضلع طازج
+(≤10 أيام، تغطية ≥50%) يرفع `irrigation.urgency` درجة واحدة
+`on_schedule → plan_irrigation` مع `urgency_escalated_by_esi=true`؛ لا
+تصعيد لـ`irrigate_soon`، لا تخفيض، لا تغيير عمق.
 تنبيهات `alerts[]`: `flash_drought_esi` (فقط بـ ESI حالي وسابق حقيقي وGDD؛
 عتبة −0.15 غير معايرة)، `soil_moisture_depletion_7d` (ΔREW نموذجي، ليس ESI
 ولا lead time)، `heat_forecast_3d` (≥38° معلنة)، `heavy_rain_forecast_24h`

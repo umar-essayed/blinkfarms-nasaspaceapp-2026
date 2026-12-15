@@ -15,6 +15,13 @@
 #   self-host) applying the asset raster:bands scale/offset. If the pixel
 #   read fails, the scene is still returned and ndvi=null with the reason —
 #   NDVI is never estimated from cloud cover or crop type.
+# - With a field polygon ([lat, lon] pairs) NDVI is a zonal sample mean:
+#   a bounded grid of sample points inside the polygon, each read from the
+#   same scene COGs, SCL-masked (Sentinel-2), reported with sample counts,
+#   coverage %, mean/median/std and the scene date/cloud. It is a sample
+#   mean over <=25 points, NOT a full-raster zonal statistic, and says so.
+#   Too few valid samples -> the centre-point value, labelled
+#   basis="point_fallback", never dressed up as a polygon mean.
 # - MODIS MOD13Q1 NDVI via ORNL DAAC subset REST (no key): 250 m 16-day
 #   composite, published with weeks of lag; age is reported, not hidden.
 # - SMAP / ECOSTRESS / HLS via NASA Earthdata CMR: token-gated. Without
@@ -32,8 +39,11 @@
 # ==============================================================================
 
 import copy
+import gzip
+import hashlib
 import json
 import math
+import statistics
 import os
 import threading
 import time
@@ -101,27 +111,32 @@ SOURCE_REGISTRY: Dict[str, Dict[str, Any]] = {
                        "of this field. Urban/water pixels return null.",
     },
     "sentinel2": {
-        "display_name": "Sentinel-2 L2A scene + point NDVI",
-        "provider": "Earth Search STAC (Element 84 / AWS Open Data) + TiTiler COG point read",
+        "display_name": "Sentinel-2 L2A scene + NDVI (polygon sample mean or point)",
+        "provider": "Earth Search STAC (Element 84 / AWS Open Data) + TiTiler COG point reads",
         "requires_key": False,
         "key_env_var": None,
         "data_state": "DELAYED",
         "spatial_resolution": "10 m (B04/B08)",
         "temporal_resolution": "~5 day revisit, cloud dependent",
-        "limitations": "Single-pixel NDVI at the point, no field polygon mean; "
-                       "SCL class reported but no cloud masking of a polygon. "
+        "limitations": "With a field polygon: mean of <=25 SCL-masked sample "
+                       "points inside it (sample mean, not full-raster zonal "
+                       "statistics; counts/coverage reported). Without one: "
+                       "single-pixel NDVI at the point, labelled basis=point. "
                        "Default TiTiler is a public demo with no SLA; set "
                        "TITILER_BASE to a self-hosted instance for production.",
     },
     "landsat": {
-        "display_name": "Landsat 8/9 C2 L2 scene + point NDVI",
-        "provider": "Earth Search STAC (Element 84 / AWS Open Data) + TiTiler COG point read",
+        "display_name": "Landsat 8/9 C2 L2 scene + NDVI (polygon sample mean or point)",
+        "provider": "Earth Search STAC (Element 84 / AWS Open Data) + TiTiler COG point reads",
         "requires_key": False,
         "key_env_var": None,
         "data_state": "DELAYED",
         "spatial_resolution": "30 m (red/NIR)",
         "temporal_resolution": "8 day combined revisit, cloud dependent",
-        "limitations": "Single-pixel NDVI; same TiTiler caveat as Sentinel-2.",
+        "limitations": "Polygon sample mean as Sentinel-2 but 30 m pixels and "
+                       "no SCL cloud mask (QA masking not implemented), so "
+                       "cloudy samples can survive; scene cloud % is reported. "
+                       "Same TiTiler caveat as Sentinel-2.",
     },
     "modis_ndvi": {
         "display_name": "MODIS MOD13Q1 NDVI",
@@ -189,14 +204,28 @@ def _fetch_json(url: str, *, payload: Optional[Dict[str, Any]] = None,
     for attempt in range(1, MAX_RETRIES + 2):
         req = urllib.request.Request(
             url, data=data,
+            # gzip: Earth Search STAC search bodies are ~100-200 KB identity
+            # and truncated mid-read (IncompleteRead) on real networks
+            # 2026-12-15; the compressed body arrives intact.
             headers={"User-Agent": USER_AGENT, "Accept": "application/json",
+                     "Accept-Encoding": "gzip",
                      **({"Content-Type": "application/json"} if data else {})},
             method="POST" if data else "GET",
         )
         try:
             with open_fn(req, timeout=timeout) as resp:
                 status = getattr(resp, "status", 200)
-                body = resp.read().decode("utf-8", errors="replace")
+                raw = resp.read()
+                encoding = ""
+                headers = getattr(resp, "headers", None)
+                if headers is not None:
+                    try:
+                        encoding = headers.get("Content-Encoding", "") or ""
+                    except Exception:  # noqa: BLE001 - mock headers in tests
+                        encoding = ""
+                if "gzip" in encoding.lower():
+                    raw = gzip.decompress(raw)
+                body = raw.decode("utf-8", errors="replace")
             if status >= 400:
                 raise LiveDataError(f"HTTP {status} from {urllib.parse.urlsplit(url).netloc}",
                                     status_code=status, attempts=attempt, body=body[:500])
@@ -509,8 +538,189 @@ def _reflectance(asset: Dict[str, Any], dn: Optional[float],
     return dn * scale + offset
 
 
+# --- Field-polygon zonal NDVI sampling ---------------------------------------
+# Bounded grid samples inside the polygon, each a real COG pixel read.
+# Declared bounds (not agronomic truths): at most MAX_POLYGON_SAMPLES points,
+# a polygon mean needs >= MIN_POLYGON_VALID_SAMPLES valid samples, coverage
+# under LOW_COVERAGE_PCT is degraded, and a "field" spanning > ~55 km is
+# rejected instead of sampled (it is a region, and sampling it would spend
+# upstream quota pretending to be a field mean).
+MAX_POLYGON_SAMPLES = 25  # 5x5 grid; cold cost ~75 TiTiler reads
+MIN_POLYGON_VALID_SAMPLES = 3
+LOW_COVERAGE_PCT = 30.0
+MAX_POLYGON_SPAN_DEG = 0.5
+_PIXEL_M = {"sentinel2": 10.0, "landsat": 30.0}
+
+
+def validate_polygon(polygon: Any) -> List[Tuple[float, float]]:
+    """Normalize [[lat, lon], ...] or raise ValueError. Never repairs silently."""
+    if not isinstance(polygon, (list, tuple)) or len(polygon) < 3:
+        raise ValueError("polygon must be a list of at least 3 [lat, lon] pairs")
+    if len(polygon) > 500:
+        raise ValueError("polygon exceeds 500 points")
+    pts: List[Tuple[float, float]] = []
+    for pair in polygon:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError(f"polygon points must be [lat, lon] pairs, got {pair!r}")
+        plat, plon = validate_coordinates(pair[0], pair[1])
+        pts.append((plat, plon))
+    if pts[0] == pts[-1] and len(pts) > 3:
+        pts = pts[:-1]
+    lats = [p[0] for p in pts]
+    lons = [p[1] for p in pts]
+    if max(lats) - min(lats) > MAX_POLYGON_SPAN_DEG or \
+            max(lons) - min(lons) > MAX_POLYGON_SPAN_DEG:
+        raise ValueError("polygon span exceeds 0.5 degrees; not a single field")
+    # Shoelace area in degree^2: a degenerate (collinear/zero-area) ring has
+    # no inside to sample.
+    area2 = abs(sum(pts[i][1] * pts[(i + 1) % len(pts)][0]
+                    - pts[(i + 1) % len(pts)][1] * pts[i][0]
+                    for i in range(len(pts))))
+    if area2 <= 1e-12:
+        raise ValueError("polygon has zero area")
+    return pts
+
+
+def _point_in_polygon(lat: float, lon: float,
+                      pts: List[Tuple[float, float]]) -> bool:
+    inside = False
+    n = len(pts)
+    for i in range(n):
+        lat1, lon1 = pts[i]
+        lat2, lon2 = pts[(i + 1) % n]
+        if (lon1 > lon) != (lon2 > lon):
+            lat_at = lat1 + (lon - lon1) * (lat2 - lat1) / (lon2 - lon1)
+            if lat < lat_at:
+                inside = not inside
+    return inside
+
+
+def polygon_sample_points(pts: List[Tuple[float, float]], *,
+                          max_samples: int = MAX_POLYGON_SAMPLES,
+                          pixel_m: float = 10.0,
+                          ) -> Tuple[List[Tuple[float, float]], float]:
+    """Deterministic grid of points inside the polygon + spacing used (m).
+
+    Spacing targets max_samples over the bbox, floored at the pixel size so
+    samples are distinct pixels where the field allows it. A polygon smaller
+    than the spacing is retried at half spacing (floor 5 m); still empty
+    means no sample grid fits and the caller must fall back, labelled.
+    """
+    lats = [p[0] for p in pts]
+    lons = [p[1] for p in pts]
+    lat0, lat1, lon0, lon1 = min(lats), max(lats), min(lons), max(lons)
+    mid_lat = (lat0 + lat1) / 2.0
+    m_per_deg_lat = 111_320.0
+    m_per_deg_lon = max(1.0, 111_320.0 * math.cos(math.radians(mid_lat)))
+    width_m = max((lon1 - lon0) * m_per_deg_lon, 1.0)
+    height_m = max((lat1 - lat0) * m_per_deg_lat, 1.0)
+    spacing_m = max(math.sqrt(width_m * height_m / max_samples), pixel_m)
+    for _ in range(5):
+        dlat = spacing_m / m_per_deg_lat
+        dlon = spacing_m / m_per_deg_lon
+        # Centre the grid in the bbox so edge fields are not biased to a side.
+        n_lat = max(1, int(height_m / spacing_m))
+        n_lon = max(1, int(width_m / spacing_m))
+        start_lat = mid_lat - (n_lat - 1) * dlat / 2.0
+        start_lon = (lon0 + lon1) / 2.0 - (n_lon - 1) * dlon / 2.0
+        inside = [(start_lat + i * dlat, start_lon + j * dlon)
+                  for i in range(n_lat) for j in range(n_lon)
+                  if _point_in_polygon(start_lat + i * dlat,
+                                       start_lon + j * dlon, pts)]
+        if inside:
+            if len(inside) > max_samples:
+                stride = math.ceil(len(inside) / max_samples)
+                inside = inside[::stride][:max_samples]
+            return inside, round(spacing_m, 1)
+        spacing_m = max(spacing_m / 2.0, 5.0)
+    return [], round(spacing_m, 1)
+
+
+def _ndvi_from_dn(red_asset, nir_asset, red_dn, nir_dn, boa_applied):
+    """(ndvi|None, reason|None) with the same validity rules as the point read."""
+    red = _reflectance(red_asset, red_dn, boa_applied)
+    nir = _reflectance(nir_asset, nir_dn, boa_applied)
+    if red is None or nir is None:
+        return None, "nodata"
+    if red < 0 or nir < 0:
+        return None, "negative_reflectance"
+    if (nir + red) <= 0:
+        return None, "nonpositive_sum"
+    value = (nir - red) / (nir + red)
+    if not (-1.0 <= value <= 1.0 and math.isfinite(value)):
+        return None, "out_of_range"
+    return value, None
+
+
+def _polygon_ndvi_stats(source: str, pts: List[Tuple[float, float]], assets,
+                        boa_applied: bool, timeout: float,
+                        opener) -> Tuple[Dict[str, Any], int]:
+    """Sample the scene COGs inside the polygon; returns (stats, attempts)."""
+    red_asset = assets.get("red") or {}
+    nir_asset = assets.get("nir") or assets.get("nir08") or {}
+    scl_asset = assets.get("scl") or {}
+    samples, spacing_m = polygon_sample_points(pts, pixel_m=_PIXEL_M[source])
+    stats: Dict[str, Any] = {
+        "method": "grid sample points inside polygon, per-sample COG pixel "
+                  "NDVI (sample mean, not full-raster zonal statistics)",
+        "sample_spacing_m": spacing_m, "pixel_m": _PIXEL_M[source],
+        "samples_requested": len(samples), "samples_valid": 0,
+        "samples_masked_scl": 0, "samples_invalid": 0, "samples_read_failed": 0,
+        "coverage_pct": None, "mean": None, "median": None, "std": None,
+        "min": None, "max": None,
+        "scl_mask_applied": bool(scl_asset.get("href")),
+    }
+    if not samples or not red_asset.get("href") or not nir_asset.get("href"):
+        stats["failure"] = ("no sample grid fits inside the polygon"
+                            if not samples else "scene has no red/NIR COG assets")
+        return stats, 0
+
+    sample_timeout = min(timeout, 8.0)  # one slow sample must not stall the mean
+
+    def read_sample(point):
+        plat, plon = point
+        red_dn, a1 = _titiler_point(red_asset["href"], plat, plon, sample_timeout, opener)
+        nir_dn, a2 = _titiler_point(nir_asset["href"], plat, plon, sample_timeout, opener)
+        scl_class, a3 = None, 0
+        if scl_asset.get("href"):
+            scl_dn, a3 = _titiler_point(scl_asset["href"], plat, plon, sample_timeout, opener)
+            scl_class = int(scl_dn) if scl_dn is not None else None
+        return red_dn, nir_dn, scl_class, a1 + a2 + a3
+
+    values: List[float] = []
+    attempts = 0
+    with ThreadPoolExecutor(max_workers=min(16, len(samples))) as pool:
+        futures = [pool.submit(read_sample, p) for p in samples]
+        for future in futures:
+            try:
+                red_dn, nir_dn, scl_class, used = future.result()
+                attempts += used
+            except LiveDataError:
+                stats["samples_read_failed"] += 1
+                continue
+            if scl_class in _SCL_BAD:
+                stats["samples_masked_scl"] += 1
+                continue
+            value, _reason = _ndvi_from_dn(red_asset, nir_asset,
+                                           red_dn, nir_dn, boa_applied)
+            if value is None:
+                stats["samples_invalid"] += 1
+            else:
+                values.append(value)
+    stats["samples_valid"] = len(values)
+    stats["coverage_pct"] = round(100.0 * len(values) / len(samples), 1)
+    if values:
+        stats["mean"] = round(statistics.fmean(values), 4)
+        stats["median"] = round(statistics.median(values), 4)
+        stats["std"] = round(statistics.pstdev(values), 4) if len(values) > 1 else 0.0
+        stats["min"] = round(min(values), 4)
+        stats["max"] = round(max(values), 4)
+    return stats, attempts
+
+
 def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
                      max_cloud_cover: float = 30.0, compute_ndvi: bool = True,
+                     polygon: Any = None,
                      timeout: float = DEFAULT_TIMEOUT_SEC,
                      opener: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
     if source not in _STAC_COLLECTIONS:
@@ -518,18 +728,34 @@ def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
     vlat, vlon = validate_coordinates(lat, lon)
     if not 1 <= int(days_back) <= 365:
         raise ValueError("days_back must be between 1 and 365")
-    key = f"{source}:{vlat:.4f}:{vlon:.4f}:{int(days_back)}:{max_cloud_cover}:{compute_ndvi}"
+    pts = validate_polygon(polygon) if polygon is not None else None
+    poly_key = ""
+    if pts:
+        digest = hashlib.sha1(
+            ",".join(f"{a:.6f}:{b:.6f}" for a, b in pts).encode()).hexdigest()[:12]
+        poly_key = f":poly{digest}"
+    key = (f"{source}:{vlat:.4f}:{vlon:.4f}:{int(days_back)}:"
+           f"{max_cloud_cover}:{compute_ndvi}{poly_key}")
 
     def produce() -> Dict[str, Any]:
         base = _env("EARTH_SEARCH_BASE", EARTH_SEARCH_BASE_DEFAULT).rstrip("/")
         end = _now()
         start = end - timedelta(days=int(days_back))
+        intersects = (
+            {"type": "Polygon",
+             "coordinates": [[[b, a] for a, b in pts] + [[pts[0][1], pts[0][0]]]]}
+            if pts else {"type": "Point", "coordinates": [vlon, vlat]})
         body = {
             "collections": [_STAC_COLLECTIONS[source]],
-            "intersects": {"type": "Point", "coordinates": [vlon, vlat]},
+            "intersects": intersects,
             "datetime": f"{start.strftime('%Y-%m-%dT%H:%M:%SZ')}/"
                         f"{end.strftime('%Y-%m-%dT%H:%M:%SZ')}",
-            "limit": 10,
+            # limit 5, not 10: the 10-feature body (~200 KB) truncated /
+            # disconnected mid-read on real networks (measured 2026-12-15,
+            # IncompleteRead + RemoteDisconnected x3); 5 features (~100 KB,
+            # gzip on the wire) arrives intact and still spans ~25 days of
+            # Sentinel-2 revisits for the cloud-threshold scene choice.
+            "limit": 5,
             "sortby": [{"field": "properties.datetime", "direction": "desc"}],
         }
         try:
@@ -557,7 +783,10 @@ def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
                                degraded_reasons=[reason], attempts=attempts,
                                quality_status="unavailable")
             return _envelope(source, "no_data",
-                             {"scenes": [], "selected_scene": None, "ndvi": None}, prov)
+                             {"scenes": [], "selected_scene": None, "ndvi": None,
+                              "ndvi_detail": {"computed": False, "basis": "none",
+                                              "point_ndvi": None, "polygon": None}},
+                             prov)
         # Most recent scene under the cloud threshold; else most recent + flag.
         chosen_idx = next(
             (i for i, s in enumerate(scenes)
@@ -573,59 +802,128 @@ def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
         assets = chosen.get("assets") or {}
         red_asset = assets.get("red") or {}
         nir_asset = assets.get("nir") or assets.get("nir08") or {}
+        boa_applied = (chosen.get("properties") or {}).get(
+            "earthsearch:boa_offset_applied") is True
+        # basis: polygon_mean | point | point_fallback | none. The headline
+        # ndvi is the polygon sample mean when enough samples are valid;
+        # otherwise the centre pixel, labelled as what it is.
         ndvi: Optional[float] = None
-        ndvi_detail: Dict[str, Any] = {"computed": False}
+        point_ndvi: Optional[float] = None
+        ndvi_detail: Dict[str, Any] = {
+            "computed": False, "basis": "none", "point_ndvi": None,
+            "polygon": None,
+            "scene_datetime": scenes[chosen_idx]["datetime"],
+            "scene_cloud_cover_pct": scenes[chosen_idx]["cloud_cover_pct"],
+        }
         if compute_ndvi and red_asset.get("href") and nir_asset.get("href"):
-            try:
-                red_dn, a1 = _titiler_point(red_asset["href"], vlat, vlon, timeout, opener)
-                nir_dn, a2 = _titiler_point(nir_asset["href"], vlat, vlon, timeout, opener)
-                attempts += a1 + a2
-                boa_applied = (chosen.get("properties") or {}).get(
-                    "earthsearch:boa_offset_applied") is True
-                red = _reflectance(red_asset, red_dn, boa_applied)
-                nir = _reflectance(nir_asset, nir_dn, boa_applied)
-                ndvi_detail.update({"red_dn": red_dn, "nir_dn": nir_dn,
-                                    "red_reflectance": red, "nir_reflectance": nir,
-                                    "method": "TiTiler COG point read, asset "
-                                              "raster:bands scale/offset applied"})
-                if red is None or nir is None:
-                    degraded.append("NDVI not computed: pixel is nodata")
-                elif red < 0 or nir < 0:
-                    # Known L2A artifact over dark targets after the -0.1
-                    # BOA offset; a ratio from negative reflectance is junk.
-                    degraded.append(
-                        f"NDVI not reported: negative surface reflectance at "
-                        f"pixel (red={red:.4f}, nir={nir:.4f} after scale/offset)")
-                elif (nir + red) <= 0:
-                    degraded.append("NDVI not computed: reflectance sum is not positive")
-                else:
-                    value = (nir - red) / (nir + red)
-                    if -1.0 <= value <= 1.0 and math.isfinite(value):
-                        ndvi = round(value, 4)
-                        ndvi_detail["computed"] = True
+            def _read_point():
+                nonlocal point_ndvi
+                local_attempts = 0
+                try:
+                    red_dn, a1 = _titiler_point(red_asset["href"], vlat, vlon, timeout, opener)
+                    nir_dn, a2 = _titiler_point(nir_asset["href"], vlat, vlon, timeout, opener)
+                    local_attempts += a1 + a2
+                    red = _reflectance(red_asset, red_dn, boa_applied)
+                    nir = _reflectance(nir_asset, nir_dn, boa_applied)
+                    ndvi_detail.update({"red_dn": red_dn, "nir_dn": nir_dn,
+                                        "red_reflectance": red, "nir_reflectance": nir,
+                                        "method": "TiTiler COG point read, asset "
+                                                  "raster:bands scale/offset applied"})
+                    value, reason = _ndvi_from_dn(red_asset, nir_asset,
+                                                  red_dn, nir_dn, boa_applied)
+                    if value is not None:
+                        point_ndvi = round(value, 4)
+                    elif reason == "negative_reflectance":
+                        # Known L2A artifact over dark targets after the -0.1
+                        # BOA offset; a ratio from negative reflectance is junk.
+                        degraded.append(
+                            f"point NDVI not reported: negative surface reflectance "
+                            f"at pixel (red={red:.4f}, nir={nir:.4f} after scale/offset)")
                     else:
-                        degraded.append(f"NDVI not reported: computed value "
-                                        f"{value:.3f} outside [-1, 1]")
-                scl_asset = assets.get("scl") or {}
-                if scl_asset.get("href"):
-                    try:
-                        scl_dn, a3 = _titiler_point(scl_asset["href"], vlat, vlon,
-                                                    timeout, opener)
-                        attempts += a3
-                        scl_class = int(scl_dn) if scl_dn is not None else None
-                        ndvi_detail["scl_class"] = scl_class
-                        if scl_class in _SCL_BAD:
-                            degraded.append(
-                                f"pixel SCL class is {_SCL_BAD[scl_class]} "
-                                f"({scl_class}); NDVI at this pixel is not a "
-                                "clean vegetation reading")
-                    except LiveDataError:
-                        degraded.append("SCL pixel class could not be read; "
-                                        "cloud contamination at the pixel is unverified")
-            except LiveDataError as exc:
-                degraded.append(f"NDVI not computed: COG point read failed ({exc}); "
-                                "scene metadata/thumbnail are still real")
-                ndvi_detail["error"] = str(exc)
+                        degraded.append(f"point NDVI not computed: pixel {reason}")
+                    scl_asset = assets.get("scl") or {}
+                    if scl_asset.get("href"):
+                        try:
+                            scl_dn, a3 = _titiler_point(scl_asset["href"], vlat, vlon,
+                                                        timeout, opener)
+                            local_attempts += a3
+                            scl_class = int(scl_dn) if scl_dn is not None else None
+                            ndvi_detail["scl_class"] = scl_class
+                            if scl_class in _SCL_BAD and not pts:
+                                degraded.append(
+                                    f"pixel SCL class is {_SCL_BAD[scl_class]} "
+                                    f"({scl_class}); NDVI at this pixel is not a "
+                                    "clean vegetation reading")
+                        except LiveDataError:
+                            if not pts:
+                                degraded.append("SCL pixel class could not be read; "
+                                                "cloud contamination at the pixel is unverified")
+                except LiveDataError as exc:
+                    degraded.append(f"point NDVI not computed: COG point read failed "
+                                    f"({exc}); scene metadata/thumbnail are still real")
+                    ndvi_detail["error"] = str(exc)
+                return local_attempts
+
+            stats = None
+            if pts:
+                # Centre point (fallback/comparison) and polygon samples in
+                # parallel: sequential reads measured ~16 s cold on the
+                # public TiTiler demo, over the decision deadline.
+                with ThreadPoolExecutor(max_workers=2) as _pool:
+                    _point_future = _pool.submit(_read_point)
+                    _stats_future = _pool.submit(
+                        _polygon_ndvi_stats, source, pts, assets, boa_applied,
+                        timeout, opener)
+                    attempts += _point_future.result()
+                    stats, used = _stats_future.result()
+                    attempts += used
+            else:
+                attempts += _read_point()
+            ndvi_detail["point_ndvi"] = point_ndvi
+
+            if pts and stats is not None:
+                stats["scene_datetime"] = scenes[chosen_idx]["datetime"]
+                stats["scene_cloud_cover_pct"] = scenes[chosen_idx]["cloud_cover_pct"]
+                ndvi_detail["polygon"] = stats
+                if stats["samples_valid"] >= MIN_POLYGON_VALID_SAMPLES:
+                    ndvi = stats["mean"]
+                    ndvi_detail.update({"computed": True, "basis": "polygon_mean"})
+                    if stats["coverage_pct"] is not None and \
+                            stats["coverage_pct"] < LOW_COVERAGE_PCT:
+                        degraded.append(
+                            f"polygon NDVI coverage is low: "
+                            f"{stats['samples_valid']}/{stats['samples_requested']} "
+                            f"samples valid ({stats['coverage_pct']}%) after "
+                            "cloud/nodata masking; mean may not represent the field")
+                    if stats["samples_read_failed"]:
+                        degraded.append(
+                            f"{stats['samples_read_failed']} polygon sample "
+                            "read(s) failed upstream and were excluded")
+                    if not stats["scl_mask_applied"]:
+                        degraded.append(
+                            "no SCL cloud mask for this source; cloudy samples "
+                            "may be included in the polygon mean")
+                else:
+                    why = stats.get("failure") or (
+                        f"only {stats['samples_valid']}/{stats['samples_requested']} "
+                        f"polygon samples valid (need >={MIN_POLYGON_VALID_SAMPLES}; "
+                        f"masked={stats['samples_masked_scl']}, "
+                        f"invalid={stats['samples_invalid']}, "
+                        f"read_failed={stats['samples_read_failed']})")
+                    if point_ndvi is not None:
+                        ndvi = point_ndvi
+                        ndvi_detail.update({"computed": True,
+                                            "basis": "point_fallback"})
+                        degraded.append(
+                            f"polygon NDVI unavailable ({why}); headline NDVI "
+                            "is the centre-point pixel only, NOT a field mean")
+                    else:
+                        degraded.append(
+                            f"polygon NDVI unavailable ({why}) and the centre "
+                            "point has no valid NDVI either")
+            elif point_ndvi is not None:
+                ndvi = point_ndvi
+                ndvi_detail.update({"computed": True, "basis": "point"})
         elif compute_ndvi:
             degraded.append("NDVI not computed: scene has no red/NIR COG assets")
         thumb = scenes[chosen_idx].get("thumbnail_url") or ""
@@ -637,8 +935,13 @@ def fetch_stac_scene(source: str, lat: Any, lon: Any, *, days_back: int = 45,
         prov = _provenance(
             source, observation_time=scenes[chosen_idx]["datetime"],
             degraded_reasons=degraded, attempts=attempts,
-            processing_method="Earth Search STAC search over the point; NDVI "
-                              "from actual COG pixels when computed=true.")
+            processing_method="Earth Search STAC search over the "
+                              + ("field polygon; NDVI is the SCL-masked sample "
+                                 "mean inside it when basis=polygon_mean, else "
+                                 "the labelled centre-point pixel."
+                                 if pts else
+                                 "point; NDVI from the actual COG pixel when "
+                                 "computed=true (basis=point)."))
         return _envelope(source, "degraded" if degraded else "ok", data, prov)
 
     return _cached(source, key, produce)
@@ -748,33 +1051,45 @@ _FETCHERS: Dict[str, Callable[..., Dict[str, Any]]] = {
     "open_meteo": lambda lat, lon, **kw: fetch_open_meteo(lat, lon, opener=kw.get("opener")),
     "nasa_power": lambda lat, lon, **kw: fetch_nasa_power(lat, lon),
     "soilgrids": lambda lat, lon, **kw: fetch_soilgrids(lat, lon, opener=kw.get("opener")),
-    "sentinel2": lambda lat, lon, **kw: fetch_stac_scene("sentinel2", lat, lon, opener=kw.get("opener")),
-    "landsat": lambda lat, lon, **kw: fetch_stac_scene("landsat", lat, lon, opener=kw.get("opener")),
+    "sentinel2": lambda lat, lon, **kw: fetch_stac_scene(
+        "sentinel2", lat, lon, polygon=kw.get("polygon"), opener=kw.get("opener")),
+    "landsat": lambda lat, lon, **kw: fetch_stac_scene(
+        "landsat", lat, lon, polygon=kw.get("polygon"), opener=kw.get("opener")),
     "modis_ndvi": lambda lat, lon, **kw: fetch_modis_ndvi(lat, lon, opener=kw.get("opener")),
     "earthdata": lambda lat, lon, **kw: fetch_earthdata_status(),
 }
 
 
-def fetch_source(source: str, lat: Any, lon: Any, *,
+def fetch_source(source: str, lat: Any, lon: Any, *, polygon: Any = None,
                  opener: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
     if source not in _FETCHERS:
         raise ValueError(f"Unknown live-data source {source!r}; "
                          f"expected one of {sorted(_FETCHERS)}")
     vlat, vlon = validate_coordinates(lat, lon)
-    return _FETCHERS[source](vlat, vlon, opener=opener)
+    if polygon is not None:
+        validate_polygon(polygon)  # reject before spending upstream quota
+    return _FETCHERS[source](vlat, vlon, polygon=polygon, opener=opener)
 
 
 def fetch_live_bundle(lat: Any, lon: Any, sources: Optional[List[str]] = None, *,
+                      polygon: Any = None,
                       opener: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
-    """All sources in parallel; one source failing never sinks the bundle."""
+    """All sources in parallel; one source failing never sinks the bundle.
+
+    `polygon` ([lat, lon] pairs) only affects sentinel2/landsat NDVI
+    (zonal sample mean); point sources ignore it.
+    """
     vlat, vlon = validate_coordinates(lat, lon)
+    if polygon is not None:
+        validate_polygon(polygon)
     wanted = sources or list(_FETCHERS)
     unknown = [s for s in wanted if s not in _FETCHERS]
     if unknown:
         raise ValueError(f"Unknown live-data sources: {unknown}")
     results: Dict[str, Any] = {}
     with ThreadPoolExecutor(max_workers=min(7, len(wanted))) as pool:
-        futures = {pool.submit(fetch_source, s, vlat, vlon, opener=opener): s
+        futures = {pool.submit(fetch_source, s, vlat, vlon, polygon=polygon,
+                               opener=opener): s
                    for s in wanted}
         for future, source in futures.items():
             try:

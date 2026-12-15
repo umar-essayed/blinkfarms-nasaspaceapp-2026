@@ -54,6 +54,18 @@ interface FarmerMorningVitalsProps {
   depthUnavailable?: 'no_crop' | 'soil_source' | 'conflict' | 'other' | null;
   /** Crop behind the numbers, e.g. user-entered or sample assumption. */
   cropNote?: string | null;
+  /** Satellite NDVI behind ESI: basis/age/coverage for the details row. */
+  ndviMeta?: {
+    value: number;
+    basis: 'polygon_mean' | 'point' | 'point_fallback' | 'caller_supplied';
+    ageDays: number | null;
+    coveragePct: number | null;
+    samplesValid: number | null;
+  } | null;
+  /** Why ESI is unavailable (one honest line, never a silent swap). */
+  esiUnavailable?: 'night' | 'stale_ndvi' | 'no_ndvi' | 'other' | null;
+  /** Severe ESI escalated urgency one step (declared uncalibrated rule). */
+  urgencyEscalatedByEsi?: boolean;
   onOpenScienceModal?: (
     tab?: 'diagnostic' | 'satellites' | 'equations' | 'topsis',
     eqId?: number,
@@ -118,6 +130,9 @@ export default function FarmerMorningVitals({
   kc,
   depthUnavailable,
   cropNote,
+  ndviMeta,
+  esiUnavailable,
+  urgencyEscalatedByEsi,
   onOpenScienceModal,
   onRetry,
 }: FarmerMorningVitalsProps) {
@@ -470,8 +485,81 @@ export default function FarmerMorningVitals({
             vitals.flashDroughtThreat.currentNDVI !== undefined &&
             detailRow(
               ar ? 'خضرة النبات NDVI' : 'Greenness NDVI',
-              <N>{fmtNum(vitals.flashDroughtThreat.currentNDVI, lang, 2)}</N>,
+              <span className="text-end">
+                <N>{fmtNum(vitals.flashDroughtThreat.currentNDVI, lang, 2)}</N>
+                {ndviMeta && (
+                  <span className="block text-[11px] font-bold text-[#7E907C]">
+                    {ndviMeta.basis === 'polygon_mean'
+                      ? ar
+                        ? `متوسط الحقل${
+                            ndviMeta.samplesValid !== null
+                              ? ` · ${fmtNum(ndviMeta.samplesValid, lang, 0)} عينة`
+                              : ''
+                          }${
+                            ndviMeta.coveragePct !== null
+                              ? ` · تغطية ${fmtNum(ndviMeta.coveragePct, lang, 0)}%`
+                              : ''
+                          }`
+                        : `field mean${
+                            ndviMeta.samplesValid !== null
+                              ? ` · ${fmtNum(ndviMeta.samplesValid, lang, 0)} samples`
+                              : ''
+                          }${
+                            ndviMeta.coveragePct !== null
+                              ? ` · ${fmtNum(ndviMeta.coveragePct, lang, 0)}% coverage`
+                              : ''
+                          }`
+                      : ndviMeta.basis === 'point_fallback'
+                        ? ar
+                          ? 'نقطة المركز فقط — عينات الحقل غير كافية'
+                          : 'centre point only — field samples insufficient'
+                        : ar
+                          ? 'نقطة المركز'
+                          : 'centre point'}
+                    {ndviMeta.ageDays !== null &&
+                      (ar
+                        ? ` · صورة منذ ${fmtNum(ndviMeta.ageDays, lang, 0)} يوم`
+                        : ` · image ${fmtNum(ndviMeta.ageDays, lang, 0)}d old`)}
+                  </span>
+                )}
+              </span>,
               conceptTooltip('ndvi', ar)
+            )}
+          {esiPct === null &&
+            esiUnavailable &&
+            detailRow(
+              ar ? 'راحة النبات ESI' : 'Crop comfort ESI',
+              <span className="text-end text-xs font-bold text-[#B87314]">
+                {ar ? 'غير متاح' : 'Unavailable'}
+                <span className="block text-[11px] font-bold text-[#7E907C]">
+                  {esiUnavailable === 'night'
+                    ? ar
+                      ? 'ليل — بيتحسب بالنهار بس'
+                      : 'night — daytime only'
+                    : esiUnavailable === 'stale_ndvi'
+                      ? ar
+                        ? 'آخر صورة خضرة قديمة'
+                        : 'latest greenness image too old'
+                      : esiUnavailable === 'no_ndvi'
+                        ? ar
+                          ? 'مفيش صورة خضرة صالحة للحقل'
+                          : 'no usable greenness image for the field'
+                        : ar
+                          ? 'مدخلات ناقصة'
+                          : 'inputs missing'}
+                </span>
+              </span>,
+              conceptTooltip('esi', ar)
+            )}
+          {urgencyEscalatedByEsi &&
+            detailRow(
+              ar ? 'تنبيه العطش' : 'Thirst alert',
+              <span className="text-xs font-bold text-[#B87314]">
+                {ar
+                  ? 'مؤشر العطش رفع الأولوية درجة (قاعدة معلنة غير معايرة)'
+                  : 'thirst index raised urgency one step (declared, uncalibrated)'}
+              </span>,
+              conceptTooltip('esi', ar)
             )}
           {hydro.deltaESI7d !== null &&
             hydro.deltaESI7d !== undefined &&
