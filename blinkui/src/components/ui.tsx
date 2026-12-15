@@ -112,6 +112,78 @@ export function Skeleton({ className = '' }: { className?: string }) {
   return <div className={`bf-skeleton ${className}`} aria-hidden="true" />;
 }
 
+/** Loading block: skeleton shape + a spoken label, never a bare spinner. */
+export function LoadingState({
+  label,
+  className = '',
+}: {
+  label: string;
+  className?: string;
+}) {
+  return (
+    <div className={`space-y-3 ${className}`} role="status" aria-busy="true">
+      <Skeleton className="h-6 w-2/3" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-4/5" />
+      <p className="bf-caption">{label}</p>
+    </div>
+  );
+}
+
+/**
+ * Error block with the house rule: say what happened AND what to do.
+ * `detail` is the honest cause (source down, offline, session ended);
+ * never render a success claim here.
+ */
+export function ErrorState({
+  title,
+  detail,
+  action,
+  className = '',
+}: {
+  title: string;
+  detail?: string;
+  action?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`bf-state bf-state-error ${className}`} role="alert">
+      <p className="bf-h3">{title}</p>
+      {detail && <p className="bf-body-sm mt-1.5">{detail}</p>}
+      {action && <div className="mt-4 flex gap-2 justify-center flex-wrap">{action}</div>}
+    </div>
+  );
+}
+
+/**
+ * Transient confirmation toast. Announced politely, dismissible, and it
+ * must only be shown for things that actually happened — a failed save
+ * gets an Alert/ErrorState, not a toast. Auto-dismiss is the caller's
+ * timer; `onDismiss` renders a real 44px close target.
+ */
+export function Toast({
+  children,
+  onDismiss,
+  dismissLabel = 'إغلاق / Close',
+}: {
+  children: React.ReactNode;
+  onDismiss?: () => void;
+  dismissLabel?: string;
+}) {
+  return (
+    <div className="bf-toast">
+      <div className="bf-toast-inner" role="status" aria-live="polite">
+        <span className="min-w-0">{children}</span>
+        {onDismiss && (
+          <button type="button" onClick={onDismiss} aria-label={dismissLabel}>
+            ✕
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function Field({
   id,
   label,
@@ -125,12 +197,24 @@ export function Field({
   error?: string | null;
   children: React.ReactNode;
 }) {
+  // Wire the control to its hint/error for screen readers; rendering the
+  // message with an id nobody references announces nothing (r12-states).
+  const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
+  const control = React.isValidElement(children)
+    ? React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
+        'aria-describedby':
+          (children.props as Record<string, unknown>)['aria-describedby'] ?? describedBy,
+        'aria-invalid':
+          (children.props as Record<string, unknown>)['aria-invalid'] ??
+          (error ? true : undefined),
+      })
+    : children;
   return (
     <div className="space-y-1.5">
       <label htmlFor={id} className="bf-label block">
         {label}
       </label>
-      {children}
+      {control}
       {error ? (
         <p id={`${id}-error`} className="bf-field-error" role="alert">
           {error}

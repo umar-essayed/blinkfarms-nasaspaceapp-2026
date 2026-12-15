@@ -68,7 +68,27 @@ export function validatePassword(raw: unknown): string | null {
 const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
 function cookieAttrs(request: Request, maxAge: number): string {
   const proto = request.headers.get('x-forwarded-proto') || '';
-  const secure = process.env.NODE_ENV === 'production' || proto === 'https';
+  // Secure only when the browser will actually keep the cookie: https
+  // (direct or forwarded), or production on a real hostname. A
+  // production build served over plain http on an IP/LAN/localhost used
+  // to get Secure cookies the browser silently dropped — sign-in
+  // "succeeded" and bounced straight back to the login form (r12-states).
+  let host = '';
+  let urlProto = '';
+  try {
+    const u = new URL(request.url);
+    host = u.hostname;
+    urlProto = u.protocol.replace(':', '');
+  } catch { /* keep defaults */ }
+  const localOrIp =
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
+    host.includes(':');
+  const secure =
+    proto === 'https' ||
+    urlProto === 'https' ||
+    (process.env.NODE_ENV === 'production' && !localOrIp && proto !== 'http');
   return `Path=/; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 }
 export async function createSession(request: Request, userId: string): Promise<string[]> {
