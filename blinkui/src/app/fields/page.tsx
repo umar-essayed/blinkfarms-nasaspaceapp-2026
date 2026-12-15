@@ -43,7 +43,7 @@ const shortSample = (value: string) =>
 
 export default function FieldsPage() {
   const router = useRouter();
-  const { ready, lang, toggleLang } = useAppGate('/fields');
+  const { ready, lang } = useAppGate('/fields');
   const ar = lang === 'ar';
   const [custom, setCustom] = useState<CustomFieldResult>({ kind: 'none' });
   const [selected, setSelected] = useState<string | null>(null);
@@ -165,7 +165,7 @@ export default function FieldsPage() {
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
-      <AppHeader active="fields" lang={lang} onToggleLang={toggleLang} />
+      <AppHeader active="fields" lang={lang} />
       <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

@@ -165,7 +165,7 @@ export default function SettingsPage() {
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
-      <AppHeader active="settings" lang={lang} onToggleLang={toggleLang} />
+      <AppHeader active="settings" lang={lang} />
       <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0">
         <div className="max-w-3xl space-y-5">
         <div>

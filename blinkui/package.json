@@ -14,7 +14,7 @@
     "test:e2e-fields": "node scripts/e2e-two-fields.mjs",
     "test:units": "tsc src/lib/units.ts src/lib/fieldPresets.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/units.test.mjs",
     "test:e2e-profile": "node scripts/e2e-profile.mjs",
-    "test:boundaries": "node --test tests/boundaries.test.mjs",
+    "test:boundaries": "node --test tests/boundaries.test.mjs tests/header-nav.test.mjs",
     "test:tools": "tsc src/lib/ai/toolContracts.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck && node --test tests/tool-contracts.test.mjs",
     "test:economics": "tsc src/lib/fieldShiftEngine.ts --outDir .test-dist --module commonjs --target es2022 --skipLibCheck --resolveJsonModule --esModuleInterop --types node && node --test tests/economics-honest.test.mjs"
   },

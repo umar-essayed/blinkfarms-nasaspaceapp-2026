@@ -56,6 +56,7 @@ import {
   type AreaUnit,
 } from '@/lib/units';
 import { calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
+import { readTtsAutoplay, writeTtsAutoplay } from '@/lib/voice';
 import {
   CheckIcon,
   DownloadIcon,
@@ -72,6 +73,7 @@ import {
   SlidersIcon,
   TrashIcon,
   UserIcon,
+  VolumeIcon,
 } from '@/components/Icons';
 
 type LoadState =
@@ -136,6 +138,7 @@ export default function ProfilePage() {
   });
   const [notice, setNotice] = useState<string | null>(null);
   const [unit, setUnit] = useState<AreaUnit>('feddan');
+  const [ttsAutoplay, setTtsAutoplay] = useState(false);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const [deviceField, setDeviceField] = useState<CustomFieldResult>({ kind: 'none' });
   const [notes, setNotes] = useState<MemoryNote[]>([]);
@@ -167,6 +170,7 @@ export default function ProfilePage() {
 
   const refreshLocal = useCallback(() => {
     setUnit(readAreaUnit());
+    setTtsAutoplay(readTtsAutoplay(window.localStorage));
     setOnboarding(readOnboarding());
     setDeviceField(readCustomField());
     try {
@@ -656,7 +660,7 @@ export default function ProfilePage() {
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-24 sm:pb-12 w-full max-w-full overflow-x-hidden font-sans select-none">
-      <AppHeader active="settings" lang={lang} onToggleLang={toggleLang} />
+      <AppHeader active="profile" lang={lang} />
       <main className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 lg:pt-8 pb-16 w-full min-w-0">
         <div className="max-w-3xl">
           <div className="flex items-center gap-3 min-w-0">
@@ -894,10 +898,25 @@ export default function ProfilePage() {
                     </div>
                   </div>
                 )}
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-sm font-bold inline-flex items-center gap-2">
+                    <VolumeIcon className="w-4 h-4 text-[#2F6E3E]" size={16} />
+                    {ar ? 'قراءة ردود المساعد صوتيًا' : 'Read assistant replies aloud'}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={ttsAutoplay}
+                    onClick={() => { const next = !ttsAutoplay; writeTtsAutoplay(window.localStorage, next); setTtsAutoplay(next); }}
+                    className={`min-h-[44px] px-4 rounded-2xl text-xs font-bold border shadow-sm transition-all ${ttsAutoplay ? 'bg-[#384536] text-[#FAF7F2] border-[#384536]' : 'bg-[#EDE6D9] text-[#576855] border-[#384536]/10'}`}
+                  >
+                    {ttsAutoplay ? (ar ? 'شغال' : 'On') : (ar ? 'مقفول' : 'Off')}
+                  </button>
+                </div>
                 <p className="text-[11px] leading-relaxed text-[#576855]">
                   {ar
-                    ? 'اللغة والوحدة والهدف على الجهاز ده بس. الوحدة بتظهر هنا وفي «حقولي».'
-                    : 'Language, unit and goal live on this device only. The unit shows here and in Fields.'}
+                    ? 'اللغة والوحدة والهدف وقراءة الردود على الجهاز ده بس. الوحدة بتظهر هنا وفي «حقولي»، وقراءة الردود بصوت الجهاز.'
+                    : 'Language, unit, goal and read-aloud live on this device only. The unit shows here and in Fields; read-aloud uses the device voice.'}
                 </p>
               </div>
             )}
@@ -1389,7 +1408,7 @@ export default function ProfilePage() {
           </p>
         </div>
       </main>
-      <MobileNav active="settings" lang={lang} />
+      <MobileNav active="profile" lang={lang} />
     </div>
   );
 }

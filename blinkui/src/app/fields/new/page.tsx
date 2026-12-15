@@ -30,7 +30,7 @@ const START: LatLon = [30.85, 31.05];
 
 export default function NewFieldPage() {
   const router = useRouter();
-  const { ready, lang, toggleLang } = useAppGate('/fields/new');
+  const { ready, lang } = useAppGate('/fields/new');
   const ar = lang === 'ar';
   const [center, setCenter] = useState<LatLon>(START);
   const [polygon, setPolygon] = useState<LatLon[] | null>(null);
@@ -98,7 +98,7 @@ export default function NewFieldPage() {
 
   return (
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-44 md:pb-10 overflow-x-hidden">
-      <AppHeader active="fields" lang={lang} onToggleLang={toggleLang} />
+      <AppHeader active="fields" lang={lang} />
       <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="text-2xl sm:text-3xl font-black text-[#243023]">

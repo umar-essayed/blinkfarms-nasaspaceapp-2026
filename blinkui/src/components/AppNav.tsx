@@ -1,26 +1,29 @@
 'use client';
 
-// Shared app chrome, restored to the original d8cfd16 composition:
-// a sticky cream top bar (logo + name, segmented pill nav on md+,
-// forest language pill) and a mobile bottom nav. No sidebar — the
-// original never had one. Active state is passed explicitly by each
-// page (no route guessing).
+// Shared app chrome: a sticky cream top bar (logo + name, icon-only
+// segmented pill nav on md+, ONE profile icon) and a mobile bottom
+// nav. Round 10 declutter: language / settings / account / usage live
+// on /profile, not in the header — the header keeps only the brand,
+// the four main sections (dashboard/fields/rotation/chat, icons over
+// words) and the single profile link. No sidebar. Active state is
+// passed explicitly by each page (no route guessing).
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { Language } from '@/lib/types';
 import { readAuthProfile, readLang, writeLang, type AuthProfile } from '@/lib/flow';
+import { ownerLangKey, ownerScopeKey } from '@/lib/chatScope';
 import {
-  GlobeIcon,
   LayersIcon,
   LightningIcon,
   MessageCircleIcon,
   RefreshIcon,
   SlidersIcon,
+  UserIcon,
 } from '@/components/Icons';
 
-export type AppSection = 'dashboard' | 'fields' | 'rotation' | 'chat' | 'settings';
+export type AppSection = 'dashboard' | 'fields' | 'rotation' | 'chat' | 'settings' | 'profile';
 
 const LABELS: Record<AppSection, { ar: string; en: string; href: string }> = {
   dashboard: { ar: 'الحقل', en: 'Field', href: '/dashboard' },
@@ -28,6 +31,7 @@ const LABELS: Record<AppSection, { ar: string; en: string; href: string }> = {
   rotation: { ar: 'الدورة', en: 'Rotation', href: '/dashboard?tab=rotation' },
   chat: { ar: 'المساعد', en: 'Assistant', href: '/chat' },
   settings: { ar: 'الإعدادات', en: 'Settings', href: '/settings' },
+  profile: { ar: 'حسابي', en: 'Profile', href: '/profile' },
 };
 
 /* Pill-nav icons are w-4 like the original header tabs; the mobile
@@ -38,6 +42,7 @@ const ICONS: Record<AppSection, React.ReactNode> = {
   rotation: <RefreshIcon className="w-4 h-4" size={16} />,
   chat: <MessageCircleIcon className="w-4 h-4" size={16} />,
   settings: <SlidersIcon className="w-4 h-4" size={16} />,
+  profile: <UserIcon className="w-5 h-5" size={20} />,
 };
 
 const BOTTOM_ICONS: Record<AppSection, React.ReactNode> = {
@@ -46,9 +51,12 @@ const BOTTOM_ICONS: Record<AppSection, React.ReactNode> = {
   rotation: <RefreshIcon className="w-5 h-5" size={20} />,
   chat: <MessageCircleIcon className="w-5 h-5" size={20} />,
   settings: <SlidersIcon className="w-5 h-5" size={20} />,
+  profile: <UserIcon className="w-5 h-5" size={20} />,
 };
 
-const ORDER: AppSection[] = ['dashboard', 'fields', 'rotation', 'chat', 'settings'];
+/* Main navigation only. Settings moved under /profile (round 10);
+   the /settings route itself still exists for direct links. */
+const ORDER: AppSection[] = ['dashboard', 'fields', 'rotation', 'chat'];
 
 export function MobileNav({
   active,
@@ -96,11 +104,9 @@ export function MobileNav({
 export function AppHeader({
   active,
   lang,
-  onToggleLang,
 }: {
   active: AppSection;
   lang: Language;
-  onToggleLang: () => void;
 }) {
   const ar = lang === 'ar';
   return (
@@ -111,7 +117,8 @@ export function AppHeader({
           <img src="/logo.svg" alt="" width={36} height={36} />
           <span className="bf-brand-name" dir="ltr">BlinkFarms</span>
         </Link>
-        {/* Desktop/tablet segmented pill nav, as in the original header */}
+        {/* Desktop/tablet icon-only pill nav: icons over words, the
+            label lives in aria-label + title. */}
         <nav
           aria-label={ar ? 'التنقل الرئيسي' : 'Main navigation'}
           className="bf-nav-pill"
@@ -121,23 +128,25 @@ export function AppHeader({
               key={s}
               href={LABELS[s].href}
               aria-current={active === s ? 'page' : undefined}
+              aria-label={ar ? LABELS[s].ar : LABELS[s].en}
+              title={ar ? LABELS[s].ar : LABELS[s].en}
               className="bf-nav-item"
             >
               {ICONS[s]}
-              <span>{ar ? LABELS[s].ar : LABELS[s].en}</span>
             </Link>
           ))}
         </nav>
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="bf-lang-btn"
-          aria-label={ar ? 'Switch to English' : 'التبديل للعربية'}
-          title={ar ? 'English' : 'عربي'}
+        {/* The one account entry point: language, settings, account
+            and usage all live on /profile now. */}
+        <Link
+          href="/profile"
+          className="bf-profile-btn"
+          aria-current={active === 'profile' ? 'page' : undefined}
+          aria-label={ar ? LABELS.profile.ar : LABELS.profile.en}
+          title={ar ? LABELS.profile.ar : LABELS.profile.en}
         >
-          <GlobeIcon className="w-4 h-4" size={16} />
-          <span dir={ar ? 'ltr' : 'rtl'}>{ar ? 'EN' : 'ع'}</span>
-        </button>
+          {ICONS.profile}
+        </Link>
       </div>
     </header>
   );
@@ -160,11 +169,16 @@ export function useAppGate(nextPath: string): {
   const [profile, setProfile] = useState<AuthProfile | null>(null);
 
   useEffect(() => {
-    const l = readLang();
+    const p = readAuthProfile();
+    // This account's own language wins over the device key, so two
+    // accounts on one device keep their own language (round 10).
+    const owner = ownerScopeKey(p);
+    let stored: string | null = null;
+    try { stored = owner ? localStorage.getItem(ownerLangKey(owner)) : null; } catch {}
+    const l: Language = stored === 'ar' || stored === 'en' ? stored : readLang();
     setLang(l);
     document.documentElement.lang = l;
     document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
-    const p = readAuthProfile();
     if (!p) {
       router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
       return;
@@ -176,7 +190,11 @@ export function useAppGate(nextPath: string): {
   const toggleLang = () => {
     const next: Language = lang === 'ar' ? 'en' : 'ar';
     setLang(next);
+    document.documentElement.lang = next;
+    document.documentElement.dir = next === 'ar' ? 'rtl' : 'ltr';
     writeLang(next);
+    const owner = ownerScopeKey(profile);
+    try { if (owner) localStorage.setItem(ownerLangKey(owner), next); } catch {}
   };
 
   return { ready, lang, toggleLang, profile };

@@ -574,3 +574,62 @@ test('deterministic: two fields, same question, context never mixes', async () =
   assert.match(b.reply, /حقل الذرة/);
   assert.ok(!/قمح|2026-11-15/.test(b.reply));
 });
+
+// --- r10: field-status display format (values unchanged) -------------------
+
+const R10_CTX = {
+  fieldName: 'حقل القمح', areaFeddan: 12.5, lat: 30.1, lon: 31.2,
+  currentCropId: 'wheat', plantingDate: '2026-11-15', previousCrop: 'برسيم',
+  soilType: 'طينية', salinityRiskLevel: 'متوسطة', ecSalinity: 1.8,
+  irrigationType: 'تنقيط', hardpanDetected: false,
+  weatherSummary: 'مشمس 28 درجة', thetaCurrent: 0.24,
+  currentNDVI: 0.62, currentESI: 0.71, canopyTempAnomalyC: 1.4,
+};
+// Every number the pre-r10 template printed for R10_CTX (dap excluded:
+// it depends on the run date, checked by shape instead).
+const R10_NUMBERS = ['12.5', '2026-11-15', '1.8', '28', '0.24', '0.62', '0.71', '1.4'];
+
+test('r10 field status ar: grouped short lines, same numbers, no coords', async () => {
+  const r = await det('حالة الحقل', R10_CTX);
+  for (const n of R10_NUMBERS) assert.ok(r.reply.includes(n), `missing ${n}`);
+  assert.doesNotMatch(r.reply, /30\.1|31\.2/);
+  for (const h of ['**الحقل**', '**المحصول**', '**التربة والري**', '**الطقس والمؤشرات**']) {
+    assert.ok(r.reply.includes(h), `missing heading ${h}`);
+  }
+  assert.match(r.reply, /منذ \S+ يوم/);
+  assert.match(r.reply, /غير مشتبه بها/);
+  assert.ok(!r.reply.includes('غير متاح:'), 'nothing unavailable in full ctx');
+  for (const line of r.reply.split('\n')) {
+    assert.ok(line.length <= 70, `dense line (${line.length}): ${line}`);
+  }
+});
+
+test('r10 field status en: grouped short lines, same numbers', async () => {
+  const r = await deterministicReply({
+    message: 'field status', lang: 'en', context: R10_CTX,
+    executeTool: async () => { throw new Error('no tool'); }, disclosure: 'none',
+  });
+  for (const n of R10_NUMBERS) assert.ok(r.reply.includes(n), `missing ${n}`);
+  for (const h of ['**Field**', '**Crop**', '**Soil & irrigation**', '**Weather & indices**']) {
+    assert.ok(r.reply.includes(h), `missing heading ${h}`);
+  }
+  assert.match(r.reply, /days ago/);
+  assert.match(r.reply, /not suspected/);
+  for (const line of r.reply.split('\n')) {
+    assert.ok(line.length <= 70, `dense line (${line.length}): ${line}`);
+  }
+});
+
+test('r10 field status sparse: unavailable grouped in short lines', async () => {
+  const r = await det('حالة الحقل', { fieldName: 'حقل أ', areaFeddan: 3 });
+  assert.ok(r.reply.includes('3'));
+  const tail = r.reply.split('غير متاح:')[1] || '';
+  const groupLines = tail.split('\n').filter((l) => l.startsWith('•'));
+  assert.ok(groupLines.length >= 4 && groupLines.length <= 10, `group lines: ${groupLines.length}`);
+  for (const label of ['المحصول الحالي', 'تاريخ الزراعة', 'نوع التربة', 'نظام الري', 'NDVI']) {
+    assert.ok(tail.includes(label), `missing unavailable ${label}`);
+  }
+  for (const line of r.reply.split('\n')) {
+    assert.ok(line.length <= 70, `dense line (${line.length}): ${line}`);
+  }
+});
