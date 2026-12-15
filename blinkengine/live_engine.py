@@ -16,6 +16,10 @@ SPRAY_MAX_WIND_MS = 4.2
 SPRAY_MAX_TEMP_C = 34.0
 SPRAY_MAX_PRECIP_MM_H = 0.1
 SOIL_REW_DROP_7D_ALERT = -0.15   # relative-extractable-water drop, NOT ESI
+# Declared, uncalibrated REW bands for the irrigation urgency word. REW is a
+# modelled fraction, so these bands schedule attention, not a diagnosis.
+REW_IRRIGATE_SOON_BELOW = 0.30
+REW_PLAN_BELOW = 0.50
 HEAT_ALERT_TMAX_C = 38.0
 HEAVY_RAIN_24H_MM = 10.0
 ALBEDO = 0.23
@@ -112,6 +116,21 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
         theta_root_m3m3=theta, theta_fc_m3m3=theta_fc, theta_wp_m3m3=theta_wp,
         rew_raw_unclipped=round(rew_raw, 3) if rew_raw is not None else None)
 
+    # --- Irrigation urgency word from REW bands (declared, uncalibrated).
+    # Null when REW is null: no urgency is invented from missing moisture.
+    if rew is None:
+        urgency = None
+    elif rew < REW_IRRIGATE_SOON_BELOW:
+        urgency = "irrigate_soon"
+    elif rew < REW_PLAN_BELOW:
+        urgency = "plan_irrigation"
+    else:
+        urgency = "on_schedule"
+    urgency_note = (
+        "Urgency word from modelled REW bands "
+        f"(<{REW_IRRIGATE_SOON_BELOW} irrigate_soon, <{REW_PLAN_BELOW} plan_irrigation); "
+        "declared and uncalibrated, not a stress diagnosis.")
+
     # --- Irrigation depth to field capacity
     z_r, eff, area = p.get("z_r_m"), p.get("irrigation_efficiency"), p.get("area_feddan")
     if theta is not None and theta_fc is not None and z_r:
@@ -127,13 +146,15 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                     "fraction unknown); leaching requirement for salinity is not included.",
                     "No canal quota, pump capacity or scheduling constraint is modelled."]
                    + (["Net depth only: application efficiency not supplied."] if eff is None else [])
-                   + (["Depth >100 mm: likely cross-model disagreement; field-check before use."] if depth > 100 else []),
+                   + (["Depth >100 mm: likely cross-model disagreement; field-check before use."] if depth > 100 else [])
+                   + [urgency_note],
                    assumptions=[{"name": "z_r_m", "value": z_r, "source": p.get("z_r_source", "caller_supplied")}]
                    + ([{"name": "irrigation_efficiency", "value": eff, "source": "caller_supplied"}] if eff else []),
                    net_depth_mm=round(net_mm, 1),
                    gross_depth_mm=round(gross_mm, 1) if gross_mm is not None else None,
                    volume_per_feddan_m3=round(depth * FEDDAN_M3_PER_MM, 1),
                    volume_total_m3=round(depth * FEDDAN_M3_PER_MM * float(area), 1) if area else None,
+                   urgency=urgency, urgency_basis_rew=round(rew, 3) if rew is not None else None,
                    precip_forecast_next_24h_mm=precip24)
     else:
         missing = [n for n, v in [("theta_root", theta), ("theta_fc", theta_fc), ("z_r_m", z_r)] if v is None]
@@ -141,7 +162,9 @@ def compute_live_recommendations(bundle: Dict[str, Any], params: Optional[Dict[s
                    ["No irrigation depth without moisture, field capacity and root depth."],
                    missing_reason=f"missing inputs: {', '.join(missing)}",
                    net_depth_mm=None, gross_depth_mm=None, volume_per_feddan_m3=None,
-                   volume_total_m3=None, precip_forecast_next_24h_mm=precip24)
+                   volume_total_m3=None, urgency=urgency,
+                   urgency_basis_rew=round(rew, 3) if rew is not None else None,
+                   precip_forecast_next_24h_mm=precip24)
 
     # --- ESI via PT-JPL: only with caller NDVI + daytime radiation
     ndvi = p.get("ndvi")

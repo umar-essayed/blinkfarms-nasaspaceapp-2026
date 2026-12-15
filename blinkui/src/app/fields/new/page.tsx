@@ -12,7 +12,7 @@ import { useRouter } from 'next/navigation';
 import { calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
 import { goalRoute, readOnboarding, saveCustomField } from '@/lib/flow';
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
-import { CheckIcon, LayersIcon, MapIcon, MapPinIcon } from '@/components/Icons';
+import { CheckIcon, MapIcon, MapPinIcon } from '@/components/Icons';
 
 const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
   ssr: false,
@@ -26,8 +26,6 @@ const SplitFieldMap = dynamic(() => import('@/components/SplitFieldMap'), {
 // Map starting point only (near Tanta). Not the user's location.
 const START: LatLon = [30.85, 31.05];
 
-const CHIP =
-  'inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full bg-[#EFDFC8]/60 text-xs font-bold text-[#384536]';
 
 export default function NewFieldPage() {
   const router = useRouter();
@@ -68,20 +66,25 @@ export default function NewFieldPage() {
     <div dir={ar ? 'rtl' : 'ltr'} className="min-h-dvh bg-[#F8F5EE] text-[#243023] pb-44 md:pb-10 overflow-x-hidden">
       <AppHeader active="fields" lang={lang} onToggleLang={toggleLang} />
       <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl sm:text-3xl font-black text-[#243023] me-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="text-2xl sm:text-3xl font-black text-[#243023]">
             {ar ? 'ارسم حقلّك' : 'Draw your field'}
           </h1>
-          {steps.map(({ Icon, label }, i) => (
-            <span key={label} className={`${CHIP} ${polygon ? (i === 2 ? 'bg-[#384536] text-[#F8F5EE]' : 'opacity-60') : ''}`}>
-              <Icon className="w-4 h-4" size={16} />
-              {label}
-            </span>
-          ))}
-          <span className={`${CHIP} bg-transparent border border-[rgba(56,69,54,0.15)] text-[var(--bf-text-2)]`}>
-            <LayersIcon className="w-4 h-4" size={16} />
-            {ar ? 'Esri · التاريخ غير معروف' : 'Esri · date unknown'}
-          </span>
+          {/* Steps in one quiet pill; imagery source/date sits on the map. */}
+          <p className="flex items-center gap-2 rounded-full bg-[#EFDFC8]/60 px-3 py-1.5 text-xs font-bold text-[#384536]">
+            {steps.map(({ Icon, label }, i) => (
+              <span
+                key={label}
+                className={`flex items-center gap-1 ${polygon && i < 2 ? 'opacity-50' : ''} ${
+                  polygon && i === 2 ? 'font-black text-[#2F6E3E]' : ''
+                }`}
+              >
+                {i > 0 && <span aria-hidden="true" className="me-1 opacity-40">·</span>}
+                <Icon className="w-4 h-4" size={16} />
+                {label}
+              </span>
+            ))}
+          </p>
         </div>
 
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">

@@ -5,10 +5,12 @@ export const dynamic = 'force-dynamic';
 /**
  * GET /api/live-data?lat=<lat>&lon=<lon>[&source=<source>]
  *
- * Server-side proxy to the engine's live-data endpoints (Open-Meteo, NASA
- * POWER, SoilGrids, Sentinel-2/Landsat, MODIS NDVI, Earthdata status). The
- * engine API key stays on the server. Without ENGINE_API_URL configured this
- * returns an honest 503 not_configured instead of inventing data.
+ * Server-side proxy to the engine's live-data endpoints (weather model,
+ * historical weather, soil map, crop-greenness scenes, soil-moisture status).
+ * The engine API key stays on the server. Engine URL resolution matches the
+ * telemetry/decision routes (ENGINE_API_URL, else PYTHON_ENGINE_URL, else
+ * local default) so sources do not read "not configured" while the decision
+ * works against the same engine.
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -21,17 +23,11 @@ export async function GET(request: Request) {
       { status: 400 }
     );
   }
-  const engineUrl = (process.env.ENGINE_API_URL || process.env.PYTHON_ENGINE_URL || '').replace(/\/$/, '');
-  if (!engineUrl) {
-    return NextResponse.json(
-      {
-        success: false,
-        status: 'not_configured',
-        error: 'Data sources unavailable',
-      },
-      { status: 503 }
-    );
-  }
+  const engineUrl = (
+    process.env.ENGINE_API_URL ||
+    process.env.PYTHON_ENGINE_URL ||
+    'http://127.0.0.1:8000'
+  ).replace(/\/$/, '');
   const path = source ? `/api/v1/live-data/${encodeURIComponent(source)}` : '/api/v1/live-data';
   try {
     const upstream = await fetch(`${engineUrl}${path}?lat=${lat}&lon=${lon}`, {
