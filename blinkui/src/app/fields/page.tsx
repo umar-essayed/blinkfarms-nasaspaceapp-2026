@@ -7,6 +7,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { DEMO_FIELDS, calculatePolygonAreaFeddan, type LatLon } from '@/lib/fieldPresets';
 import {
@@ -34,7 +35,14 @@ import {
 import { AppHeader, MobileNav, PageLoading, useAppGate } from '@/components/AppNav';
 import { ErrorState, Toast } from '@/components/ui';
 import { fmtDisplayDate } from '@/lib/i18n';
-import { CheckIcon, LayersIcon, LeafIcon } from '@/components/Icons';
+import { CheckIcon, LayersIcon, LeafIcon, MapIcon } from '@/components/Icons';
+
+// r14 multi-field map: Leaflet loads only when the farmer asks for the
+// map view, never on the plain list.
+const MultiFieldOverview = dynamic(
+  () => import('@/components/MultiFieldOverview'),
+  { ssr: false }
+);
 
 // Sample labels in the data repeat «عينة / مفترض» in every field; the
 // section header + badge already say that once, so rows show only the
@@ -64,6 +72,9 @@ export default function FieldsPage() {
   const [dateDraft, setDateDraft] = useState('');
   const [cropSaved, setCropSaved] = useState(false);
   // Search/sort for many fields (r12): name+crop search, recent/name/area.
+  // r14: list (default, unchanged) vs one-map overview of every account
+  // field. A page toggle, not a nav item.
+  const [view, setView] = useState<'list' | 'map'>('list');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'recent' | 'name' | 'area'>('recent');
   // Actionable notice (r12): success feedback + undo for delete. Undo
@@ -345,6 +356,50 @@ export default function FieldsPage() {
           </Toast>
         )}
 
+        {accountFields && accountFields.length >= 2 && (
+          <div
+            className="mt-5 flex gap-1"
+            role="group"
+            aria-label={ar ? 'طريقة عرض الحقول' : 'Fields view'}
+          >
+            {(
+              [
+                ['list', ar ? 'قائمة' : 'List'],
+                ['map', ar ? 'خريطة ومقارنة' : 'Map & compare'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={view === mode}
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-2xl text-xs font-bold active:scale-95 transition-all ${
+                  view === mode
+                    ? 'bg-[#384536] text-[#FAF7F2] shadow-sm'
+                    : 'bg-[#EDE6D9] text-[#243023]'
+                }`}
+                onClick={() => setView(mode)}
+              >
+                {mode === 'map' ? (
+                  <MapIcon className="w-4 h-4" size={16} />
+                ) : (
+                  <LayersIcon className="w-4 h-4" size={16} />
+                )}
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {view === 'map' && accountFields && accountFields.length >= 2 ? (
+          <div className="mt-4">
+            <MultiFieldOverview
+              fields={accountFields}
+              lang={lang}
+              onOpenField={openAccountField}
+            />
+          </div>
+        ) : (
+        <>
         <section aria-labelledby="mine" className="mt-6">
           <h2 id="mine" className="text-sm font-black">{ar ? 'حقلّي المرسوم' : 'My drawn field'}</h2>
 
@@ -716,6 +771,8 @@ export default function FieldsPage() {
             ))}
           </ul>
         </details>
+        </>
+        )}
       </main>
       <MobileNav active="fields" lang={lang} />
     </div>
